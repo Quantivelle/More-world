@@ -1107,156 +1107,6 @@
     );
   }
 
-  /* ---------------------------------------------------------
-     4d. the message rating
-
-     Cloned from the app: a message is rated, and the rating carries
-     the reason. The web-search flags (over-triggered, under-triggered,
-     poor sources) have no label of their own in the app, so they are
-     derived here from what happened in the turn:
-
-       the answer used the web  + a negative reason -> over-triggered
-       the answer used the web  + "Not factually correct" -> poor sources
-       the answer did not use it + a reason about facts or missing
-                                          content -> under-triggered
-     --------------------------------------------------------- */
-  const FEEDBACK_REASONS = [
-    { id: "facts", label: "Not factually correct" },
-    { id: "incomplete", label: "Incomplete response" },
-    { id: "instructions", label: "Did not fully follow my request" },
-    { id: "memory", label: "Issue with memory" },
-    { id: "refusal", label: "Overactive refusal" },
-    { id: "harmful", label: "Harmful content" },
-    { id: "image_understanding", label: "Poor image understanding" },
-    { id: "false_positive", label: "False positive" },
-    { id: "ui_bug", label: "UI bug" },
-    { id: "other", label: "Other" },
-  ];
-
-  const FB = {
-    upvote: "upvote",
-    overtrigger: "web_search_overtrigger",
-    undertrigger: "web_search_undertrigger",
-    sources: "web_search_sources",
-  };
-
-  /* did this answer use the web? the step list already knows */
-  const answerUsedWeb = (m) =>
-    !!(m && m.steps && m.steps.some((s) => s && (s.kind === "searched" || s.kind === "searching")));
-
-  /* the flag the app would record for this rating */
-  function feedbackFlag(usedWeb, good, reasonId) {
-    if (good) return FB.upvote;
-    // the reason is optional - without one there is nothing to record
-    if (!reasonId) return "";
-    if (usedWeb) return reasonId === "facts" ? FB.sources : FB.overtrigger;
-    if (reasonId === "facts" || reasonId === "incomplete") return FB.undertrigger;
-    return "";
-  }
-
-  async function sendFeedback(type, reason, messageId, remove) {
-    try {
-      const r = await fetch("/api/websearch/feedback", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ type, reason, messageId, remove: !!remove }),
-      });
-      return await r.json().catch(() => ({}));
-    } catch {
-      return null;
-    }
-  }
-
-  /* the sheet the app shows when a message is rated */
-  function openFeedbackSheet(m) {
-    const usedWeb = answerUsedWeb(m);
-    const rated = m.rating || null;
-    const reasons = FEEDBACK_REASONS.map(
-      (r) => `<div class="rowset" data-reason="${esc(r.id)}">
-        <div class="lbl"><b>${esc(r.label)}</b></div>
-        <button class="btn ghost" data-pick="${esc(r.id)}" title="${esc(r.label)}" aria-label="${esc(r.label)}">${icon("i-check", "ic sm")}</button>
-      </div>`
-    ).join("");
-    const html = `
-      <div class="rowset">
-        <div class="lbl"><b>What type of issue? (optional)</b>
-        <small>${usedWeb ? "This answer used the web" : "This answer did not use the web"}</small></div>
-      </div>
-      ${reasons}
-      <div class="rowset">
-        <div class="lbl"><b>Please provide details: (optional)</b></div>
-      </div>
-      <div class="field">
-        <textarea id="fbDetails" rows="3" placeholder="What was unsatisfying about this response?"></textarea>
-      </div>
-      <div class="btnrow">
-        <button class="btn ghost" id="fbGood">Good</button>
-        <button class="btn" id="fbSubmit">Submit Feedback</button>
-        ${rated ? '<button class="btn danger" id="fbWithdraw">Withdraw</button>' : ""}
-      </div>`;
-    let picked = rated ? rated.reason : "";
-    openSheet("Submit feedback", html, (root) => {
-      const mark = () => {
-        root.querySelectorAll("[data-reason]").forEach((row) => {
-          const on = row.dataset.reason === picked;
-          row.style.background = on ? "var(--sunk)" : "";
-          const btn = row.querySelector("[data-pick]");
-          if (btn) {
-            btn.style.color = on ? "var(--brand)" : "";
-            btn.style.opacity = on ? "1" : "0.3";
-          }
-        });
-      };
-      mark();
-      root.querySelectorAll("[data-pick]").forEach((b) => {
-        b.addEventListener("click", () => {
-          picked = b.dataset.pick;
-          mark();
-        });
-      });
-      const details = () => {
-        const t = root.querySelector("#fbDetails");
-        return t && t.value ? t.value.trim() : "";
-      };
-      const finish = async (good, reasonId) => {
-        const flag = feedbackFlag(usedWeb, good, reasonId);
-        const j = await sendFeedback(flag || (good ? "upvote" : "negative"), reasonId || "", m.id, false);
-        if (!j || j.ok === false) {
-          toast("Failed to submit feedback. Please try again.");
-          return;
-        }
-        m.rating = { good, reason: reasonId || "", detail: details(), flag, at: Date.now() };
-        save();
-        closeSheet();
-        renderAll();
-      };
-      const good = root.querySelector("#fbGood");
-      if (good) {
-        good.addEventListener("click", () => {
-          closeSheet();
-          finish(true, "");
-        });
-      }
-      const submit = root.querySelector("#fbSubmit");
-      if (submit) {
-        submit.addEventListener("click", () => {
-          closeSheet();
-          finish(false, picked);
-        });
-      }
-      const withdraw = root.querySelector("#fbWithdraw");
-      if (withdraw) {
-        withdraw.addEventListener("click", async () => {
-          closeSheet();
-          await sendFeedback("", "", m.id, true);
-          m.rating = null;
-          save();
-          renderAll();
-        });
-      }
-    });
-  }
-
   function currentStatusMsg() {
     const chat = activeChat();
     if (!chat) return null;
@@ -1374,9 +1224,6 @@
       `<span>${m.role === "user" ? "You" : "OpenChat"}</span>` +
       `<span>·</span><span>${t.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>` +
       (m.steps && m.steps.length ? `<span>·</span><span>${m.steps.length} steps</span>` : "") +
-      (m.rating
-        ? `<span>·</span><span>${m.rating.good ? "Good" : esc((FEEDBACK_REASONS.find((r) => r.id === m.rating.reason) || {}).label || "Bad")}</span>`
-        : "") +
       (m.error ? `<span>·</span><span style="color:var(--err)">failed</span>` : "");
     const acts = document.createElement("div");
     acts.className = "acts";
@@ -1394,20 +1241,11 @@
     else {
       acts.appendChild(b("i-refresh", m.error ? "Retry" : "Regenerate", () => regenerate(m)));
       acts.appendChild(b("i-volume", "Read aloud", () => speak(m.content)));
-      acts.appendChild(b("i-share", "Share", () => shareChat(m.id)));
       // a document built for this answer stays downloadable forever
       if (m.doc && m.doc.filename)
         acts.appendChild(b("i-download", "Download " + m.doc.filename, () => downloadDocx(m.doc)));
       if (m.pdf && m.pdf.filename)
         acts.appendChild(b("i-download", "Download " + m.pdf.filename, () => downloadPdf(m.pdf)));
-      acts.appendChild(
-        b(
-          "i-thumb-up",
-          m.rating ? "remove rating" : "give feedback",
-          () => openFeedbackSheet(m),
-          m.rating ? "rated" + (m.rating.good ? "" : " bad") : ""
-        )
-      );
     }
     const col = document.createElement("div");
     if (m.role === "assistant") {
@@ -4470,7 +4308,7 @@ Before generating the payload, design the document for its audience and purpose:
   }
 
   /* ---------------------------------------------------------
-     11. export / share
+     11. export
      --------------------------------------------------------- */
   function exportChat(chat) {
     const lines = [`# ${chat.title}`, ""];
@@ -4500,21 +4338,6 @@ Before generating the payload, design the document for its audience and purpose:
       .join("\n\n---\n\n");
     download("openchat-chats.md", out, "text/markdown");
     toast("All chats exported");
-  }
-  function shareChat(msgId) {
-    const chat = activeChat();
-    if (!chat) return;
-    const from = msgId ? chat.msgs.findIndex((m) => m.id === msgId) : 0;
-    const text = chat.msgs
-      .slice(from < 0 ? 0 : from)
-      .filter((m) => !m.hidden)
-      .map((m) => {
-        const visible = m.role === "assistant" ? visibleDocumentText(m.content) : String(m.content || "");
-        return `**${m.role === "user" ? "You" : "OpenChat"}:** ${visible}`;
-      })
-      .join("\n\n");
-    download("chat.md", text, "text/markdown");
-    toast("Chat exported");
   }
   function download(name, data, type) {
     const b = data instanceof Blob ? data : new Blob([data], { type: type || "text/plain" });

@@ -917,39 +917,6 @@ const server = http.createServer(async (req, res) => {
       pending: webstate.pendingApprovals(),
     });
   }
-  if (p === "/api/websearch/feedback" && req.method === "POST") {
-    let body = {};
-    try {
-      body = JSON.parse((await readBody(req)) || "{}");
-    } catch {}
-    const type = typeof body.type === "string" ? body.type : "";
-    const messageId = typeof body.messageId === "string" ? body.messageId : "";
-    const reason = typeof body.reason === "string" ? body.reason : "";
-    if (body.remove === true) {
-      // the user withdrew the rating - take the flag back
-      const before = webstate.feedbackRecord(messageId);
-      if (before) {
-        webstate.removeFeedback(before.type);
-        webstate.setFeedbackRecord(messageId, null, "");
-        return json(res, 200, {
-          ok: true,
-          removed: before.type,
-          count: webstate.feedbackProfile(),
-          profile: webstate.feedbackProfile(),
-        });
-      }
-      return json(res, 200, { ok: true, removed: null, profile: webstate.feedbackProfile() });
-    }
-    if (type === "upvote" || type === "negative") {
-      // a rating without a web-search flag - the reason is optional
-      webstate.setFeedbackRecord(messageId, type, reason);
-      return json(res, 200, { ok: true, type, profile: webstate.feedbackProfile() });
-    }
-    const count = webstate.addFeedback(type);
-    if (count == null) return json(res, 400, { error: "unknown_feedback_type", type });
-    webstate.setFeedbackRecord(messageId, type, reason);
-    return json(res, 200, { ok: true, type, count, profile: webstate.feedbackProfile() });
-  }
   if (p === "/api/websearch/state" && req.method === "GET") {
     return json(res, 200, {
       copy: webdecide.COPY,
