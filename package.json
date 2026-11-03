@@ -1,0 +1,20 @@
+{
+  "name": "openchat",
+  "version": "1.0.0",
+  "private": true,
+  "description": "OpenChat - free models, private by default, with keyless web search in the answers.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "browser": "node install-browser.js",
+    "generate:pdf-templates": "node tools/generate_pdf_templates.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "pdf-lib": "^1.17.1",
+    "pdfkit": "^0.20.2"
+  }
+}

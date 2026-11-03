@@ -1,0 +1,15 @@
+#setup of api
+
+$env:OPENROUTER_API_KEY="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"   # session env var
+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
+
+# running the server
+node server.js
+
+
+
+# stoping the server
+
+Get-CimInstance Win32_Process -Filter "Name='node.exe'" |
+  Where-Object { $_.CommandLine -like '*server.js*' } |
+  ForEach-Object { Stop-Process -Id $_.ProcessId -Force }

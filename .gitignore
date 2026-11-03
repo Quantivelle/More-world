@@ -1,0 +1,17 @@
+# server-side secret — never commit
+openrouter-key.txt
+.env
+
+# local state of the web search feature (the switch lives here)
+websearch.config.json
+webstate.json
+
+# noise
+node_modules/
+.DS_Store
+*.log
+
+# the AI computer's private workspace (created on the user's machine)
+.openchat-workspace/
+.andromity/
+.aider*

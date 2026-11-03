@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PDF Form Sanity Check</title>
+  <style>
+    body {
+      font-family: sans-serif;
+      max-width: 720px;
+      margin: 32px auto;
+      padding: 0 16px;
+    }
+    #result {
+      border: 1px solid #ccc;
+      border-radius: 4px;
+      padding: 12px;
+      white-space: pre-wrap;
+    }
+  </style>
+</head>
+<body>
+  <div id="result" role="status" aria-live="polite">Checking PDF form...</div>
+
+  <script type="module">
+    import { PDFDocument } from "https://cdn.jsdelivr.net/npm/pdf-lib@latest/+esm";
+
+    const result = document.getElementById("result");
+
+    async function checkPdfForm() {
+      let response;
+      try {
+        response = await fetch("./templates/form.pdf");
+      } catch (error) {
+        console.error("Could not fetch the PDF template:", error);
+        result.textContent = `FAIL: ${error.message || error}`;
+        return;
+      }
+
+      if (!response.ok) {
+        const message = `fetch failed with status ${response.status}`;
+        console.error(message);
+        result.textContent = `FAIL: ${message}`;
+        return;
+      }
+
+      let bytes;
+      try {
+        bytes = await response.arrayBuffer();
+      } catch (error) {
+        console.error("Could not read the PDF template bytes:", error);
+        result.textContent = `FAIL: ${error.message || error}`;
+        return;
+      }
+
+      if (!bytes || bytes.byteLength === 0) {
+        console.warn("The PDF template has no bytes.");
+        result.textContent = "FAIL: template bytes are empty";
+        return;
+      }
+
+      let pdfDoc;
+      try {
+        pdfDoc = await PDFDocument.load(bytes);
+      } catch (error) {
+        console.error("Could not load the PDF template:", error);
+        result.textContent = `FAIL: ${error.message || error}`;
+        return;
+      }
+
+      let form;
+      try {
+        form = pdfDoc.getForm();
+      } catch (error) {
+        console.error("Could not access the PDF form:", error);
+        result.textContent = `FAIL: ${error.message || error}`;
+        return;
+      }
+
+      let fields;
+      try {
+        fields = form.getFields();
+      } catch (error) {
+        console.error("Could not read the PDF form fields:", error);
+        result.textContent = `FAIL: ${error.message || error}`;
+        return;
+      }
+
+      const names = [];
+      try {
+        fields.forEach((field) => {
+          try {
+            names.push(field.getName());
+          } catch (error) {
+            console.warn("Could not read one form field name:", error);
+          }
+        });
+      } catch (error) {
+        console.error("Could not collect the PDF form field names:", error);
+        result.textContent = `FAIL: ${error.message || error}`;
+        return;
+      }
+
+      result.textContent = `PASS: loaded ${names.length} fields: ${names.join(", ")}`;
+    }
+
+    checkPdfForm();
+  </script>
+</body>
+</html>

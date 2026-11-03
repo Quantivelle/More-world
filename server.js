@@ -1,0 +1,1009 @@
+#!/usr/bin/env node
+/* ============================================================
+   OpenChat proxy — zero dependencies, Node 18+.
+   Holds the OpenRouter key server-side so it never reaches the page.
+
+   Run:  node server.js            (then open http://localhost:5173)
+   Key:  set OPENROUTER_API_KEY, or drop it in ./openrouter-key.txt
+   ============================================================ */
+
+const http = require("node:http");
+const fs = require("node:fs");
+const path = require("node:path");
+const { Readable, Transform } = require("node:stream");
+const { URL } = require("node:url");
+const webSearch = require("./websearch.js");
+const webdecide = require("./webdecide.js");
+const webstate = require("./webstate.js");
+
+/* Respan tracing — server-side only, and off until RESPAN_API_KEY is set.
+   The SDK reads the key (and the optional RESPAN_BASE_URL) from the
+   environment; it observes calls to supported LLM SDKs and never changes how
+   this server talks to a model. */
+let respan = null;
+const respanReady = (async () => {
+  if (!process.env.RESPAN_API_KEY) return null;
+  try {
+    const { Respan } = await import("@respan/respan");
+    const client = new Respan({
+      apiKey: process.env.RESPAN_API_KEY,
+      baseURL: process.env.RESPAN_BASE_URL,
+      appName: "openchat",
+    });
+    await client.initialize();
+    respan = client;
+    console.log("Respan tracing: on");
+    return client;
+  } catch (e) {
+    console.error("[respan] tracing off ->", (e && e.message) || e);
+    return null;
+  }
+})();
+
+const ROOT = __dirname;
+const PORT = Number(process.env.PORT || 5173);
+const HOST = process.env.HOST || "127.0.0.1";
+const OR = "https://openrouter.ai/api/v1";
+const MIME = {
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  ".pdf": "application/pdf",
+  ".png": "image/png",
+  ".ico": "image/x-icon",
+  ".txt": "text/plain; charset=utf-8",
+  ".md": "text/plain; charset=utf-8",
+  ".map": "application/json; charset=utf-8",
+};
+
+function readKey() {
+  if (process.env.OPENROUTER_API_KEY) return process.env.OPENROUTER_API_KEY.trim();
+  try {
+    const f = path.join(ROOT, "openrouter-key.txt");
+    if (fs.existsSync(f)) return fs.readFileSync(f, "utf8").trim();
+  } catch {}
+  try {
+    const env = fs.readFileSync(path.join(ROOT, ".env"), "utf8");
+    const m = env.match(/^OPENROUTER_API_KEY\s*=\s*(.+)$/m);
+    if (m) return m[1].trim().replace(/^["']|["']$/g, "");
+  } catch {}
+  return "";
+}
+let API_KEY = readKey();
+
+/* ---------- model cache ---------- */
+let modelCache = { at: 0, list: [] };
+async function freeModels() {
+  if (Date.now() - modelCache.at < 10 * 60 * 1000 && modelCache.list.length) return modelCache.list;
+  const r = await fetch(`${OR}/models`, { headers: { Authorization: `Bearer ${API_KEY}` } });
+  if (!r.ok) throw new Error(`models ${r.status}`);
+  const j = await r.json();
+  const list = (j.data || [])
+    .filter((m) => typeof m.id === "string" && m.id.endsWith(":free"))
+    .map((m) => ({
+      id: m.id,
+      name: (m.name || m.id).replace(/:free$/i, "").trim(),
+      ctx: m.context_length || 0,
+      desc: (m.description || "").slice(0, 180),
+      vision: ((m.architecture && m.architecture.input_modalities) || []).includes("image"),
+      tools: Array.isArray(m.supported_parameters) && m.supported_parameters.includes("tools"),
+    }))
+    .sort((a, b) => b.ctx - a.ctx);
+  modelCache = { at: Date.now(), list };
+  return list;
+}
+
+/* ---------- helpers ---------- */
+const json = (res, code, obj) => {
+  const body = JSON.stringify(obj);
+  res.writeHead(code, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+  res.end(body);
+};
+const readBody = (req) =>
+  new Promise((resolve, reject) => {
+    let b = "";
+    req.on("data", (c) => {
+      b += c;
+      if (b.length > 4e6) {
+        reject(new Error("payload too large"));
+        req.destroy();
+      }
+    });
+    req.on("end", () => resolve(b));
+    req.on("error", reject);
+  });
+
+/* Only the files the app really needs are public. Everything else in the
+   project - keys, state, source, models - stays behind the server. */
+const PUBLIC_FILES = new Set([
+  "index.html",
+  "app.js",
+  "style.css",
+  "manifest.webmanifest",
+  "icon.svg",
+  "sw.js",
+  /* the Word tool: the module that fills the templates */
+  "docx.js",
+  /* the PDF tool: the module that fills the form template */
+  "pdf.js",
+]);
+/* templates/<id>.docx and templates/catalog.json — the design catalog the
+   app renders from and the model reads from. Lowercase names only, exactly
+   like the ids in catalog.json. */
+const TEMPLATE_FILE_RE = /^templates\/[a-z0-9][a-z0-9_-]*(?:\.docx|\.pdf|\.json)$/;
+
+/* keep a resolved path inside the project root — the static server must
+   never read outside it, whatever the request looks like */
+function isInside(root, target) {
+  const rel = path.relative(root, target);
+  return !!rel && rel !== ".." && !rel.startsWith(".." + path.sep) && !path.isAbsolute(rel);
+}
+
+function serveStatic(req, res, urlPath) {
+  let rel = "";
+  try {
+    rel = decodeURIComponent(urlPath.split("?")[0]);
+  } catch {
+    return json(res, 400, { error: "bad path" });
+  }
+  if (rel === "/" || rel === "") rel = "/index.html";
+  const name = rel.replace(/^[/\\]+/, "").replace(/\\/g, "/").toLowerCase();
+  let file = "";
+  if (PUBLIC_FILES.has(name)) file = path.join(ROOT, name);
+  else if (TEMPLATE_FILE_RE.test(name)) file = path.join(ROOT, name);
+  else return json(res, 404, { error: "not found" });
+  const resolved = path.resolve(file);
+  if (!isInside(ROOT, resolved)) return json(res, 403, { error: "forbidden" });
+  fs.stat(resolved, (err, st) => {
+    if (err || !st.isFile()) return json(res, 404, { error: "not found" });
+    const ext = path.extname(resolved).toLowerCase();
+    const etag = `"${st.size.toString(16)}-${st.mtimeMs.toString(16)}"`;
+    // always revalidate: a stale app.js is the single most annoying bug here
+    res.setHeader("cache-control", "no-cache");
+    res.setHeader("etag", etag);
+    if (req.headers["if-none-match"] === etag) {
+      res.writeHead(304);
+      return res.end();
+    }
+    res.writeHead(200, { "content-type": MIME[ext] || "application/octet-stream" });
+    if (req.method === "HEAD") return res.end();
+    fs.createReadStream(resolved).pipe(res);
+  });
+}
+
+/* the last thing the user said - used as the web search query */
+function lastUserText(messages) {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m && m.role === "user" && typeof m.content === "string" && m.content.trim()) return m.content.trim();
+  }
+  return "";
+}
+
+/* Load workspace skills from one canonical folder and attach them to the
+   system context. The same skill file is used by VS Code discovery and the
+   live AI request; there is no separate prompt copy maintained by the server. */
+function loadWorkspaceSkills() {
+  const skillsRoot = path.join(ROOT, ".github", "skills");
+  if (!fs.existsSync(skillsRoot)) return [];
+  try {
+    const found = [];
+    const visit = (dir) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) visit(full);
+        else if (entry.isFile() && entry.name.toLowerCase() === "skill.md") found.push(full);
+      }
+    };
+    visit(skillsRoot);
+    return found
+      .map((file) => fs.readFileSync(file, "utf8").replace(/^---[\s\S]*?---\s*/i, "").trim())
+      .filter(Boolean);
+  } catch (error) {
+    console.error("[skills] could not load workspace skills:", error && error.message || error);
+    return [];
+  }
+}
+
+/* ---------- chat: proxy OpenRouter with automatic free-model fallback ---------- */
+async function chat(req, res) {
+  if (!API_KEY) return json(res, 503, { error: "no_api_key", message: "Set OPENROUTER_API_KEY on the server." });
+
+  let payload;
+  try {
+    payload = JSON.parse((await readBody(req)) || "{}");
+  } catch {
+    return json(res, 400, { error: "bad_json" });
+  }
+
+  const messages = Array.isArray(payload.messages) ? payload.messages : [];
+  if (!messages.length) return json(res, 400, { error: "no_messages" });
+  const chatId = typeof payload.chatId === "string" ? payload.chatId : "";
+
+  const workspaceSkills = loadWorkspaceSkills();
+  if (workspaceSkills.length) {
+    const skillText = workspaceSkills.map((text, index) => `WORKSPACE SKILL ${index + 1}:\n${text}`).join("\n\n");
+    const sys = messages.find((m) => m && m.role === "system");
+    if (sys && typeof sys.content === "string") sys.content += "\n\n" + skillText;
+    else messages.unshift({ role: "system", content: skillText });
+  }
+
+  /* ---------- the decision: may the web be used for this message? ----------
+     Cloned from the Claude Android app: the switch only says "you may
+     search", the assistant decides by itself. The app side only decides
+     whether the tool is on the table at all - it never searches by
+     itself, so a message that needs no current information costs
+     nothing and touches no website. */
+  const webOn = !!payload.web && webSearch.isEnabled();
+  let decision = null;
+  let webQuery = "";
+  if (webOn) {
+    // the decision is about the message the user sent, not about the
+    // shortened search query
+    const message = lastUserText(messages);
+    webQuery = (typeof payload.webQuery === "string" && payload.webQuery.trim()) || message;
+    decision = webdecide.decide(message || webQuery, {
+      lastTurnSearched: !!payload.lastTurnSearched,
+      feedback: webstate.decisionProfile(),
+    });
+    console.error("[webdecide]", decision.decision, "score=" + decision.score, decision.reasons[0] || "");
+  }
+
+  const wanted = typeof payload.model === "string" ? payload.model : "";
+  let chain = [wanted].filter(Boolean);
+  try {
+    const list = await freeModels();
+    const ids = list.map((m) => m.id);
+    if (!chain.length) chain = ids.slice(0, 4);
+    else chain = [chain[0], ...ids.filter((id) => id !== chain[0])];
+  } catch {
+    /* keep the requested model only */
+  }
+  chain = [...new Set(chain)].slice(0, 8);
+
+  const body = {
+    model: chain[0],
+    messages,
+    stream: true,
+    temperature: typeof payload.temperature === "number" ? payload.temperature : 0.7,
+    max_tokens: payload.max_tokens || 131072,
+    // thinking models (minimax, deepseek-r1, qwen3, …) burn the token budget on
+    // reasoning and answer with an empty content field. "effort: low" keeps the
+    // reasoning short; "enabled: false" is rejected outright by some endpoints,
+    // so it is dropped and the same model is retried.
+    reasoning: { effort: "low" },
+  };
+  if (payload.top_p) body.top_p = payload.top_p;
+  /* the model may search the web by itself - the same tool the Claude app
+     gives its model, in the function format OpenRouter speaks.
+     The tool is off the table only when the message clearly does not need
+     changing information (writing code, translating, history, definitions).
+     Everything else - the direct questions, the indirect ones and the
+     complicated ones - goes to the model, which decides. */
+  const toolAllowed = webOn && decision && decision.decision !== "offline";
+  const tools = [];
+  if (toolAllowed) {
+    tools.push(...webdecide.toolsFor(true));
+    /* the routing rubric goes with the tools, so a model that ignores a
+       keyword still knows when its own knowledge may be stale. This is the
+       prompt-based half of the decision system; the local reader is the
+       other half. */
+    const hint = webdecide.hint(decision);
+    if (hint) {
+      const sys = messages.find((m) => m && m.role === "system");
+      if (sys && typeof sys.content === "string") sys.content = sys.content + "\n\n" + hint;
+      else messages.unshift({ role: "system", content: hint });
+    }
+  }
+  if (tools.length) body.tools = tools;
+
+  /* the tool calls of one round */
+  const collectToolCalls = (into, deltas) => {
+    for (const tc of deltas || []) {
+      const idx = tc.index == null ? 0 : tc.index;
+      const slot = (into[idx] = into[idx] || { id: "", type: "function", function: { name: "", arguments: "" } });
+      if (tc.id) slot.id = tc.id;
+      if (tc.function) {
+        if (tc.function.name) slot.function.name += tc.function.name;
+        if (tc.function.arguments) slot.function.arguments += tc.function.arguments;
+      }
+    }
+  };
+
+  /* one request + one streamed answer */
+  const streamRound = async (b, writeHead) => {
+    const ac = new AbortController();
+    let upstream;
+    try {
+      upstream = await fetch(`${OR}/chat/completions`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${API_KEY}`,
+          "Content-Type": "application/json",
+          "HTTP-Referer": "http://localhost:" + PORT,
+          "X-Title": "OpenChat",
+        },
+        body: JSON.stringify(b),
+        signal: ac.signal,
+      });
+    } catch (e) {
+      return { error: { status: 0, message: e.message } };
+    }
+    if (!upstream.ok) {
+      let detail = "";
+      try {
+        detail = (await upstream.text()).slice(0, 400);
+      } catch {}
+      return { error: { status: upstream.status, detail } };
+    }
+
+    if (writeHead) {
+      res.writeHead(200, {
+        "content-type": "text/event-stream; charset=utf-8",
+        "cache-control": "no-cache, no-transform",
+        connection: "keep-alive",
+        "x-accel-buffering": "no",
+        "x-openchat-model": b.model,
+        "x-openchat-web-decision": decision ? decision.decision : "off",
+      });
+      // Client hung up -> cancel the upstream request through the AbortController.
+      // (Never call upstream.body.cancel() here: the stream is locked by the pipe and
+      //  the rejected promise would take the whole process down.)
+      const stop = () => {
+        try {
+          ac.abort();
+        } catch {}
+      };
+      res.on("close", stop);
+      res.on("error", stop);
+    }
+
+    const src = Readable.fromWeb(upstream.body);
+    src.on("error", (e) => {
+      console.error("[upstream stream]", (e && e.message) || e);
+      try {
+        res.end();
+      } catch {}
+    });
+
+    // OpenRouter signals the end of the answer with "data: [DONE]" but often
+    // keeps the socket open afterwards. Piping straight through would leave the
+    // browser waiting forever, so we watch for the terminator (and for silence)
+    // and close the response ourselves.
+    let lastByte = Date.now();
+    let finished = false;
+    let resolveDone;
+    const done = new Promise((r) => {
+      resolveDone = r;
+    });
+    const endNow = () => {
+      if (finished) return;
+      finished = true;
+      clearInterval(watchdog);
+      clearTimeout(hardCap);
+      // the response is NOT ended here: a tool round may follow, so the
+      // answer stream stays open until the last round is done
+      resolveDone();
+    };
+    const watchdog = setInterval(() => {
+      if (Date.now() - lastByte > 300000) endNow(); // 5 min of silence -> give up
+    }, 5000);
+    const hardCap = setTimeout(endNow, 30 * 60 * 1000); // long-document absolute ceiling
+
+    // the assistant text and the tool calls of this round
+    let assistantText = "";
+    let reasoningText = "";
+    const reasoningDetails = new Map();
+    const toolCalls = [];
+    let sseBuf = "";
+    let out = "";
+    const tap = new Transform({
+      transform(chunk, _enc, cb) {
+        lastByte = Date.now();
+        sseBuf += chunk.toString("utf8");
+        let i;
+        while ((i = sseBuf.indexOf("\n")) >= 0) {
+          const line = sseBuf.slice(0, i);
+          const trimmed = line.trim();
+          sseBuf = sseBuf.slice(i + 1);
+          if (!trimmed.startsWith("data:")) {
+            out += line + "\n";
+            continue;
+          }
+          const raw = trimmed.slice(5).trim();
+          if (!raw) continue;
+          if (raw === "[DONE]") {
+            // the server ends the answer itself, so the browser can keep
+            // reading while a tool round follows - but the terminator still
+            // goes through, so the client sees a clean end
+            out += line + "\n";
+            setTimeout(endNow, 25);
+            continue;
+          }
+          try {
+            const j = JSON.parse(raw);
+            const ch = j.choices && j.choices[0];
+            const d = ch && ch.delta;
+            if (d) {
+              if (d.content) assistantText += d.content;
+              const think =
+                d.reasoning ||
+                d.reasoning_content ||
+                (Array.isArray(d.reasoning_details)
+                  ? d.reasoning_details.map((r) => r.text || "").join("")
+                  : "");
+              if (think) reasoningText += think;
+              /* the exact reasoning blocks are kept so they can be handed
+                 back with the tool call - a reasoning model that does not
+                 get its own reasoning back answers with nothing */
+              if (Array.isArray(d.reasoning_details)) {
+                for (const rd of d.reasoning_details) {
+                  if (rd && typeof rd === "object" && rd.text) {
+                    reasoningDetails.set(rd.index == null ? 0 : rd.index, rd);
+                  }
+                }
+              }
+              if (d.tool_calls) collectToolCalls(toolCalls, d.tool_calls);
+            }
+            if (ch && ch.finish_reason) setTimeout(endNow, 25);
+          } catch {}
+          out += line + "\n";
+        }
+        if (out) {
+          const chunkOut = out;
+          out = "";
+          cb(null, chunkOut);
+        } else cb(null, "");
+      },
+      flush(cb) {
+        if (sseBuf) {
+          const rest = sseBuf;
+          sseBuf = "";
+          cb(null, rest);
+        } else cb();
+      },
+    });
+    // end:false - the answer stream stays open, a tool round may follow
+    src.pipe(tap).pipe(res, { end: false });
+    src.on("end", () => setTimeout(endNow, 25));
+    res.on("close", () => {
+      clearInterval(watchdog);
+      clearTimeout(hardCap);
+      endNow();
+    });
+    await done;
+    return {
+      assistantText,
+      reasoningText,
+      reasoningDetails: [...reasoningDetails.values()].sort((a, b) => (a.index || 0) - (b.index || 0)),
+      toolCalls,
+    };
+  };
+
+  /* a small event for the client, inside the answer stream */
+  const event = (obj) => {
+    try {
+      res.write("data: " + JSON.stringify({ __openchat: obj }) + "\n\n");
+      console.error("[tool] event written:", JSON.stringify(obj));
+    } catch (e) {
+      console.error("[tool] event FAILED:", e && e.message);
+    }
+  };
+
+  /* ---------- the permission gate ----------
+     One place asks the user, so every outbound website gets the same sheet
+     and the same four scopes. The turn really stops here until the user
+     answers (or the request times out). */
+  const approvalOptions = [
+    { id: webstate.APPROVAL_OPTIONS.ONCE, label: webdecide.COPY.approvalOnce },
+    { id: webstate.APPROVAL_OPTIONS.PER_CHAT, label: webdecide.COPY.approvalChat },
+    { id: webstate.APPROVAL_OPTIONS.SITE, label: webdecide.COPY.approvalSite },
+    { id: webstate.APPROVAL_OPTIONS.ALWAYS, label: webdecide.COPY.approvalAlwaysSite },
+  ];
+
+  const askSitePermission = ({ url, domain, toolName, toolUseId, header, timeoutMs }) => {
+    return webstate.requestApproval({
+      url,
+      domain,
+      toolName,
+      toolUseId,
+      chatId,
+      timeoutMs,
+      notify: (approvalId) => {
+        event({
+          type: "tool_approval",
+          id: approvalId,
+          tool: toolName,
+          toolUseId,
+          url,
+          domain: webstate.normaliseDomain(domain),
+          title: header,
+          header: header,
+          options: approvalOptions,
+          denyLabel: webdecide.COPY.approvalDeny,
+          timeoutMs: timeoutMs || 120000,
+        });
+      },
+    });
+  };
+
+  /* ---------- the web_fetch tool: one page, behind the approval gate ----------
+     Cloned from the app: reaching a website needs the user's permission
+     (APPROVAL_OPTION_ONCE / _PER_CHAT / _SITE / _ALWAYS).
+     One refusal is enough: after it the model is told to answer with what
+     it has, so the turn cannot end up waiting for a second permission. */
+  let fetchRefused = false;
+  const runWebFetch = async (call, args) => {
+    const rawUrl = String(args.url || "").trim();
+    const toolUseId = call.id || "";
+    if (fetchRefused) {
+      const msg =
+        "The user has already refused a website for this answer, so no more pages are opened. " +
+        "Answer with the information you already have.";
+      event({ type: "web_fetch", state: "denied", url: rawUrl, domain: webSearch.hostOf(rawUrl), toolUseId });
+      return { text: msg };
+    }
+    let url = rawUrl;
+    try {
+      const u = new URL(rawUrl);
+      if (u.protocol !== "http:" && u.protocol !== "https:") throw new Error("only http and https links can be read");
+      url = u.toString();
+    } catch (e) {
+      const msg = "The link could not be opened: " + ((e && e.message) || e);
+      event({ type: "web_fetch", state: "error", url: rawUrl, error: msg });
+      return { text: msg };
+    }
+    const domain = webstate.normaliseDomain(webSearch.hostOf(url));
+    event({ type: "web_fetch", state: "requested", url, domain, toolUseId });
+
+    let approved = webstate.isDomainAllowed(domain, chatId);
+    let option = approved ? webstate.domainScope(domain, chatId) : "";
+    if (!approved) {
+      const decision = await askSitePermission({
+        url,
+        domain,
+        toolName: "web_fetch",
+        toolUseId,
+        header: webdecide.COPY.approvalHeader
+          .replace("%1$s", webdecide.TOOLS.webFetch.verb)
+          .replace("%2$s", domain),
+      });
+      approved = !!decision.approved;
+      option = decision.option || "";
+      if (!approved) {
+        fetchRefused = true;
+        const msg = decision.timedOut
+          ? "The user did not answer the permission request for " + domain + " in time, so the page was not opened."
+          : "The user denied the request to open " + domain + ".";
+        event({ type: "web_fetch", state: "denied", url, domain, toolUseId });
+        webstate.setToolState(toolUseId, "web_fetch", url, "denied");
+        return { text: msg };
+      }
+    }
+    event({ type: "web_fetch", state: "fetching", url, domain, toolUseId, option });
+    try {
+      const page = await webSearch.fetchPage(url);
+      webstate.setToolState(toolUseId, "web_fetch", url, "fetched");
+      event({
+        type: "web_fetch",
+        state: "done",
+        url,
+        domain,
+        toolUseId,
+        length: page.length,
+        title: webdecide.COPY.fetchSheetTitle,
+      });
+      const head = "Page content from " + domain + " (" + url + "):\n";
+      return { text: head + (page.text || "") };
+    } catch (e) {
+      const msg = "The page could not be read: " + ((e && e.message) || e);
+      event({ type: "web_fetch", state: "error", url, domain, toolUseId, error: msg });
+      return { text: msg };
+    }
+  };
+
+  const runWebToolCall = async (call, round, toolMessages) => {
+    const toolCallId = call.id || "call_" + round;
+    let args = {};
+    try {
+      args = JSON.parse(call.function.arguments || "{}");
+    } catch {}
+    const isFetch = /web_fetch/i.test(call.function.name || "");
+    if (isFetch) {
+      const toolResult = await runWebFetch(call, args);
+      toolMessages.push({
+        role: "tool",
+        tool_call_id: toolCallId,
+        content: toolResult.text || "The page could not be read.",
+      });
+      return;
+    }
+    const q = String(args.query || webQuery || "").trim();
+    event({ type: "web_search", state: "searching", query: q });
+    let text = "";
+    let provider = "";
+    let count = 0;
+    /* every page that is actually opened is asked about first. The
+       scope set only remembers "once" answers for this one search;
+       per-chat / site / always are remembered by webstate. */
+    const approvedNow = new Set();
+    const readDeadline = Date.now() + 100000;
+    const canRead = async (host) => {
+      const key = webstate.normaliseDomain(host);
+      if (!key) return false;
+      if (approvedNow.has(key)) return true;
+      if (webstate.isDomainAllowed(key, chatId)) return true;
+      if (autoReadRefused) return false;
+      /* never open a fresh permission sheet after the answer stopped
+         waiting for the page reads */
+      if (Date.now() > readDeadline) return false;
+      const decision = await askSitePermission({
+        url: "https://" + key + "/",
+        domain: key,
+        toolName: "web_search",
+        toolUseId: call.id || "",
+        header: webdecide.COPY.approvalHeader.replace("%1$s", "read").replace("%2$s", key),
+        timeoutMs: 120000,
+      });
+      if (!decision.approved) {
+        autoReadRefused = true;
+        event({ type: "web_fetch", state: "denied", url: "https://" + key + "/", domain: key, toolUseId: call.id || "" });
+        return false;
+      }
+      approvedNow.add(key);
+      event({ type: "web_fetch", state: "fetching", url: "https://" + key + "/", domain: key, toolUseId: call.id || "", option: decision.option || "" });
+      return true;
+    };
+    try {
+      const ctx = await webSearch.contextFor(q, {
+        count: 6,
+        scope: chatId,
+        canRead,
+        pageWaitMs: 240000,
+      });
+      text = (ctx && ctx.text) || "";
+      provider = (ctx && ctx.provider) || "";
+      count = (ctx && ctx.results) || 0;
+    } catch (err) {
+      text = "The web search failed: " + ((err && err.message) || err);
+    }
+    // the server is the authority on how many searches this device made
+    const searches = webstate.addSearch();
+    event({ type: "web_search", state: "done", query: q, provider, results: count, searches });
+    webstate.setToolState(call.id, "web_search", q, "searched");
+    toolMessages.push({
+      role: "tool",
+      tool_call_id: toolCallId,
+      content: text || "No results found.",
+    });
+  };
+
+  let lastErr = null;
+  /* one "no" is enough for the automatic page reads in this turn: the
+     assistant continues with the snippets and the user is not asked for
+     website after website. An explicit web_fetch can still ask. */
+  let autoReadRefused = false;
+  for (const model of chain) {
+    body.model = model;
+    // two attempts per model: with the reasoning flag, then without it
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const first = await streamRound(body, true);
+      if (first.error) {
+        const e = first.error;
+        lastErr = e;
+        if (e.status === 0) {
+          if (!res.headersSent) return json(res, 502, { error: "upstream", status: 0, detail: e.message });
+          try {
+            res.end();
+          } catch {}
+          return;
+        }
+        // provider rejected the reasoning flag -> retry THIS model without it
+        if (e.status === 400 && body.reasoning && attempt === 0) {
+          delete body.reasoning;
+          continue;
+        }
+        lastErr = { status: e.status, detail: e.detail };
+        // 403 = model gated to agentic harnesses, 429 = rate limited -> try the next one
+        if ([400, 402, 403, 404, 408, 425, 429, 500, 502, 503].includes(e.status)) break;
+        if (!res.headersSent) return json(res, e.status, { error: "upstream", status: e.status, detail: e.detail });
+        try {
+          res.end();
+        } catch {}
+        return;
+      }
+
+      /* the model asked for a tool - run it, then let the model continue */
+      console.error("[tool] round1 tool calls:", JSON.stringify((first.toolCalls || []).map((t) => t.function)), "webOn:", webOn);
+      /* the model often says something before it calls the tool ("I'll look
+         that up"). That belongs in the step list, not in the answer, so the
+         client is told that a tool round starts here. */
+      if (first.toolCalls && first.toolCalls.length) {
+        const t0 = first.toolCalls[0];
+        let q0 = "";
+        try {
+          const a0 = JSON.parse((t0.function && t0.function.arguments) || "{}");
+          q0 = String(a0.query || a0.url || a0.command || "").trim();
+        } catch {}
+        event({ type: "tool_use", tool: (t0.function && t0.function.name) || "", query: q0 });
+      }
+      let round = 0;
+      let current = first;
+      const serverAdded = [];
+      while (webOn && current.toolCalls && current.toolCalls.length && round < 5) {
+        round++;
+        const allCalls = current.toolCalls;
+        const webCalls = allCalls.filter((t) => t.function && /web_(search|fetch)/i.test(t.function.name));
+        if (!webCalls.length) break;
+
+        const toolMessages = [];
+        for (const call of webCalls) await runWebToolCall(call, round, toolMessages);
+        /* the model continues with the results in hand */
+        const assistantTurn = {
+          role: "assistant",
+          content: current.assistantText || null,
+          tool_calls: current.toolCalls,
+        };
+        /* a reasoning model that does not get its own reasoning back after
+           a tool call answers with nothing at all - so it is handed back */
+        if (current.reasoningDetails && current.reasoningDetails.length) {
+          assistantTurn.reasoning_details = current.reasoningDetails;
+        } else if (current.reasoningText) {
+          assistantTurn.reasoning = current.reasoningText;
+        }
+        messages.push(assistantTurn);
+        serverAdded.push(assistantTurn);
+        for (const t of toolMessages) {
+          messages.push(t);
+          serverAdded.push(t);
+        }
+        body.messages = messages;
+        current = await streamRound(body, false);
+        if (current.error) break;
+      }
+
+      /* Some of the thinking models answer with an empty content field when
+         the reasoning flag is on - the reasoning arrives, the answer does not.
+         That must never reach the user as a blank bubble, so the same request
+         is sent once more without the reasoning flag. */
+      if (!current.assistantText && body.reasoning) {
+        console.error("[answer] the model returned no answer - retrying without the reasoning flag");
+        delete body.reasoning;
+        const retry = await streamRound(body, false);
+        if (!retry.error && retry.assistantText) current = retry;
+      }
+      console.error(
+        "[answer] final:",
+        (current.assistantText || "").length,
+        "chars of answer,",
+        (current.reasoningText || "").length,
+        "chars of reasoning"
+      );
+      if (!current.assistantText && !current.reasoningText) {
+        // nothing at all came back - let the next model try
+        console.error("[answer] " + model + " returned nothing - trying the next model");
+        break;
+      }
+      if (!current.assistantText) {
+        // the model only thought out loud and then stopped
+        res.write(
+          "data: " +
+            JSON.stringify({
+              __openchat: {
+                type: "empty_answer",
+                text:
+                  "The model only returned its reasoning and no answer. Send the message again, or pick another model in Settings.",
+              },
+            }) +
+            "\n\n"
+        );
+      }
+      // the answer is over - close the stream
+      try {
+        res.end();
+      } catch {}
+      return;
+    }
+  }
+  if (res.headersSent) {
+    try {
+      res.end();
+    } catch {}
+    return;
+  }
+  return json(res, lastErr?.status && lastErr.status !== 0 ? lastErr.status : 502, {
+    error: "upstream_failed",
+    message:
+      lastErr?.status === 429
+        ? "OpenRouter rate-limited this key on every free model. Wait a minute and retry."
+        : lastErr?.status === 403
+          ? "These free models are gated to agentic harnesses. Pick another model or retry."
+          : "No free model could serve this request right now. Retry in a moment.",
+    detail: lastErr?.detail || lastErr?.message || "all free models unavailable",
+  });
+}
+
+/* ---------- server ---------- */
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
+  const p = url.pathname;
+
+  if (p === "/api/health") {
+    return json(res, 200, { ok: true, key: !!API_KEY, node: process.version });
+  }
+  if (p === "/api/about") {
+    return json(res, 200, {
+      name: "OpenChat",
+      components: [{ name: "MalikClaw web search (ported)", license: "MIT" }],
+      privacy:
+        "Only the conversation is sent to the model service you chose. Web searches run from this device against keyless public endpoints.",
+    });
+  }
+  if (p === "/api/models") {
+    if (!API_KEY) return json(res, 503, { error: "no_api_key" });
+    try {
+      const list = await freeModels();
+      return json(res, 200, { models: list });
+    } catch (e) {
+      return json(res, 502, { error: "models_failed", detail: String(e.message || e) });
+    }
+  }
+  if (p === "/api/websearch/config") {
+    if (req.method === "POST") {
+      let body = {};
+      try {
+        body = JSON.parse((await readBody(req)) || "{}");
+      } catch {}
+      const cfg = webSearch.setConfig(body);
+      return json(res, 200, { enabled: cfg.enabled, config: cfg });
+    }
+    return json(res, 200, { enabled: webSearch.isEnabled(), config: webSearch.getConfig() });
+  }
+  if (p === "/api/websearch" && req.method === "POST") {
+    // the feature is off -> it really does nothing
+    if (!webSearch.isEnabled()) {
+      return json(res, 403, { error: "web_search_disabled", message: "The web search feature is switched off." });
+    }
+    let body = {};
+    try {
+      body = JSON.parse((await readBody(req)) || "{}");
+    } catch {}
+    const query = typeof body.query === "string" ? body.query.trim() : "";
+    if (!query) return json(res, 400, { error: "query_required", message: "query is required" });
+    try {
+      const job = webSearch.startSearch(query, Number(body.count) || undefined);
+      return json(res, 202, { jobId: job.id, job: webSearch.jobStatus(job) });
+    } catch (e) {
+      return json(res, 500, { error: "web_search_failed", message: String((e && e.message) || e) });
+    }
+  }
+  if (p === "/api/websearch/decide" && req.method === "POST") {
+    let body = {};
+    try {
+      body = JSON.parse((await readBody(req)) || "{}");
+    } catch {}
+    const text = typeof body.text === "string" ? body.text : "";
+    const d = webdecide.decide(text, {
+      lastTurnSearched: !!body.lastTurnSearched,
+      feedback: webstate.decisionProfile(),
+    });
+    return json(res, 200, {
+      search: d.decision === "search",
+      decision: d.decision,
+      score: d.score,
+      reasons: d.reasons,
+      trigger: d.trigger,
+      explain: webdecide.explain(d),
+      query: d.decision === "search" ? webdecide.buildQuery(text) : "",
+      copy: webdecide.COPY,
+    });
+  }
+  if (p === "/api/tool-approval" && req.method === "POST") {
+    let body = {};
+    try {
+      body = JSON.parse((await readBody(req)) || "{}");
+    } catch {}
+    const id = typeof body.id === "string" ? body.id : "";
+    const approved = body.approved === true;
+    const option = typeof body.option === "string" ? body.option : webstate.APPROVAL_OPTIONS.ONCE;
+    const ok = webstate.resolveApproval(id, approved, option);
+    return json(res, ok ? 200 : 404, {
+      ok,
+      error: ok ? undefined : "no_pending_approval",
+      pending: webstate.pendingApprovals(),
+    });
+  }
+  if (p === "/api/websearch/feedback" && req.method === "POST") {
+    let body = {};
+    try {
+      body = JSON.parse((await readBody(req)) || "{}");
+    } catch {}
+    const type = typeof body.type === "string" ? body.type : "";
+    const messageId = typeof body.messageId === "string" ? body.messageId : "";
+    const reason = typeof body.reason === "string" ? body.reason : "";
+    if (body.remove === true) {
+      // the user withdrew the rating - take the flag back
+      const before = webstate.feedbackRecord(messageId);
+      if (before) {
+        webstate.removeFeedback(before.type);
+        webstate.setFeedbackRecord(messageId, null, "");
+        return json(res, 200, {
+          ok: true,
+          removed: before.type,
+          count: webstate.feedbackProfile(),
+          profile: webstate.feedbackProfile(),
+        });
+      }
+      return json(res, 200, { ok: true, removed: null, profile: webstate.feedbackProfile() });
+    }
+    if (type === "upvote" || type === "negative") {
+      // a rating without a web-search flag - the reason is optional
+      webstate.setFeedbackRecord(messageId, type, reason);
+      return json(res, 200, { ok: true, type, profile: webstate.feedbackProfile() });
+    }
+    const count = webstate.addFeedback(type);
+    if (count == null) return json(res, 400, { error: "unknown_feedback_type", type });
+    webstate.setFeedbackRecord(messageId, type, reason);
+    return json(res, 200, { ok: true, type, count, profile: webstate.feedbackProfile() });
+  }
+  if (p === "/api/websearch/state" && req.method === "GET") {
+    return json(res, 200, {
+      copy: webdecide.COPY,
+      tools: webdecide.TOOLS,
+      toolRowKinds: webdecide.TOOL_ROW_KINDS,
+      approvalOptions: webstate.APPROVAL_OPTIONS,
+      feedbackTypes: webstate.FEEDBACK_TYPES,
+      allowedDomains: webstate.allowedDomains(),
+      pending: webstate.pendingApprovals(),
+      feedback: webstate.feedbackProfile(),
+      searches: webstate.searchCount(),
+    });
+  }
+  if (p === "/api/websearch/status") {
+    const id = url.searchParams.get("job");
+    const job = id ? webSearch.getJob(id) : webSearch.latestJob();
+    return json(res, 200, {
+      enabled: webSearch.isEnabled(),
+      job: job ? webSearch.jobStatus(job) : null,
+      config: webSearch.getConfig(),
+    });
+  }
+  if (p === "/api/chat" && req.method === "POST") {
+    try {
+      return await chat(req, res);
+    } catch (e) {
+      if (!res.headersSent) return json(res, 500, { error: "server", detail: String(e.message || e) });
+      res.end();
+    }
+  }
+  if (req.method !== "GET" && req.method !== "HEAD") return json(res, 405, { error: "method" });
+  return serveStatic(req, res, p);
+});
+
+/* Listen once tracing has either started or been skipped, so no model call is
+   made before Respan is ready. Without a key this resolves immediately. */
+respanReady.then(() => {
+  server.listen(PORT, HOST, () => {
+    console.log(`OpenChat  ->  http://${HOST}:${PORT}`);
+    console.log(API_KEY ? "OpenRouter key: loaded (server-side only)" : "OpenRouter key: MISSING  ->  set OPENROUTER_API_KEY");
+  });
+});
+
+/* A stray error must never take the server down mid-session. */
+process.on("unhandledRejection", (e) => console.error("[unhandledRejection]", (e && e.message) || e));
+process.on("uncaughtException", (e) => console.error("[uncaughtException]", (e && e.message) || e));
+
+process.on("SIGINT", async () => {
+  webSearch.stopBrowser();
+  if (respan) {
+    try {
+      await respan.flush();
+      await respan.shutdown();
+    } catch {}
+  }
+  server.close(() => process.exit(0));
+});

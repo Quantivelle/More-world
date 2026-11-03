@@ -1,0 +1,590 @@
+{
+  "version": 1,
+  "count": 56,
+  "shapes": {
+    "document": [
+      "title",
+      "subtitle",
+      "date",
+      "author",
+      "intro",
+      "sections[{heading,body}]",
+      "closing"
+    ],
+    "invoice": [
+      "title",
+      "number",
+      "date",
+      "from",
+      "to",
+      "items[{description,quantity,unitPrice,amount}]",
+      "subtotal",
+      "tax",
+      "total",
+      "payment",
+      "notes"
+    ]
+  },
+  "templates": [
+    {
+      "id": "document",
+      "name": "Classic Report",
+      "shape": "document",
+      "category": "Report",
+      "style": "classic, quiet grey",
+      "useFor": "school and formal reports",
+      "file": "document.docx",
+      "palette": "graphite"
+    },
+    {
+      "id": "report",
+      "name": "Modern Report",
+      "shape": "document",
+      "category": "Report",
+      "style": "modern navy, dark banner",
+      "useFor": "corporate and project reports",
+      "file": "report.docx",
+      "palette": "midnight"
+    },
+    {
+      "id": "executive-summary",
+      "name": "Executive Summary",
+      "shape": "document",
+      "category": "Report",
+      "style": "concise corporate",
+      "useFor": "one-page leadership summaries",
+      "file": "executive-summary.docx",
+      "palette": "midnight"
+    },
+    {
+      "id": "research-report",
+      "name": "Research Report",
+      "shape": "document",
+      "category": "Report",
+      "style": "scholarly plum",
+      "useFor": "studies and research findings",
+      "file": "research-report.docx",
+      "palette": "plum"
+    },
+    {
+      "id": "financial-report",
+      "name": "Financial Report",
+      "shape": "document",
+      "category": "Report",
+      "style": "grounded copper",
+      "useFor": "quarterly and annual numbers",
+      "file": "financial-report.docx",
+      "palette": "copper"
+    },
+    {
+      "id": "annual-review",
+      "name": "Annual Review",
+      "shape": "document",
+      "category": "Report",
+      "style": "regal, celebratory",
+      "useFor": "year-in-review documents",
+      "file": "annual-review.docx",
+      "palette": "royal"
+    },
+    {
+      "id": "work-report",
+      "name": "Work Status Report",
+      "shape": "document",
+      "category": "Report",
+      "style": "utilitarian, crisp",
+      "useFor": "weekly status updates",
+      "file": "work-report.docx",
+      "palette": "graphite"
+    },
+    {
+      "id": "white-paper",
+      "name": "White Paper",
+      "shape": "document",
+      "category": "Report",
+      "style": "authoritative slate",
+      "useFor": "thought-leadership papers",
+      "file": "white-paper.docx",
+      "palette": "slate"
+    },
+    {
+      "id": "case-study",
+      "name": "Case Study",
+      "shape": "document",
+      "category": "Report",
+      "style": "cool analytical",
+      "useFor": "customer and product cases",
+      "file": "case-study.docx",
+      "palette": "ocean"
+    },
+    {
+      "id": "business-proposal",
+      "name": "Business Proposal",
+      "shape": "document",
+      "category": "Proposal",
+      "style": "confident forest",
+      "useFor": "client proposals",
+      "file": "business-proposal.docx",
+      "palette": "forest"
+    },
+    {
+      "id": "project-proposal",
+      "name": "Project Proposal",
+      "shape": "document",
+      "category": "Proposal",
+      "style": "warm, persuasive serif",
+      "useFor": "internal project pitches",
+      "file": "project-proposal.docx",
+      "palette": "amber"
+    },
+    {
+      "id": "sales-proposal",
+      "name": "Sales Proposal",
+      "shape": "document",
+      "category": "Proposal",
+      "style": "sharp sapphire",
+      "useFor": "deals and vendor pitches",
+      "file": "sales-proposal.docx",
+      "palette": "sapphire"
+    },
+    {
+      "id": "business-plan",
+      "name": "Business Plan",
+      "shape": "document",
+      "category": "Plan",
+      "style": "investor navy",
+      "useFor": "startups and funding rounds",
+      "file": "business-plan.docx",
+      "palette": "sapphire"
+    },
+    {
+      "id": "project-plan",
+      "name": "Project Plan",
+      "shape": "document",
+      "category": "Plan",
+      "style": "clear, structured slate",
+      "useFor": "schedules and workplans",
+      "file": "project-plan.docx",
+      "palette": "slate"
+    },
+    {
+      "id": "marketing-plan",
+      "name": "Marketing Plan",
+      "shape": "document",
+      "category": "Plan",
+      "style": "energetic claret",
+      "useFor": "campaigns and go-to-market",
+      "file": "marketing-plan.docx",
+      "palette": "claret"
+    },
+    {
+      "id": "strategy-brief",
+      "name": "Strategy Brief",
+      "shape": "document",
+      "category": "Brief",
+      "style": "minimal executive",
+      "useFor": "decision-ready briefs",
+      "file": "strategy-brief.docx",
+      "palette": "onyx"
+    },
+    {
+      "id": "project-brief",
+      "name": "Project Brief",
+      "shape": "document",
+      "category": "Brief",
+      "style": "practical amber",
+      "useFor": "kickoffs and scope notes",
+      "file": "project-brief.docx",
+      "palette": "amber"
+    },
+    {
+      "id": "creative-brief",
+      "name": "Creative Brief",
+      "shape": "document",
+      "category": "Brief",
+      "style": "bold noir & gold",
+      "useFor": "agencies and design teams",
+      "file": "creative-brief.docx",
+      "palette": "onyx"
+    },
+    {
+      "id": "event-brief",
+      "name": "Event Brief",
+      "shape": "document",
+      "category": "Brief",
+      "style": "lively terracotta",
+      "useFor": "events and production teams",
+      "file": "event-brief.docx",
+      "palette": "terracotta"
+    },
+    {
+      "id": "meeting-agenda",
+      "name": "Meeting Agenda",
+      "shape": "document",
+      "category": "Agenda",
+      "style": "focused ocean blue",
+      "useFor": "meeting agendas",
+      "file": "meeting-agenda.docx",
+      "palette": "ocean"
+    },
+    {
+      "id": "meeting-minutes",
+      "name": "Meeting Minutes",
+      "shape": "document",
+      "category": "Minutes",
+      "style": "tidy practical teal",
+      "useFor": "minutes and action records",
+      "file": "meeting-minutes.docx",
+      "palette": "teal"
+    },
+    {
+      "id": "internal-memo",
+      "name": "Internal Memo",
+      "shape": "document",
+      "category": "Memo",
+      "style": "direct, no-nonsense",
+      "useFor": "internal memos",
+      "file": "internal-memo.docx",
+      "palette": "graphite"
+    },
+    {
+      "id": "policy-memo",
+      "name": "Policy Memo",
+      "shape": "document",
+      "category": "Memo",
+      "style": "institutional navy",
+      "useFor": "policy and compliance notes",
+      "file": "policy-memo.docx",
+      "palette": "midnight"
+    },
+    {
+      "id": "project-memo",
+      "name": "Project Memo",
+      "shape": "document",
+      "category": "Memo",
+      "style": "practical slate",
+      "useFor": "project updates",
+      "file": "project-memo.docx",
+      "palette": "slate"
+    },
+    {
+      "id": "cover-letter",
+      "name": "Cover Letter",
+      "shape": "document",
+      "category": "Letter",
+      "style": "elegant serif",
+      "useFor": "job applications",
+      "file": "cover-letter.docx",
+      "palette": "midnight"
+    },
+    {
+      "id": "formal-letter",
+      "name": "Formal Letter",
+      "shape": "document",
+      "category": "Letter",
+      "style": "traditional times",
+      "useFor": "official correspondence",
+      "file": "formal-letter.docx",
+      "palette": "graphite"
+    },
+    {
+      "id": "business-letter",
+      "name": "Business Letter",
+      "shape": "document",
+      "category": "Letter",
+      "style": "dependable slate",
+      "useFor": "client and partner letters",
+      "file": "business-letter.docx",
+      "palette": "slate"
+    },
+    {
+      "id": "client-letter",
+      "name": "Client Letter",
+      "shape": "document",
+      "category": "Letter",
+      "style": "friendly professional",
+      "useFor": "customer communication",
+      "file": "client-letter.docx",
+      "palette": "ocean"
+    },
+    {
+      "id": "personal-statement",
+      "name": "Personal Statement",
+      "shape": "document",
+      "category": "Letter",
+      "style": "refined italic plum",
+      "useFor": "applications and statements",
+      "file": "personal-statement.docx",
+      "palette": "plum"
+    },
+    {
+      "id": "recommendation-letter",
+      "name": "Recommendation Letter",
+      "shape": "document",
+      "category": "Letter",
+      "style": "warm classic green",
+      "useFor": "references and endorsements",
+      "file": "recommendation-letter.docx",
+      "palette": "forest"
+    },
+    {
+      "id": "cv-resume",
+      "name": "CV / Resume",
+      "shape": "document",
+      "category": "Resume",
+      "style": "clean onyx & gold",
+      "useFor": "curricula vitae",
+      "file": "cv-resume.docx",
+      "palette": "onyx"
+    },
+    {
+      "id": "academic-cv",
+      "name": "Academic CV",
+      "shape": "document",
+      "category": "Resume",
+      "style": "scholarly midnight",
+      "useFor": "academia and research roles",
+      "file": "academic-cv.docx",
+      "palette": "midnight"
+    },
+    {
+      "id": "modern-resume",
+      "name": "Modern Resume",
+      "shape": "document",
+      "category": "Resume",
+      "style": "fresh airy teal",
+      "useFor": "modern resumes",
+      "file": "modern-resume.docx",
+      "palette": "teal"
+    },
+    {
+      "id": "executive-resume",
+      "name": "Executive Resume",
+      "shape": "document",
+      "category": "Resume",
+      "style": "senior, elegant",
+      "useFor": "leadership resumes",
+      "file": "executive-resume.docx",
+      "palette": "claret"
+    },
+    {
+      "id": "company-profile",
+      "name": "Company Profile",
+      "shape": "document",
+      "category": "Profile",
+      "style": "premium midnight",
+      "useFor": "about-us and company decks",
+      "file": "company-profile.docx",
+      "palette": "midnight"
+    },
+    {
+      "id": "press-release",
+      "name": "Press Release",
+      "shape": "document",
+      "category": "Notice",
+      "style": "newswire classic",
+      "useFor": "announcements to media",
+      "file": "press-release.docx",
+      "palette": "graphite"
+    },
+    {
+      "id": "notice",
+      "name": "Official Notice",
+      "shape": "document",
+      "category": "Notice",
+      "style": "high-visibility amber",
+      "useFor": "public and office notices",
+      "file": "notice.docx",
+      "palette": "amber"
+    },
+    {
+      "id": "announcement",
+      "name": "Announcement",
+      "shape": "document",
+      "category": "Notice",
+      "style": "celebratory claret",
+      "useFor": "launches and good news",
+      "file": "announcement.docx",
+      "palette": "claret"
+    },
+    {
+      "id": "certificate",
+      "name": "Certificate",
+      "shape": "document",
+      "category": "Certificate",
+      "style": "gold-embossed noir",
+      "useFor": "awards and completions",
+      "file": "certificate.docx",
+      "palette": "onyx"
+    },
+    {
+      "id": "award-citation",
+      "name": "Award Citation",
+      "shape": "document",
+      "category": "Certificate",
+      "style": "formal midnight",
+      "useFor": "citations and honours",
+      "file": "award-citation.docx",
+      "palette": "midnight"
+    },
+    {
+      "id": "syllabus",
+      "name": "Course Syllabus",
+      "shape": "document",
+      "category": "Education",
+      "style": "structured indigo",
+      "useFor": "courses and teaching",
+      "file": "syllabus.docx",
+      "palette": "indigo"
+    },
+    {
+      "id": "lesson-plan",
+      "name": "Lesson Plan",
+      "shape": "document",
+      "category": "Education",
+      "style": "practical teal",
+      "useFor": "classroom planning",
+      "file": "lesson-plan.docx",
+      "palette": "teal"
+    },
+    {
+      "id": "essay",
+      "name": "Essay",
+      "shape": "document",
+      "category": "Education",
+      "style": "classic academic",
+      "useFor": "essays and papers",
+      "file": "essay.docx",
+      "palette": "royal"
+    },
+    {
+      "id": "checklist",
+      "name": "Checklist & Action Plan",
+      "shape": "document",
+      "category": "Checklist",
+      "style": "crisp mint",
+      "useFor": "tasks and action trackers",
+      "file": "checklist.docx",
+      "palette": "mint"
+    },
+    {
+      "id": "invoice",
+      "name": "Classic Invoice",
+      "shape": "invoice",
+      "category": "Money",
+      "style": "classic grid",
+      "useFor": "invoices and bills",
+      "file": "invoice.docx",
+      "palette": "graphite"
+    },
+    {
+      "id": "modern-invoice",
+      "name": "Modern Invoice",
+      "shape": "invoice",
+      "category": "Money",
+      "style": "sleek navy banner",
+      "useFor": "modern invoices",
+      "file": "modern-invoice.docx",
+      "palette": "midnight"
+    },
+    {
+      "id": "minimal-invoice",
+      "name": "Minimal Invoice",
+      "shape": "invoice",
+      "category": "Money",
+      "style": "whisper-quiet lines",
+      "useFor": "minimal invoices",
+      "file": "minimal-invoice.docx",
+      "palette": "slate"
+    },
+    {
+      "id": "bold-invoice",
+      "name": "Bold Invoice",
+      "shape": "invoice",
+      "category": "Money",
+      "style": "strong claret banner",
+      "useFor": "eye-catching invoices",
+      "file": "bold-invoice.docx",
+      "palette": "claret"
+    },
+    {
+      "id": "elegant-invoice",
+      "name": "Elegant Invoice",
+      "shape": "invoice",
+      "category": "Money",
+      "style": "noir & gold, framed",
+      "useFor": "premium invoices",
+      "file": "elegant-invoice.docx",
+      "palette": "onyx"
+    },
+    {
+      "id": "creative-invoice",
+      "name": "Creative Invoice",
+      "shape": "invoice",
+      "category": "Money",
+      "style": "expressive plum",
+      "useFor": "studios and creatives",
+      "file": "creative-invoice.docx",
+      "palette": "plum"
+    },
+    {
+      "id": "pro-forma-invoice",
+      "name": "Pro Forma Invoice",
+      "shape": "invoice",
+      "category": "Money",
+      "style": "maritime teal",
+      "useFor": "pro-forma and deposits",
+      "file": "pro-forma-invoice.docx",
+      "palette": "ocean"
+    },
+    {
+      "id": "consulting-invoice",
+      "name": "Consulting Invoice",
+      "shape": "invoice",
+      "category": "Money",
+      "style": "grounded forest",
+      "useFor": "consultants and contractors",
+      "file": "consulting-invoice.docx",
+      "palette": "forest"
+    },
+    {
+      "id": "retail-invoice",
+      "name": "Retail Invoice",
+      "shape": "invoice",
+      "category": "Money",
+      "style": "warm amber",
+      "useFor": "shops and retail",
+      "file": "retail-invoice.docx",
+      "palette": "amber"
+    },
+    {
+      "id": "quote",
+      "name": "Quotation",
+      "shape": "invoice",
+      "category": "Money",
+      "style": "crisp royal blue",
+      "useFor": "quotes and estimates for clients",
+      "file": "quote.docx",
+      "palette": "royal"
+    },
+    {
+      "id": "estimate",
+      "name": "Estimate",
+      "shape": "invoice",
+      "category": "Money",
+      "style": "earthy copper",
+      "useFor": "job estimates",
+      "file": "estimate.docx",
+      "palette": "copper"
+    },
+    {
+      "id": "receipt",
+      "name": "Receipt",
+      "shape": "invoice",
+      "category": "Money",
+      "style": "compact mint",
+      "useFor": "proof of payment",
+      "file": "receipt.docx",
+      "palette": "mint"
+    }
+  ]
+}

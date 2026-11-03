@@ -1,0 +1,19 @@
+{
+  "name": "OpenChat",
+  "short_name": "OpenChat",
+  "description": "Fast, private chat client powered by free OpenRouter models.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "share_target": {
+    "action": "./",
+    "method": "GET",
+    "params": { "title": "title", "text": "text", "url": "url" }
+  },
+  "background_color": "#f0eee6",
+  "theme_color": "#f0eee6",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}
