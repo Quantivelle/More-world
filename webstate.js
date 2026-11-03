@@ -252,36 +252,6 @@ function searchCount() {
 }
 
 /* ---------- the feedback the app measures on itself ---------- */
-function addFeedback(type) {
-  const t = String(type || "");
-  if (!(t in state.feedback)) return null;
-  state.feedback[t] = (state.feedback[t] || 0) + 1;
-  save();
-  return state.feedback[t];
-}
-
-/* take one back - the user withdrew the rating */
-function removeFeedback(type) {
-  const t = String(type || "");
-  if (!(t in state.feedback)) return null;
-  state.feedback[t] = Math.max(0, (state.feedback[t] || 0) - 1);
-  save();
-  return state.feedback[t];
-}
-
-/* remember what a message was rated, so a withdrawal knows what to undo */
-function setFeedbackRecord(messageId, type, reason) {
-  const id = String(messageId || "");
-  if (!id) return;
-  if (type) state.feedbackRecords[id] = { type, reason: reason || "" };
-  else delete state.feedbackRecords[id];
-  save();
-}
-
-function feedbackRecord(messageId) {
-  return state.feedbackRecords[String(messageId || "")] || null;
-}
-
 function feedbackProfile() {
   const f = state.feedback;
   return {
@@ -326,10 +296,6 @@ module.exports = {
   allowedDomains,
   addSearch,
   searchCount,
-  addFeedback,
-  removeFeedback,
-  setFeedbackRecord,
-  feedbackRecord,
   feedbackProfile,
   decisionProfile,
   setToolState,
