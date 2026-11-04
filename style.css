@@ -577,6 +577,35 @@ svg.sprite{position:absolute;width:0;height:0;overflow:hidden}
   padding:34px 40px;font-size:15px;background:var(--panel);
 }
 
+/* ============ slide decks: the .pptx card + its slide preview ============
+   Each slide is drawn the way the .pptx renders it — the deck's own look:
+   light-gray slide, title, short red accent line, bullets, footer. */
+.pptx-sheet-preview{background:var(--sunk)}
+.ps-slide{
+  position:relative;aspect-ratio:16/9;background:#F7F7F5;
+  border:1px solid var(--line-2);border-radius:6px;overflow:hidden;
+  padding:7% 8% 9%;font-family:Arial,Helvetica,sans-serif;margin:0 0 10px;
+}
+.ps-slide .ps-title{
+  font-size:clamp(13px,4.2cqw,22px);font-weight:700;color:#1A1A2E;
+  line-height:1.2;margin:0 0 4px;white-space:pre-wrap;
+}
+.ps-accent{width:22%;height:2.5px;background:#E94560;margin:6px 0 10px}
+.ps-body{color:#333333;font-size:clamp(10px,3cqw,15px);line-height:1.5}
+.ps-line{margin:0 0 4px;white-space:pre-wrap}
+.ps-foot{
+  position:absolute;left:0;right:0;bottom:4.5%;text-align:center;
+  font-size:clamp(7px,2cqw,10px);color:#999999;
+}
+.ps-more{
+  padding:2px 4px 6px;font-size:12px;color:var(--muted);text-align:center;
+}
+.pptx-sheet-preview,.pptx-full-preview{container-type:inline-size}
+.pptx-full-preview .ps-slide{margin:0 0 18px}
+.pptx-full-preview .ps-slide:last-child{margin-bottom:0}
+.pptx-full-preview .ps-title{font-size:clamp(16px,4.2cqw,30px)}
+.pptx-full-preview .ps-body{font-size:clamp(12px,3cqw,19px)}
+
 /* ============ the document card while it is being created ============
    The system status says "Creating your document" and this skeleton stands
    in for the card until the real file is built and replaces it. */
