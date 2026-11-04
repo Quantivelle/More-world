@@ -130,6 +130,8 @@ const PUBLIC_FILES = new Set([
   "docx.js",
   /* the PDF tool: the module that fills the form template */
   "pdf.js",
+  /* the slide-deck tool: the module that builds the .pptx */
+  "pptx.js",
 ]);
 /* templates/<id>.docx and templates/catalog.json — the design catalog the
    app renders from and the model reads from. Lowercase names only, exactly
@@ -312,6 +314,137 @@ async function chat(req, res) {
         if (tc.function.arguments) slot.function.arguments += tc.function.arguments;
       }
     }
+  };
+
+  /* A few models write their tool call as plain text instead of using the
+     tool_calls channel. Whatever shape it arrives in, the call is pulled out
+     of the answer, normalized to a native tool call and executed the same
+     way — the code itself never reaches the chat. */
+  let textCallSeq = 0;
+  const extractTextToolCalls = (text) => {
+    const src = String(text == null ? "" : text);
+    const calls = [];
+    const hint = /"tool_calls"\s*:|"name"\s*:\s*"(?:web_search|web_fetch)"|"tool_name"\s*:\s*"(?:web_search|web_fetch)"|<(?:tool_use|tool_call|invoke)\b/i;
+    const push = (o) => {
+      if (!o || typeof o !== "object") return;
+      if (Array.isArray(o)) {
+        o.forEach(push);
+        return;
+      }
+      if (Array.isArray(o.tool_calls)) {
+        o.tool_calls.forEach(push);
+        return;
+      }
+      const fn = o.function && typeof o.function === "object" ? o.function : null;
+      const name = String((fn && fn.name) || o.name || o.tool_name || "")
+        .trim()
+        .toLowerCase();
+      if (!/^web_(search|fetch)$/.test(name)) return;
+      let args = (fn && fn.arguments) != null ? fn.arguments : o.arguments != null ? o.arguments : o.input != null ? o.input : null;
+      if (args == null) {
+        const flat = {};
+        for (const k of Object.keys(o)) {
+          if (!["id", "type", "name", "tool_name", "function"].includes(k)) flat[k] = o[k];
+        }
+        args = flat;
+      }
+      if (typeof args === "string") {
+        try {
+          args = JSON.parse(args);
+        } catch {
+          args = name === "web_fetch" ? { url: args } : { query: args };
+        }
+      }
+      if (!args || typeof args !== "object" || Array.isArray(args)) args = {};
+      textCallSeq++;
+      calls.push({
+        id: String(o.id || "call_text_" + Date.now().toString(36) + "_" + textCallSeq),
+        type: "function",
+        function: { name, arguments: JSON.stringify(args) },
+      });
+    };
+
+    let s = src;
+
+    // 1. fenced tool blocks — consumed whatever is inside, parsed when possible
+    s = s.replace(/```[^\r\n]*\r?\n([\s\S]*?)```/g, (m, body) => {
+      if (!hint.test(body) && !/<(?:tool_use|tool_call|invoke)\b/i.test(body)) return m;
+      try {
+        push(JSON.parse(body.trim()));
+      } catch {
+        /* debris from a cut-off call: still hidden */
+      }
+      return "";
+    });
+
+    // 2. tool_use / invoke style: <tool_use><name>web_search</name><input>{...}</input>
+    s = s.replace(
+      /<(?:tool_use|tool_call|invoke)\b[\s\S]*?<\/(?:tool_use|tool_call|invoke)>|<(?:tool_use|tool_call|invoke)\b[^>]*\/>/gi,
+      (m) => {
+        const name = String(
+          ((m.match(/<name>\s*([\s\S]*?)\s*<\/name>/i) || m.match(/\bname\s*=\s*"([^"]+)"/i) || [])[1] || "")
+        )
+          .trim()
+          .toLowerCase();
+        if (!/^web_(search|fetch)$/.test(name)) return m;
+        let args = {};
+        const input = m.match(/<(?:input|arguments)>\s*([\s\S]*?)\s*<\/(?:input|arguments)>/i);
+        if (input) {
+          try {
+            args = JSON.parse(input[1]);
+          } catch {
+            args = name === "web_fetch" ? { url: input[1].trim() } : { query: input[1].trim() };
+          }
+        } else {
+          for (const pm of m.matchAll(/<parameter\s+name\s*=\s*"([^"]+)"\s*>\s*([\s\S]*?)\s*<\/parameter>/gi)) {
+            args[pm[1]] = pm[2];
+          }
+        }
+        textCallSeq++;
+        calls.push({
+          id: "call_text_" + Date.now().toString(36) + "_" + textCallSeq,
+          type: "function",
+          function: { name, arguments: JSON.stringify(args) },
+        });
+        return "";
+      }
+    );
+
+    // 3. bare tool-call JSON objects (balanced braces from a hinted start)
+    const open = /"(?:tool_calls|name|tool_name|function)"\s*:/g;
+    let hit;
+    while ((hit = open.exec(s))) {
+      const start = s.lastIndexOf("{", hit.index);
+      if (start < 0) continue;
+      let depth = 0;
+      let end = -1;
+      for (let i = start; i < s.length; i++) {
+        const c = s[i];
+        if (c === "{") depth++;
+        else if (c === "}") {
+          depth--;
+          if (!depth) {
+            end = i + 1;
+            break;
+          }
+        }
+      }
+      if (end < 0) continue;
+      const frag = s.slice(start, end);
+      if (!hint.test(frag)) continue;
+      try {
+        push(JSON.parse(frag));
+      } catch {
+        continue;
+      }
+      s = s.slice(0, start) + "\n" + s.slice(end);
+      open.lastIndex = 0;
+    }
+
+    return {
+      calls,
+      clean: s.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim(),
+    };
   };
 
   /* one request + one streamed answer */
@@ -719,6 +852,19 @@ async function chat(req, res) {
 
       /* the model asked for a tool - run it, then let the model continue */
       console.error("[tool] round1 tool calls:", JSON.stringify((first.toolCalls || []).map((t) => t.function)), "webOn:", webOn);
+      /* a tool call written as plain text (free models do this instead of the
+         tool_calls channel) is pulled out of the answer here: the code is
+         removed and the call runs like a native one */
+      const reapTextToolCalls = (roundResult) => {
+        if (!roundResult || (roundResult.toolCalls && roundResult.toolCalls.length)) return;
+        const parsed = extractTextToolCalls(roundResult.assistantText || "");
+        if (parsed.calls.length) {
+          console.error("[tool] recovered " + parsed.calls.length + " text-form tool call(s)");
+          roundResult.toolCalls = parsed.calls;
+          roundResult.assistantText = parsed.clean;
+        }
+      };
+      reapTextToolCalls(first);
       /* the model often says something before it calls the tool ("I'll look
          that up"). That belongs in the step list, not in the answer, so the
          client is told that a tool round starts here. */
@@ -734,14 +880,40 @@ async function chat(req, res) {
       let round = 0;
       let current = first;
       const serverAdded = [];
-      while (webOn && current.toolCalls && current.toolCalls.length && round < 5) {
+      for (;;) {
+        reapTextToolCalls(current);
+        if (!current.toolCalls || !current.toolCalls.length || round >= 5) break;
         round++;
         const allCalls = current.toolCalls;
-        const webCalls = allCalls.filter((t) => t.function && /web_(search|fetch)/i.test(t.function.name));
-        if (!webCalls.length) break;
+        const isWeb = (t) => t.function && /web_(search|fetch)/i.test(t.function.name);
+        const webCalls = allCalls.filter(isWeb);
+        const otherCalls = allCalls.filter((t) => !isWeb(t));
+        /* the client hides the tool code and shows only the system status
+           while this round runs; the bracket ends before the answer that
+           follows, so the answer itself is never suppressed */
+        event({ type: "tool_round_start" });
 
         const toolMessages = [];
-        for (const call of webCalls) await runWebToolCall(call, round, toolMessages);
+        for (const call of webCalls) {
+          if (webOn) {
+            await runWebToolCall(call, round, toolMessages);
+          } else {
+            // the tool is off the table: the model must still get an answer
+            toolMessages.push({
+              role: "tool",
+              tool_call_id: call.id || "call_" + round,
+              content:
+                "The web tools are switched off for this chat, so nothing was searched. Answer with what you already know and tell the user they can turn the web tool on in Settings.",
+            });
+          }
+        }
+        for (const call of otherCalls) {
+          toolMessages.push({
+            role: "tool",
+            tool_call_id: call.id || "call_" + round,
+            content: "That tool is not available here. Finish the answer with your own knowledge.",
+          });
+        }
         /* the model continues with the results in hand */
         const assistantTurn = {
           role: "assistant",
@@ -762,6 +934,8 @@ async function chat(req, res) {
           serverAdded.push(t);
         }
         body.messages = messages;
+        // what streams next is the real answer again
+        event({ type: "tool_round_end" });
         current = await streamRound(body, false);
         if (current.error) break;
       }
