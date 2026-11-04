@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PPTX Sanity Check</title>
+  <style>
+    body {
+      font-family: sans-serif;
+      max-width: 720px;
+      margin: 32px auto;
+      padding: 0 16px;
+    }
+    #result {
+      border: 1px solid #ccc;
+      border-radius: 4px;
+      padding: 12px;
+      white-space: pre-wrap;
+    }
+  </style>
+</head>
+<body>
+  <div id="result" role="status" aria-live="polite">Running PPTX sanity check...</div>
+
+  <!-- Animation-enabled PptxGenJS fork, loaded from jsDelivr (no build step). -->
+  <script src="https://cdn.jsdelivr.net/npm/@bapunhansdah/pptxgenjs/dist/pptxgen.bundle.js"></script>
+
+  <script>
+    (function () {
+      "use strict";
+
+      var resultEl = document.getElementById("result");
+      var warnings = [];
+
+      function warn(message) {
+        warnings.push(message);
+        console.warn("[sanity_ppt] " + message);
+      }
+
+      function pass(slideCount, sizeKb) {
+        var text = "PASS: " + slideCount + " slides, " + sizeKb + " KB";
+        for (var i = 0; i < warnings.length; i++) {
+          text += "\nWARNING: " + warnings[i];
+        }
+        resultEl.textContent = text;
+        console.log("[sanity_ppt] " + text);
+      }
+
+      function fail(error) {
+        var detail = error && error.message
+          ? error.message
+          : String(error || "unknown error");
+        resultEl.textContent = "FAIL: " + detail;
+        console.error("[sanity_ppt] FAIL: " + detail);
+      }
+
+      // Every deck step runs through here: on failure it logs a warning and
+      // the rest of the deck keeps building (never let one failed element
+      // crash the whole deck).
+      function step(label, fn) {
+        try {
+          fn();
+          return true;
+        } catch (error) {
+          warn(label + " failed (continuing) — " +
+            (error && error.message ? error.message : String(error)));
+          return false;
+        }
+      }
+
+      async function runSanityCheck() {
+        // STEP: library present?
+        if (typeof PptxGenJS === "undefined") {
+          fail("the PptxGenJS global is missing — the CDN script did not load");
+          return;
+        }
+
+        // STEP: create the presentation (critical)
+        var pptx = null;
+        try {
+          pptx = new PptxGenJS();
+        } catch (error) {
+          fail(error);
+          return;
+        }
+
+        // STEP: master elements (each definition wrapped on its own)
+        var objects = [];
+
+        step("master element: title placeholder", function () {
+          objects.push({
+            placeholder: {
+              options: {
+                name: "title",
+                type: "title",
+                x: 0.6,
+                y: 0.35,
+                w: 8.8,
+                h: 0.9,
+                fontSize: 26,
+                bold: true,
+                color: "1A1A2E",
+                fontFace: "Arial"
+              }
+            }
+          });
+        });
+
+        step("master element: body placeholder", function () {
+          objects.push({
+            placeholder: {
+              options: {
+                name: "body",
+                type: "body",
+                x: 0.6,
+                y: 1.5,
+                w: 8.8,
+                h: 4.4,
+                fontSize: 14,
+                color: "333333"
+              }
+            }
+          });
+        });
+
+        step("master element: accent line (rect)", function () {
+          objects.push({
+            rect: {
+              x: 0.6,
+              y: 1.25,
+              w: 2.0,
+              h: 0.04,
+              fill: { color: "E94560" }
+            }
+          });
+        });
+
+        step("master element: footer text", function () {
+          objects.push({
+            text: {
+              text: "Confidential",
+              options: {
+                x: 0.5,
+                y: 5.15,
+                w: 9,
+                h: 0.2,
+                fontSize: 9,
+                color: "999999",
+                align: "center"
+              }
+            }
+          });
+        });
+
+        // STEP: define the slide master (critical — the deck must use PRO)
+        try {
+          pptx.defineSlideMaster({
+            title: "PRO",
+            background: { color: "F7F7F5" },
+            objects: objects
+          });
+        } catch (error) {
+          fail(error);
+          return;
+        }
+
+        var slidesBuilt = 0;
+
+        // STEP: slide 1 — its title carries one entrance animation
+        var slide1 = null;
+        step("slide 1: addSlide({ masterName: \"PRO\" })", function () {
+          slide1 = pptx.addSlide({ masterName: "PRO" });
+        });
+        if (slide1) {
+          slidesBuilt++;
+          step("slide 1: fill title with entrance animation", function () {
+            // The animation rides in the addText options; its own try/catch
+            // guarantees the title is still added if the animation fails.
+            try {
+              slide1.addText("Sanity Slide 1", {
+                placeholder: "title",
+                animation: "fadein"
+              });
+            } catch (animationError) {
+              warn("slide 1: entrance animation failed — adding title without animation — " +
+                (animationError && animationError.message
+                  ? animationError.message
+                  : String(animationError)));
+              slide1.addText("Sanity Slide 1", { placeholder: "title" });
+            }
+          });
+          step("slide 1: fill body", function () {
+            slide1.addText("• Dummy bullet one\n• Dummy bullet two", {
+              placeholder: "body"
+            });
+          });
+        }
+
+        // STEP: slide 2 (no animation)
+        var slide2 = null;
+        step("slide 2: addSlide({ masterName: \"PRO\" })", function () {
+          slide2 = pptx.addSlide({ masterName: "PRO" });
+        });
+        if (slide2) {
+          slidesBuilt++;
+          step("slide 2: fill title", function () {
+            slide2.addText("Sanity Slide 2", { placeholder: "title" });
+          });
+          step("slide 2: fill body", function () {
+            slide2.addText("• Dummy bullet one\n• Dummy bullet two", {
+              placeholder: "body"
+            });
+          });
+        }
+
+        if (slidesBuilt === 0) {
+          fail("no slides could be built");
+          return;
+        }
+
+        // STEP: generate the Blob (its own try/catch)
+        var blob = null;
+        try {
+          blob = await pptx.write({ outputType: "blob" });
+        } catch (error) {
+          fail(error);
+          return;
+        }
+        if (!blob || typeof blob.size !== "number") {
+          fail("pptx.write did not return a Blob");
+          return;
+        }
+
+        pass(slidesBuilt, Math.round(blob.size / 1024));
+      }
+
+      // Runs on page load — no button.
+      runSanityCheck().catch(function (error) {
+        fail(error);
+      });
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,424 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PPTX Slide Master Test</title>
+  <style>
+    body {
+      font-family: sans-serif;
+      max-width: 720px;
+      margin: 32px auto;
+      padding: 0 16px;
+    }
+    label {
+      display: block;
+      margin-bottom: 12px;
+      font-weight: 600;
+    }
+    #jsonData {
+      width: 100%;
+      margin-bottom: 8px;
+      box-sizing: border-box;
+    }
+    .controls {
+      display: flex;
+      gap: 8px;
+      margin: 12px 0;
+    }
+    #log {
+      border: 1px solid #ccc;
+      border-radius: 4px;
+      padding: 12px;
+      min-height: 24px;
+      white-space: pre-wrap;
+    }
+  </style>
+</head>
+<body>
+  <h1>PPTX Slide Master Test</h1>
+  <p>
+    Standalone harness: the generation logic runs in a Web Worker.
+    The worker defines the <code>PRO</code> master, builds one slide per
+    <code>slides</code> entry, and posts the finished Blob back; the main
+    thread downloads <code>test.pptx</code>.
+  </p>
+  <label for="jsonData">Slides JSON</label>
+  <textarea id="jsonData" rows="12">{"slides":[
+  {"title":"Q1 Results","body":"• Revenue up 18%\n• Costs flat"},
+  {"title":"Q2 Outlook","body":"• Expansion to EU\n• Hiring freeze lifted"},
+  {"title":"Q3 Risks","body":"• Supply chain\n• Currency exposure"}
+]}</textarea>
+  <div class="controls">
+    <button type="button" id="generateButton">Generate &amp; Download test.pptx</button>
+    <button type="button" id="dummyButton">Load 40 dummy slides</button>
+  </div>
+  <div id="log" role="status" aria-live="polite">Starting web worker...</div>
+
+  <!-- ===================================================================
+       Web Worker code. The browser does not execute this script tag; the
+       main thread copies its text into a Blob and starts it as a Worker.
+       PptxGenJS is loaded inside the worker with importScripts (no build
+       step, no server).
+       =================================================================== -->
+  <script type="text/js-worker" id="worker-code">
+    "use strict";
+
+    var CDN_URL = "https://cdn.jsdelivr.net/npm/@bapunhansdah/pptxgenjs/dist/pptxgen.bundle.js";
+
+    function post(kind, text) {
+      self.postMessage({ kind: kind, text: text });
+    }
+
+    function log(text) {
+      post("log", text);
+    }
+
+    function warn(text) {
+      post("warn", text);
+    }
+
+    function fail(text) {
+      post("fail", text);
+    }
+
+    // Every deck step runs through here: on failure it logs a warning and
+    // the rest of the deck keeps building (never let one failed element
+    // crash the whole deck).
+    function step(label, fn) {
+      try {
+        fn();
+        log("OK: " + label);
+        return true;
+      } catch (error) {
+        var detail = error && error.message ? " — " + error.message : "";
+        warn(label + " failed (continuing)" + detail);
+        return false;
+      }
+    }
+
+    // Read one key from a slides[] entry. A missing key becomes an empty
+    // string and logs a warning (the rest of the deck keeps building).
+    function getField(entry, key, label) {
+      var value = entry[key];
+      if (value === undefined || value === null) {
+        warn(label + ": key \"" + key + "\" is missing — substituting empty string");
+        return "";
+      }
+      return String(value);
+    }
+
+    // --- Library load (not a deck step) ---
+    try {
+      importScripts(CDN_URL);
+    } catch (error) {
+      warn("could not load PptxGenJS from the CDN" +
+        (error && error.message ? " — " + error.message : ""));
+    }
+    if (typeof PptxGenJS !== "undefined") {
+      log("OK: PptxGenJS library loaded from CDN (worker).");
+    } else {
+      log("FAIL: the PptxGenJS global is missing in the worker.");
+    }
+
+    self.onmessage = async function (event) {
+      // Belt and braces: any unexpected error still ends the run with a
+      // message the main thread can display and un-busy itself with.
+      try {
+        log("---- building test.pptx (worker) ----");
+
+        if (typeof PptxGenJS === "undefined") {
+          fail("FAIL: PptxGenJS is not available in the worker — nothing to build.");
+          return;
+        }
+
+        // STEP: parse the JSON posted by the main thread (its own try/catch)
+        var data = null;
+        try {
+          data = JSON.parse(event.data);
+          log("OK: JSON parsed");
+        } catch (error) {
+          warn("JSON.parse failed" +
+            (error && error.message ? " — " + error.message : ""));
+          fail("FAIL: fix the JSON in the textarea and try again.");
+          return;
+        }
+        if (!data || typeof data !== "object" || !Array.isArray(data.slides)) {
+          fail("FAIL: JSON must look like {\"slides\":[{\"title\":\"…\",\"body\":\"…\"}, …]}");
+          return;
+        }
+        log("slides in JSON: " + data.slides.length);
+
+        // STEP: create the presentation object
+        var pptx = null;
+        step("create presentation", function () {
+          pptx = new PptxGenJS();
+        });
+        if (!pptx) {
+          fail("FAIL: no presentation object — nothing to write.");
+          return;
+        }
+        log("layout: " + pptx.layout +
+          " (" + pptx.presLayout.width + " x " + pptx.presLayout.height + " EMU)");
+
+        // STEP: build the master's elements (each definition wrapped on its own)
+        var objects = [];
+
+        step("master element: title placeholder", function () {
+          objects.push({
+            placeholder: {
+              options: {
+                name: "title",
+                type: "title",
+                x: 0.6,
+                y: 0.35,
+                w: 8.8,
+                h: 0.9,
+                fontSize: 26,
+                bold: true,
+                color: "1A1A2E",
+                fontFace: "Arial"
+              }
+            }
+          });
+        });
+
+        step("master element: body placeholder", function () {
+          objects.push({
+            placeholder: {
+              options: {
+                name: "body",
+                type: "body",
+                x: 0.6,
+                y: 1.5,
+                w: 8.8,
+                h: 4.4,
+                fontSize: 14,
+                color: "333333"
+              }
+            }
+          });
+        });
+
+        step("master element: accent line (rect)", function () {
+          objects.push({
+            rect: {
+              x: 0.6,
+              y: 1.25,
+              w: 2.0,
+              h: 0.04,
+              fill: { color: "E94560" }
+            }
+          });
+        });
+
+        step("master element: footer text", function () {
+          objects.push({
+            text: {
+              text: "Confidential",
+              options: {
+                x: 0.5,
+                y: 5.15,
+                w: 9,
+                h: 0.2,
+                fontSize: 9,
+                color: "999999",
+                align: "center"
+              }
+            }
+          });
+        });
+
+        // STEP: define the slide master
+        step("defineSlideMaster({ title: \"PRO\" })", function () {
+          pptx.defineSlideMaster({
+            title: "PRO",
+            background: { color: "F7F7F5" },
+            objects: objects
+          });
+        });
+
+        // STEP: one slide per JSON entry (slide creation and each fill are
+        // wrapped on their own; a failed slide is skipped, the loop continues)
+        for (var i = 0; i < data.slides.length; i++) {
+          var entry = data.slides[i];
+          var label = "slide " + (i + 1);
+          var title = "";
+          var body = "";
+
+          if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+            warn(label + ": entry is not an object — substituting empty title and body");
+          } else {
+            title = getField(entry, "title", label);
+            body = getField(entry, "body", label);
+          }
+
+          var slide = null;
+          step(label + ": addSlide({ masterName: \"PRO\" })", function () {
+            slide = pptx.addSlide({ masterName: "PRO" });
+          });
+          if (!slide) continue;
+
+          step(label + ": fill title placeholder", function () {
+            slide.addText(title, { placeholder: "title" });
+          });
+
+          step(label + ": fill body placeholder", function () {
+            slide.addText(body, { placeholder: "body" });
+          });
+        }
+
+        // STEP: write the deck to a Blob (its own try/catch) and post it back
+        try {
+          var blob = await pptx.write({ outputType: "blob" });
+          if (!blob || typeof blob.size !== "number") {
+            throw new Error("pptx.write did not return a Blob");
+          }
+          log("OK: pptx.write({ outputType: \"blob\" }) resolved — " +
+            blob.size + " bytes");
+          self.postMessage({ kind: "done", blob: blob, name: "test.pptx" });
+        } catch (error) {
+          warn("pptx.write failed" +
+            (error && error.message ? " — " + error.message : ""));
+          fail("FAIL: test.pptx was not written.");
+        }
+      } catch (error) {
+        fail("FAIL: unexpected worker error" +
+          (error && error.message ? " — " + error.message : ""));
+      }
+    };
+  </script>
+
+  <!-- Main thread: starts the worker, feeds it JSON, shows its log, downloads
+       the Blob it posts back. -->
+  <script>
+    (function () {
+      "use strict";
+
+      var logEl = document.getElementById("log");
+      var jsonEl = document.getElementById("jsonData");
+      var generateButton = document.getElementById("generateButton");
+      var dummyButton = document.getElementById("dummyButton");
+      var lines = [];
+      var worker = null;
+      var busy = false;
+
+      function log(message) {
+        lines.push(message);
+        logEl.textContent = lines.join("\n");
+        console.log("[test_ppt] " + message);
+      }
+
+      function warn(message) {
+        lines.push("WARNING: " + message);
+        logEl.textContent = lines.join("\n");
+        console.warn("[test_ppt] " + message);
+      }
+
+      // Save a Blob on the user's device (same anchor pattern as docx.js).
+      function downloadBlob(blob, filename) {
+        try {
+          var url = URL.createObjectURL(blob);
+          var link = document.createElement("a");
+          link.href = url;
+          link.download = filename;
+          link.rel = "noopener";
+          link.style.position = "fixed";
+          link.style.opacity = "0";
+          link.style.pointerEvents = "none";
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+          setTimeout(function () { URL.revokeObjectURL(url); }, 3000);
+          return true;
+        } catch (error) {
+          warn("could not download the file" +
+            (error && error.message ? " — " + error.message : ""));
+          return false;
+        }
+      }
+
+      function handleWorkerMessage(event) {
+        try {
+          var msg = event.data || {};
+          if (msg.kind === "log") {
+            log(msg.text);
+          } else if (msg.kind === "warn") {
+            warn(msg.text);
+          } else if (msg.kind === "fail") {
+            log(msg.text);
+            busy = false;
+          } else if (msg.kind === "done") {
+            busy = false;
+            if (!msg.blob) {
+              warn("worker reported done but sent no Blob");
+              return;
+            }
+            if (downloadBlob(msg.blob, msg.name || "test.pptx")) {
+              log("DONE: check your downloads for " + (msg.name || "test.pptx") + ".");
+            }
+          } else {
+            warn("unexpected message from the worker");
+          }
+        } catch (error) {
+          busy = false;
+          warn("could not handle a worker message" +
+            (error && error.message ? " — " + error.message : ""));
+        }
+      }
+
+      // --- Start the web worker (the generation logic lives in it) ---
+      try {
+        var workerCode = document.getElementById("worker-code").textContent;
+        var workerUrl = URL.createObjectURL(
+          new Blob([workerCode], { type: "text/javascript" })
+        );
+        worker = new Worker(workerUrl);
+        worker.onmessage = handleWorkerMessage;
+        worker.onerror = function (event) {
+          warn("worker error: " + (event && event.message ? event.message : "unknown"));
+          busy = false;
+        };
+        log("OK: web worker created");
+      } catch (error) {
+        warn("could not create the web worker" +
+          (error && error.message ? " — " + error.message : ""));
+        generateButton.disabled = true;
+      }
+
+      generateButton.addEventListener("click", function () {
+        if (!worker) {
+          warn("no web worker available — cannot generate.");
+          return;
+        }
+        if (busy) {
+          warn("worker is busy assembling the current deck — try again after DONE (this click responded instantly)");
+          return;
+        }
+        busy = true;
+        log("---- request sent to worker ----");
+        try {
+          worker.postMessage(jsonEl.value);
+          log("OK: slide JSON posted to worker");
+        } catch (error) {
+          busy = false;
+          warn("could not post the JSON to the worker" +
+            (error && error.message ? " — " + error.message : ""));
+        }
+      });
+
+      dummyButton.addEventListener("click", function () {
+        var slides = [];
+        for (var i = 1; i <= 40; i++) {
+          slides.push({
+            title: "Dummy Slide " + i,
+            body: "• Point one for slide " + i + "\n• Point two for slide " + i
+          });
+        }
+        jsonEl.value = JSON.stringify({ slides: slides }, null, 2);
+        log("OK: loaded 40 dummy slides into the textarea");
+      });
+    })();
+  </script>
+</body>
+</html>
