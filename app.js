@@ -324,6 +324,8 @@
   };
   const isPdfFenceLang = (lang) => /^(?:pdf|pdf-form|pdfform)$/.test(String(lang || "").toLowerCase().trim());
   const isPptxFenceLang = (lang) => /^(?:pptx|ppt|powerpoint)$/.test(String(lang || "").toLowerCase().trim());
+  /* the task tool block — tool data, never rendered */
+  const isTaskToolFenceLang = (lang) => /^(?:task|tasks|reminder|reminders|todo|todos|remind)$/.test(String(lang || "").toLowerCase().trim());
   /* true when some code or text plainly holds a slide-deck payload — used to
      hide the raw JSON whatever jacket the model wrapped it in */
   function looksLikePptxCode(code) {
@@ -332,6 +334,58 @@
       /"filename"\s*:\s*"[^"]*\.pptx\b/i.test(s) ||
       (/"slides"\s*:\s*\[/.test(s) && /"(?:title|body)"\s*:/.test(s))
     );
+  }
+  /* true when some code or text is a tool call (web_search / web_fetch and
+     friends, in any of the shapes models write them) — tool calls are shown
+     as system status only, never as code on screen */
+  function looksLikeToolCallCode(code) {
+    const s = String(code == null ? "" : code);
+    if (/"tool_calls"\s*:/.test(s)) return true;
+    if (/"(?:name|tool_name)"\s*:\s*"(?:web_search|web_fetch|memory|task|tasks|reminder|reminders|todo|todos|remind)"/i.test(s)) return true;
+    if (/"function"\s*:\s*\{[\s\S]{0,200}?"name"\s*:\s*"(?:web_search|web_fetch)"/i.test(s)) return true;
+    if (/<(?:tool_use|tool_call|invoke)\b/i.test(s) && /web_(?:search|fetch)/i.test(s)) return true;
+    return false;
+  }
+  /* tool-call code out of the visible text: tool jackets and any bare JSON
+     that is a tool call. The plan prose around it stays. */
+  function stripToolCallCode(text) {
+    let s = String(text == null ? "" : text);
+    // fenced tool blocks, whatever the label
+    s = s.replace(/```[ \t]*[\w+-]*[ \t]*\r?\n?([\s\S]*?)```/g, (m, body) => {
+      const lang = (m.match(/```[ \t]*([\w+-]*)/) || [])[1] || "";
+      return isTaskToolFenceLang(lang) || looksLikeToolCallCode(body) ? "" : m;
+    });
+    // tool_use / invoke style blocks
+    s = s.replace(
+      /<(?:tool_use|tool_call|invoke)\b[\s\S]*?<\/(?:tool_use|tool_call|invoke)>|<(?:tool_use|tool_call|invoke)\b[^>]*\/>/gi,
+      (m) => (looksLikeToolCallCode(m) ? "" : m)
+    );
+    // bare tool-call JSON objects (balanced braces from a hinted start)
+    const open = /"(?:tool_calls|name|tool_name|function)"\s*:/g;
+    let hit;
+    while ((hit = open.exec(s))) {
+      let start = s.lastIndexOf("{", hit.index);
+      if (start < 0) continue;
+      let depth = 0;
+      let end = -1;
+      for (let i = start; i < s.length; i++) {
+        const c = s[i];
+        if (c === "{") depth++;
+        else if (c === "}") {
+          depth--;
+          if (!depth) {
+            end = i + 1;
+            break;
+          }
+        }
+      }
+      if (end < 0) continue;
+      const frag = s.slice(start, end);
+      if (!looksLikeToolCallCode(frag)) continue;
+      s = s.slice(0, start) + "\n" + s.slice(end);
+      open.lastIndex = 0;
+    }
+    return s.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
   }
 
   function md(text) {
@@ -360,9 +414,13 @@
         if (isDocFenceLang(lang)) continue;
         if (isPdfFenceLang(lang)) continue;
         if (isPptxFenceLang(lang)) continue;
+        // task / reminder tool blocks are tool data, never rendered
+        if (isTaskToolFenceLang(lang)) continue;
         // a deck payload in any other jacket (json, bare, ...) is tool data
         // too: its code must never reach the chat
         if (looksLikePptxCode(code)) continue;
+        // tool calls are shown as system status only — never as code
+        if (looksLikeToolCallCode(code)) continue;
         if (lang === "run") {
           out.push(`<pre class="run-out"><code>${esc(code)}</code></pre>`);
           continue;
@@ -1929,20 +1987,19 @@ Never explain. Output only the JSON.`;
               }
               if (meta && meta.type === "tool_use") {
                 suppressToolContent = true;
-                acc = "";
-                assistant.content = "";
                 /* the model said something before it called the tool
                    ("I'll look that up"). That belongs in the step list,
                    not in the answer, so it is moved out of the body. */
-                if (acc.trim()) {
+                const beforeTool = acc.trim();
+                acc = "";
+                assistant.content = "";
+                if (beforeTool) {
                   logStep(
                     assistant,
                     "searching",
                     (meta.tool || "web_search").replace(/_/g, " "),
-                    acc.trim()
+                    beforeTool
                   );
-                  acc = "";
-                  assistant.content = "";
                   if (!raf) raf = requestAnimationFrame(paint);
                 }
                 continue;
@@ -2141,6 +2198,9 @@ Never explain. Output only the JSON.`;
       }
     } finally {
       if (raf) cancelAnimationFrame(raf);
+      // tool suppression only lasts while a tool round is streaming — if the
+      // bracket event was lost, the answer must still reach the screen
+      suppressToolContent = false;
       streams.delete(chat.id);
       cancelApproval();
       node.classList.remove("is-stream");
@@ -4027,11 +4087,13 @@ Before generating the payload, design the document for its audience and purpose:
   /* One message-level boundary: document JSON is machine data and is never
      allowed to become clipboard, speech, export, rendering, or model context text. */
   function visibleDocumentText(text) {
-    // deck tool blocks are stripped first, in whatever jacket: their JSON is
+    // tool-call code is stripped first: it is shown as system status only
+    const untooled = typeof stripToolCallCode === "function" ? stripToolCallCode(text) : String(text == null ? "" : text);
+    // deck tool blocks are stripped next, in whatever jacket: their JSON is
     // never chat prose and must not confuse the document parser below
     const pptx = typeof extractPptxOps === "function"
-      ? extractPptxOps(text)
-      : { ops: [], clean: String(text == null ? "" : text) };
+      ? extractPptxOps(untooled)
+      : { ops: [], clean: untooled };
     const extracted = extractDocOps(pptx.clean || "");
     if (!extracted.ops.length) return extracted.clean || "";
     const plan = condenseDocumentPlan(extracted.clean);
