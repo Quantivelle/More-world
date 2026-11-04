@@ -324,6 +324,15 @@
   };
   const isPdfFenceLang = (lang) => /^(?:pdf|pdf-form|pdfform)$/.test(String(lang || "").toLowerCase().trim());
   const isPptxFenceLang = (lang) => /^(?:pptx|ppt|powerpoint)$/.test(String(lang || "").toLowerCase().trim());
+  /* true when some code or text plainly holds a slide-deck payload — used to
+     hide the raw JSON whatever jacket the model wrapped it in */
+  function looksLikePptxCode(code) {
+    const s = String(code == null ? "" : code);
+    return (
+      /"filename"\s*:\s*"[^"]*\.pptx\b/i.test(s) ||
+      (/"slides"\s*:\s*\[/.test(s) && /"(?:title|body)"\s*:/.test(s))
+    );
+  }
 
   function md(text) {
     const safeText = typeof visibleDocumentText === "function" ? visibleDocumentText(text) : String(text || "");
@@ -351,6 +360,9 @@
         if (isDocFenceLang(lang)) continue;
         if (isPdfFenceLang(lang)) continue;
         if (isPptxFenceLang(lang)) continue;
+        // a deck payload in any other jacket (json, bare, ...) is tool data
+        // too: its code must never reach the chat
+        if (looksLikePptxCode(code)) continue;
         if (lang === "run") {
           out.push(`<pre class="run-out"><code>${esc(code)}</code></pre>`);
           continue;
@@ -1718,18 +1730,21 @@ Never explain. Output only the JSON.`;
           const detected = DOC_FENCE_RE.test(acc) || extractDocOps(acc).ops.length > 0 ||
             typeof extractPdfOps === "function" && (PDF_FENCE_RE.test(acc) || extractPdfOps(acc).ops.length > 0) ||
             typeof PPTX_FENCE_RE !== "undefined" && PPTX_FENCE_RE.test(acc) ||
-            typeof extractPptxOps === "function" && extractPptxOps(acc).ops.length > 0;
+            typeof extractPptxOps === "function" && extractPptxOps(acc).ops.length > 0 ||
+            typeof looksLikePptxCode === "function" && looksLikePptxCode(acc);
           docTurn = detected;
         }
         const lb = live.querySelector(".body");
         if (docTurn) {
-          const plan = condenseDocumentPlan(visibleDocumentPlan(acc));
+          const pptxStripped = typeof extractPptxOps === "function"
+            ? extractPptxOps(acc)
+            : { ops: [], clean: acc };
+          const plan = condenseDocumentPlan(visibleDocumentPlan(pptxStripped.clean || ""));
           const parsed = extractDocOps(acc).ops;
-          const parsedPptx = typeof extractPptxOps === "function" ? extractPptxOps(acc).ops : [];
-          const fallbackPlan = parsed.length
+          const fallbackPlan = pptxStripped.ops.length
+            ? derivePptxPlan(pptxStripped.ops[0])
+            : parsed.length
             ? deriveDocumentPlan(parsed[0])
-            : parsedPptx.length
-            ? derivePptxPlan(parsedPptx[0])
             : "";
           const visiblePlan = plan || fallbackPlan;
           if (lb) lb.innerHTML = visiblePlan ? md(visiblePlan) : "";
@@ -1738,7 +1753,8 @@ Never explain. Output only the JSON.`;
             (typeof extractPdfOps === "function" && extractPdfOps(acc).ops.length > 0);
           const pptxDetected =
             (typeof PPTX_FENCE_RE !== "undefined" && PPTX_FENCE_RE.test(acc)) ||
-            (typeof extractPptxOps === "function" && extractPptxOps(acc).ops.length > 0);
+            (typeof extractPptxOps === "function" && extractPptxOps(acc).ops.length > 0) ||
+            (typeof looksLikePptxCode === "function" && looksLikePptxCode(acc));
           if (pdfDetected) showPdfCreating(assistant, live, chat);
           else if (pptxDetected) showPptxCreating(assistant, live, chat);
           else showDocCreating(assistant, live, chat);
@@ -2771,6 +2787,9 @@ Never explain. Output only the JSON.`;
         const lang = (mm[1] || "").toLowerCase();
         if (!ART_LANGS.includes(lang)) continue;
         const code = mm[2];
+        // a deck payload is tool data, not an artifact — its code must never
+        // end up in the preview window
+        if (looksLikePptxCode(code)) continue;
         const hash = simpleHash(code + "|" + lang);
         const exists = S.artifacts.some((a) => a.hash === hash);
         if (!exists) {
@@ -2821,7 +2840,16 @@ Never explain. Output only the JSON.`;
     $("#apMeta").textContent = `${list.length > 1 ? pos + 1 + " of " + list.length + " · " : ""}${a.chatTitle || "Chat"}`;
     const body = $("#apBody");
     body.innerHTML = "";
-    if (a.lang === "html" || a.lang === "htm") {
+    if (looksLikePptxCode(a.code) || isPptxFenceLang(a.lang)) {
+      // a slide deck previews as slides — its code is never shown
+      const deck = (typeof extractPptxOps === "function" ? extractPptxOps(a.code) : { ops: [] }).ops[0];
+      const d = document.createElement("div");
+      d.className = "doc-sheet doc-full pptx-full-preview";
+      d.innerHTML = deck
+        ? pptxPreviewHtml({ slides: deck.slides })
+        : `<p class="dp-meta">This slide deck could not be read.</p>`;
+      body.appendChild(d);
+    } else if (a.lang === "html" || a.lang === "htm") {
       const f = document.createElement("iframe");
       f.setAttribute("sandbox", "allow-scripts allow-popups");
       f.setAttribute("title", a.name);
@@ -3420,9 +3448,9 @@ To create an artifact, output a fenced code block with "html" as the language. T
 \`\`\`
 
 Guidelines:
-- Use HTML artifacts for: presentations/slides, data dashboards, interactive calculators, games, forms, documents with formatting, visualizations, prototypes, or any self-contained web experience.
+- Use HTML artifacts for: interactive experiences in the chat, data dashboards, interactive calculators, games, forms, documents with formatting, visualizations, prototypes, or any self-contained web experience.
 - The artifact runs in a sandboxed iframe — include all CSS/JS inline or via CDN links.
-- For presentations: use Reveal.js via CDN or simple slide navigation with CSS/JS.
+- For presentations: if the user wants a PowerPoint (.pptx) file, use the pptx tool block and never print its JSON or show it as code. For interactive slides inside the chat, use Reveal.js via CDN or simple slide navigation with CSS/JS.
 - For charts: use Chart.js, D3.js, or simple CSS/SVG.
 - Keep artifacts self-contained and working offline when possible (use CDN with fallbacks).
 - The artifact is NOT a replacement for answering — use it when the user explicitly asks for a presentation, dashboard, tool, or interactive experience, or when a visual/interactive format is clearly better than text.`;
@@ -3999,7 +4027,12 @@ Before generating the payload, design the document for its audience and purpose:
   /* One message-level boundary: document JSON is machine data and is never
      allowed to become clipboard, speech, export, rendering, or model context text. */
   function visibleDocumentText(text) {
-    const extracted = extractDocOps(text);
+    // deck tool blocks are stripped first, in whatever jacket: their JSON is
+    // never chat prose and must not confuse the document parser below
+    const pptx = typeof extractPptxOps === "function"
+      ? extractPptxOps(text)
+      : { ops: [], clean: String(text == null ? "" : text) };
+    const extracted = extractDocOps(pptx.clean || "");
     if (!extracted.ops.length) return extracted.clean || "";
     const plan = condenseDocumentPlan(extracted.clean);
     return plan || deriveDocumentPlan(extracted.ops[0]);
@@ -5383,29 +5416,66 @@ Rules: only save personal, durable facts about the user — never secrets, crede
 
   const PDF_FENCE_RE = /```[ \t]*(?:pdf|pdf-form|pdfform)\b/i;
 
-  /* the pptx tool block: one JSON object {filename, slides[{title, body}]} */
+  /* the pptx tool block: one JSON object {filename, slides[{title, body}]}.
+     It is consumed in whatever jacket the model wrapped it — a pptx/ppt/
+     powerpoint fence (always, even when malformed), any other fence holding
+     a deck payload, a bare deck payload, or the plain `pptx` + JSON form —
+     so the raw code can never reach the chat. */
   function extractPptxOps(text) {
     const original = String(text == null ? "" : text);
     let s = original;
     const out = [];
-    const keep = (ops) => ops.filter((o) => o && typeof o === "object" && Array.isArray(o.slides));
-    s = s.replace(/```[ \t]*(?:pptx|ppt|powerpoint)[ \t]*\r?\n?([\s\S]*?)```/gi, (m, body) => {
-      const ops = keep(parseOpsBody(body));
-      ops.forEach((o) => out.push(o));
-      return ops.length ? "" : m;
+    const shaped = (o) => o && typeof o === "object" && Array.isArray(o.slides);
+    let payloadEnd = -1;
+    const record = (ops, end) => {
+      let any = false;
+      (ops || []).forEach((o) => {
+        if (shaped(o)) {
+          out.push(o);
+          any = true;
+        }
+      });
+      if (any && end > payloadEnd) payloadEnd = end;
+      return any;
+    };
+
+    // 1. pptx-labeled fences are tool blocks: consumed no matter what is inside
+    s = s.replace(/```[ \t]*(?:pptx|ppt|powerpoint)[ \t]*\r?\n?([\s\S]*?)```/gi, (m, body, off) => {
+      record(parseOpsBody(body), off + m.length);
+      return "";
     });
+    // 2. any other fence holding a deck payload — consumed so it never renders
+    s = s.replace(/```[ \t]*([\w+-]*)[ \t]*\r?\n?([\s\S]*?)```/g, (m, lang, body, off) => {
+      if (isPptxFenceLang(lang) || !looksLikePptxCode(m)) return m;
+      record(parseOpsBody(body), off + m.length);
+      return "";
+    });
+    // 3. an unclosed fence (the stream stopped mid-block): salvage what parsed
     if (!out.length) {
-      const open = original.match(/```[ \t]*(?:pptx|ppt|powerpoint)[ \t]*\r?\n/i);
+      const open = s.match(/```[ \t]*([\w+-]*)[ \t]*\r?\n/i);
       if (open) {
-        const payload = original.slice(open.index + open[0].length).replace(/```[\s\S]*$/, "");
-        keep(parseOpsBody(payload)).forEach((o) => out.push(o));
-        if (out.length) s = s.slice(0, open.index).trim();
+        const tail = s.slice(open.index + open[0].length);
+        if (isPptxFenceLang(open[1]) || looksLikePptxCode(tail)) {
+          record(parseOpsBody(tail.replace(/```[\s\S]*$/, "")), s.length);
+          s = s.slice(0, open.index).trim();
+        }
       }
     }
-    const payloadEnd = out.length ? (() => {
-      const m = original.match(/```[ \t]*(?:pptx|ppt|powerpoint)[ \t]*\r?\n?([\s\S]*?)```/i);
-      return m ? (m.index + m[0].length) : original.length;
-    })() : -1;
+    // 4. a bare deck payload with no fence around it
+    if (!out.length) {
+      const frag = /\{[\s\S]*\}/.exec(s);
+      if (frag && looksLikePptxCode(frag[0])) {
+        if (record(parseOpsBody(frag[0]), frag.index + frag[0].length)) {
+          s = s
+            .slice(0, frag.index)
+            .concat("\n", s.slice(frag.index + frag[0].length))
+            .replace(/^[ \t]*(?:pptx|ppt|powerpoint)[ \t]*$/gim, "")
+            .replace(/[ \t]+\n/g, "\n")
+            .replace(/\n{3,}/g, "\n\n")
+            .trim();
+        }
+      }
+    }
     const summary = payloadEnd >= 0
       ? original.slice(payloadEnd).replace(/```[\s\S]*$/g, "").replace(/\s+/g, " ").trim()
       : "";
@@ -5843,17 +5913,21 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     const s = String(text || "");
     const fence = s.match(/```[ \t]*(?:document|docx|word|doc|files)\b/i);
     const pptxFence = typeof PPTX_FENCE_RE !== "undefined" ? s.match(PPTX_FENCE_RE) : null;
+    const barePptx = /(?:^|\n)[ \t]*\{[ \t]*"(?:filename|slides)"\s*:/i.exec(s);
     const plain = /(?:^|\n)[ \t]*(?:document|docx|word|doc|files)[ \t]*(?:\r?\n[ \t]*)?(?=[{\[])/i.exec(s);
     let genericFenceIndex = -1;
     const genericFence = /```[^\r\n]*\r?\n([\s\S]*?)(?:```|$)/gi;
     let genericMatch;
     while ((genericMatch = genericFence.exec(s))) {
-      if (typeof extractDocOps === "function" && extractDocOps(genericMatch[0]).ops.length) {
+      if (
+        (typeof extractDocOps === "function" && extractDocOps(genericMatch[0]).ops.length) ||
+        (typeof looksLikePptxCode === "function" && looksLikePptxCode(genericMatch[0]))
+      ) {
         genericFenceIndex = genericMatch.index;
         break;
       }
     }
-    const candidates = [fence && fence.index, pptxFence && pptxFence.index, plain && plain.index]
+    const candidates = [fence && fence.index, pptxFence && pptxFence.index, barePptx && barePptx.index, plain && plain.index]
       .concat(genericFenceIndex >= 0 ? [genericFenceIndex] : [])
       .filter((v) => typeof v === "number");
     const index = candidates.length ? Math.min.apply(null, candidates) : -1;
