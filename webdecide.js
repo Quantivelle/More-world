@@ -513,7 +513,22 @@ const NEGATION = [
 
 /* ---------- the weights ---------- */
 const SIGNALS = [
-  { id: "explicit", weight: 14, words: LOOKUP },
+  {
+    id: "explicit",
+    weight: 14,
+    words: LOOKUP,
+    patterns: [
+      /* the research verb: "research X", "research on this topic", "research it" -
+         but not the noun phrase "a research paper/report/..." which is writing help */
+      /\bresearch\s+(?!paper\b|report\b|proposal\b|methodology\b|methods?\b|design\b|essay\b|abstract\b|statement\b|writing\b|topic\b[^.]*\b(?:write|draft)\b)/,
+      /\b(?:do|make|run|carry\s+out|conduct|perform|start|need|want)\s+(?:some\s+|more\s+|a\s+bit\s+of\s+|the\s+)?research\b/,
+      /\b(?:look\s+into|dig\s+into|read\s+up\s+on|find\s+out\s+about|get\s+to\s+the\s+bottom\s+of)\b/,
+      /\b(?:find|gather|collect|get|need|want)\s+(?:me\s+|us\s+)?(?:some\s+|more\s+|the\s+|any\s+)?(?:information|info|data|sources|references|material)\s+(?:on|about|regarding|for)\b/,
+      /* common misspellings of the research / internet intent words */
+      /\b(?:reserach|resarch|reasearch|reaserch|reseach|reserch)\b/,
+      /\b(?:use|using|via|through|with|from|over|on)\s+(?:the\s+)?(?:internet|internt|web|online|www)\b/,
+    ],
+  },
   { id: "now", weight: 6, words: NOW, patterns: [/\b(?:as\s+of|currently|presently|at\s+this\s+time)\b/] },
   { id: "latest", weight: 6, words: LATEST },
   { id: "news", weight: 5, words: NEWS },
