@@ -144,6 +144,7 @@
       S.taskLog = Array.isArray(d.taskLog) ? d.taskLog : [];
       S.artifacts = Array.isArray(d.artifacts) ? d.artifacts : [];
       S.webSearches = Number(d.webSearches) || 0;
+      S.webLinked = !!d.webLinked;
       S.settings = { ...defaults, ...(d.settings || {}) };
       if (d.activeChatId && S.chats.some((c) => c.id === d.activeChatId)) S.activeChatId = d.activeChatId;
     } catch (e) {
@@ -151,6 +152,13 @@
     }
     // first run (or an old install) -> the sidebar starts closed
     if (typeof S.settings.collapsed !== "boolean") S.settings.collapsed = true;
+    /* one-time link of the web tool: installs from before it was linked by
+       default carry a stale "off" that was never an explicit choice - the
+       switch stays free afterwards, whatever the user picks persists */
+    if (!S.webLinked) {
+      S.settings.web = true;
+      S.webLinked = true;
+    }
   }
 
   let saveTimer = 0;
@@ -170,6 +178,7 @@
           taskLog: (S.taskLog || []).slice(0, 12),
           artifacts: S.artifacts.slice(-60),
           webSearches: S.webSearches || 0,
+          webLinked: !!S.webLinked,
           settings: S.settings,
           activeChatId: S.activeChatId,
         };
@@ -970,16 +979,12 @@
     return S.settings.web;
   }
 
-  /* on start the server tells us where the switch really is */
+  /* on start this device's switch is the truth and is pushed to the server,
+     so a stale server-side config can never keep the linked search system
+     dark after the user turned it on here */
   async function readWebFeature() {
     try {
-      const r = await fetch("/api/websearch/config");
-      const j = await r.json();
-      if (j && typeof j.enabled === "boolean" && j.enabled !== S.settings.web) {
-        S.settings.web = j.enabled;
-        applySettings();
-        save();
-      }
+      await setWebFeature(S.settings.web);
     } catch {}
     // the search counter lives on the server
     await syncWebState();
@@ -1452,12 +1457,9 @@
       if (S.settings.think)
         parts.push("Think step by step before answering. Keep the final answer well organised and self-contained.");
     }
-    /* the web tool is linked independently of the memory switch */
-    if (S.settings.web) {
-      parts.push(
-        "Web tools are linked and available this turn: you have the web_search and web_fetch function tools, backed by a background search system that executes your queries on the live internet and returns real titles, URLs, and snippets. When the user asks for internet research, current facts, verification, sources, or anything time-sensitive, call web_search first; use web_fetch for a specific page only after permission. Never say the web tool is missing, hypothetical, or not linked to you when web_search/web_fetch are provided in the live request. Never claim web research was done unless a web tool actually returned results."
-      );
-    }
+    /* the web tool is linked independently of the memory switch and of the
+       Web toggle - the model must always know the tool and how to call it */
+    parts.push(webToolDoc());
     // the assistant can always manage the task list
     parts.push(taskSystemBlock());
     // the assistant can create HTML artifacts (presentations, dashboards, etc.)
@@ -3646,6 +3648,17 @@ Before generating the payload, design the document for its audience and purpose:
     "- document — a plain, classic design for anything else";
   function documentToolDoc() {
     return DOCUMENT_TOOL_DOC.replace("__CATALOG__", DOC_CATALOG_TEXT);
+  }
+
+  /* the web tool doc is always part of the system prompt - the Web switch
+     only decides whether the functions are offered on a turn, never whether
+     the model knows the linked tool exists or how to call it */
+  function webToolDoc() {
+    return (
+      "You have a real web tool linked to this chat: the web_search and web_fetch function tools, backed by a background search system that executes queries on the live internet and returns real titles, URLs, and snippets. Never say you have no web tool, no internet access, or no linked search capability - the tool is part of this app." +
+      "\n\nHow to use it: call web_search with a short query (the user's own words work well) BEFORE answering anything that may have changed since your training data - news, prices, weather, scores, schedules, releases, availability, reviews, comparisons, the current state of a product, person, company, law or policy. Then answer from the real results and cite the URLs that came back. Call web_fetch with a full https URL from a search result (or from the user) to read one page in depth; the user is asked for permission first. If your channel cannot emit function calls, the same call as JSON text is executed identically: {\"name\": \"web_search\", \"arguments\": {\"query\": \"...\"}} or {\"name\": \"web_fetch\", \"arguments\": {\"url\": \"https://...\"}}." +
+      "\n\nAvailability: when the Web switch (Settings) is on - the default - the two functions are in your request and you should use them freely. If they are NOT in your function list, the web system is switched off for this chat: tell the user the web tool exists but is switched off in Settings, and offer to search once they enable it. In both cases: never invent search results, quotes, or URLs, and never claim a search was done unless a web tool actually returned results."
+    );
   }
 
   let PDF_CATALOG_TEXT =
