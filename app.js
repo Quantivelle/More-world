@@ -37,7 +37,7 @@
     wrap: true,
     anim: true,
     sounds: true,
-    web: false,
+    web: true, // the web tool is linked to the background search system by default
     webAuto: false, // auto-accept website permissions (Settings)
     think: false,
     model: "",
@@ -1449,11 +1449,14 @@
         if (block) parts.push(block);
         if (MEM.auto) parts.push(MEM_TOOL_DOC);
       }
-      if (S.settings.web) parts.push(
-        "Web tools are available for this turn when the request needs them. You have the web_search and web_fetch function tools. When the user asks for internet research, current facts, verification, sources, or a link-backed PDF, call web_search first; use web_fetch for a specific page only after permission. Never say the tools are unavailable if web_search/web_fetch are provided in the live request. Never claim web research was done unless a web tool actually returned results."
-      );
       if (S.settings.think)
         parts.push("Think step by step before answering. Keep the final answer well organised and self-contained.");
+    }
+    /* the web tool is linked independently of the memory switch */
+    if (S.settings.web) {
+      parts.push(
+        "Web tools are linked and available this turn: you have the web_search and web_fetch function tools, backed by a background search system that executes your queries on the live internet and returns real titles, URLs, and snippets. When the user asks for internet research, current facts, verification, sources, or anything time-sensitive, call web_search first; use web_fetch for a specific page only after permission. Never say the web tool is missing, hypothetical, or not linked to you when web_search/web_fetch are provided in the live request. Never claim web research was done unless a web tool actually returned results."
+      );
     }
     // the assistant can always manage the task list
     parts.push(taskSystemBlock());
