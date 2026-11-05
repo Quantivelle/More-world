@@ -723,7 +723,10 @@ function providerChain() {
 
 /* ---------- configuration ---------- */
 const defaultConfig = {
-  enabled: false,
+  /* the background web-search system is linked out of the box: a fresh
+     install can execute internet queries right away. A config file written
+     by the user's own switch still wins over this default. */
+  enabled: true,
   maxResults: 6,
   readPages: 2, // pages read for extra text (each one asks for permission first)
   maxChars: DEFAULT_MAX_CHARS,
