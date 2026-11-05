@@ -530,6 +530,7 @@ async function chat(req, res) {
     // the assistant text and the tool calls of this round
     let assistantText = "";
     let reasoningText = "";
+    let roundFinish = "";
     const reasoningDetails = new Map();
     const toolCalls = [];
     let sseBuf = "";
@@ -582,7 +583,10 @@ async function chat(req, res) {
               }
               if (d.tool_calls) collectToolCalls(toolCalls, d.tool_calls);
             }
-            if (ch && ch.finish_reason) setTimeout(endNow, 25);
+            if (ch && ch.finish_reason) {
+              roundFinish = String(ch.finish_reason);
+              setTimeout(endNow, 25);
+            }
           } catch {}
           out += line + "\n";
         }
@@ -614,6 +618,7 @@ async function chat(req, res) {
       reasoningText,
       reasoningDetails: [...reasoningDetails.values()].sort((a, b) => (a.index || 0) - (b.index || 0)),
       toolCalls,
+      finishReason: roundFinish,
     };
   };
 
@@ -882,8 +887,44 @@ async function chat(req, res) {
       const serverAdded = [];
       for (;;) {
         reapTextToolCalls(current);
-        if (!current.toolCalls || !current.toolCalls.length || round >= 5) break;
+        const hasCalls = current.toolCalls && current.toolCalls.length;
+        const cutOff = current.finishReason === "length" && !!current.assistantText;
+        if ((!hasCalls && !cutOff) || round >= 12) break;
         round++;
+        if (!hasCalls) {
+          /* the model hit its output limit mid-answer - a 40-slide deck can.
+             The answer stream stays open, so the continuation is streamed
+             into the same reply and the client joins the parts seamlessly. */
+          const assistantTurn = { role: "assistant", content: current.assistantText };
+          if (current.reasoningDetails && current.reasoningDetails.length) {
+            assistantTurn.reasoning_details = current.reasoningDetails;
+          } else if (current.reasoningText) {
+            assistantTurn.reasoning = current.reasoningText;
+          }
+          messages.push(assistantTurn);
+          serverAdded.push(assistantTurn);
+          const nudge = {
+            role: "user",
+            content:
+              "Continue your reply from exactly where it stopped. Output only the remaining continuation - no preamble, no repetition, no restart. If a code block or file payload was cut off, finish it.",
+          };
+          messages.push(nudge);
+          serverAdded.push(nudge);
+          body.messages = messages;
+          const more = await streamRound(body, false);
+          if (more.error || !more.assistantText) break;
+          current = {
+            assistantText: current.assistantText + more.assistantText,
+            reasoningText: (current.reasoningText || "") + (more.reasoningText || ""),
+            reasoningDetails:
+              more.reasoningDetails && more.reasoningDetails.length
+                ? more.reasoningDetails
+                : current.reasoningDetails,
+            toolCalls: more.toolCalls || [],
+            finishReason: more.finishReason,
+          };
+          continue;
+        }
         const allCalls = current.toolCalls;
         const isWeb = (t) => t.function && /web_(search|fetch)/i.test(t.function.name);
         const webCalls = allCalls.filter(isWeb);

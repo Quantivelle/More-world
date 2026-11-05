@@ -234,6 +234,15 @@ const LOOKUP = [
   "cite", "citation", "references for", "latest news about", "google it", "google",
   "search for", "browse the web", "browse online", "verify online", "fact check",
   "fact-check", "find out online", "check the latest", "do a search",
+  "use internet", "use the internet", "use web", "use the web", "using internet",
+  "using the internet", "using the web", "via the internet", "via the web",
+  "via internet", "from the internet", "from the web", "on the web", "on internet",
+  "internet for", "web for", "internet to", "web to", "internet and", "web and",
+  "references", "reference", "refers", "refer to", "refer me", "sources",
+  "with sources", "my sources", "cite sources", "citations", "bibliography",
+  "research online", "research on the web", "find on the internet", "find on the web",
+  "information from the internet", "information from the web", "data from the web",
+  "according to the web", "according to the internet",
 ];
 
 /* the question asks for right now */

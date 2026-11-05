@@ -387,6 +387,20 @@
     }
     return s.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
   }
+  /* a tool round wipes the note the model wrote before calling the tool -
+     but a finished file block (document, PDF, deck) in that text is a
+     deliverable and must survive the wipe */
+  function keepFileToolBlocks(text) {
+    const s = String(text == null ? "" : text);
+    const kept = [];
+    s.replace(/```[ \t]*([\w+-]*)[ \t]*\r?\n?([\s\S]*?)```/g, (m, lang, body) => {
+      if (isDocFenceLang(lang) || isPdfFenceLang(lang) || isPptxFenceLang(lang) || looksLikePptxCode(body)) {
+        kept.push(m);
+      }
+      return m;
+    });
+    return kept.join("\n\n");
+  }
 
   function md(text) {
     const safeText = typeof visibleDocumentText === "function" ? visibleDocumentText(text) : String(text || "");
@@ -1991,8 +2005,8 @@ Never explain. Output only the JSON.`;
                    ("I'll look that up"). That belongs in the step list,
                    not in the answer, so it is moved out of the body. */
                 const beforeTool = acc.trim();
-                acc = "";
-                assistant.content = "";
+                acc = keepFileToolBlocks(acc);
+                assistant.content = acc;
                 if (beforeTool) {
                   logStep(
                     assistant,
@@ -2006,14 +2020,14 @@ Never explain. Output only the JSON.`;
               }
               if (meta && meta.type === "tool_round_start") {
                 suppressToolContent = true;
-                acc = "";
-                assistant.content = "";
+                acc = keepFileToolBlocks(acc);
+                assistant.content = acc;
                 continue;
               }
               if (meta && meta.type === "tool_round_end") {
                 suppressToolContent = false;
-                acc = "";
-                assistant.content = "";
+                acc = keepFileToolBlocks(acc);
+                assistant.content = acc;
                 continue;
               }
               if (meta && meta.type === "web_search") {
@@ -5501,15 +5515,58 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       return any;
     };
 
+    // a deck cut off mid-JSON (the model's output limit): the complete
+    // slides that did arrive are kept, so the card and preview still appear
+    const salvage = (raw, end) => {
+      const sld = /"slides"\s*:\s*\[/.exec(raw);
+      if (!sld) return false;
+      const fn = /"filename"\s*:\s*"([^"]*)"/.exec(raw);
+      const arr = raw.slice(sld.index + sld[0].length);
+      const slides = [];
+      let i = 0;
+      while (i < arr.length && slides.length < 300) {
+        const start = arr.indexOf("{", i);
+        if (start < 0) break;
+        let depth = 0;
+        let close = -1;
+        for (let j = start; j < arr.length; j++) {
+          const c = arr[j];
+          if (c === "{") depth++;
+          else if (c === "}") {
+            depth--;
+            if (!depth) {
+              close = j + 1;
+              break;
+            }
+          }
+        }
+        if (close < 0) break;
+        try {
+          const o = JSON.parse(arr.slice(start, close));
+          if (o && typeof o === "object" && (o.title != null || o.body != null)) {
+            slides.push({
+              title: String(o.title == null ? "" : o.title),
+              body: String(o.body == null ? "" : o.body),
+            });
+          }
+        } catch {}
+        i = close;
+      }
+      if (!slides.length) return false;
+      out.push({ filename: fn ? fn[1] : "", slides });
+      if (end > payloadEnd) payloadEnd = end;
+      return true;
+    };
+
     // 1. pptx-labeled fences are tool blocks: consumed no matter what is inside
     s = s.replace(/```[ \t]*(?:pptx|ppt|powerpoint)[ \t]*\r?\n?([\s\S]*?)```/gi, (m, body, off) => {
-      record(parseOpsBody(body), off + m.length);
+      if (!record(parseOpsBody(body), off + m.length)) salvage(body, off + m.length);
       return "";
     });
     // 2. any other fence holding a deck payload — consumed so it never renders
     s = s.replace(/```[ \t]*([\w+-]*)[ \t]*\r?\n?([\s\S]*?)```/g, (m, lang, body, off) => {
       if (isPptxFenceLang(lang) || !looksLikePptxCode(m)) return m;
-      record(parseOpsBody(body), off + m.length);
+      if (!record(parseOpsBody(body), off + m.length)) salvage(body, off + m.length);
       return "";
     });
     // 3. an unclosed fence (the stream stopped mid-block): salvage what parsed
@@ -5518,7 +5575,8 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       if (open) {
         const tail = s.slice(open.index + open[0].length);
         if (isPptxFenceLang(open[1]) || looksLikePptxCode(tail)) {
-          record(parseOpsBody(tail.replace(/```[\s\S]*$/, "")), s.length);
+          const rawTail = tail.replace(/```[\s\S]*$/, "");
+          if (!record(parseOpsBody(rawTail), s.length)) salvage(rawTail, s.length);
           s = s.slice(0, open.index).trim();
         }
       }
