@@ -29,6 +29,10 @@ Two function tools are provided in the request when the Web switch (Settings) is
 3. Answer using the real results. Cite the URLs that actually came back from the tool when sources or references are requested.
 4. If the search fails or returns nothing, say so plainly and answer from memory with that caveat — never invent results to fill the gap.
 
+## Research + Deliverables
+
+When one request asks for research and then deliverables (a Word document, a PDF, a PowerPoint, HTML artifacts), treat it as one pipeline: run `web_search` first, read the results, then create every deliverable from that real material — never from memory alone. Put the real source URLs into the content where the user asked for references or citations, and keep the deliverables consistent with what the sources actually say.
+
 ## Tool Contract
 
 - Call the tools as normal function calls. If your channel cannot emit function calls, the same call as JSON text is understood and executed identically: `{"name": "web_search", "arguments": {"query": "..."}}` or `{"name": "web_fetch", "arguments": {"url": "https://..."}}`.
