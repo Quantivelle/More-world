@@ -32,13 +32,29 @@ Use the PPT tool when the user wants a slide deck as a file: a presentation to d
 
 ## Deck Rules
 
-- Payload fields: `filename` and `slides[{title, body}]`. Put nothing else in the block.
+- Payload fields: `filename`, optional `design`, and `slides[{title, body}]`. Put nothing else in the block.
 - `filename` ends in `.pptx`, contains no path separators, and uses the user's name when they give one.
 - `title` is a short slide title. `body` is one string: put each point on its own line prefixed with `• ` and separate lines with `\n`.
 - Write complete slide content for every slide. Never leave placeholder text, TODOs, generic labels, or "content here" notes.
 - Match the slide count and tone to the request: a pitch deck, a lecture, and a status update need different depth. Substantial requests deserve enough slides to cover the material.
-- All slides share one professional master design (title area, accent line, body area, footer) applied by the application. Write content only — no layout, font, or color instructions in the JSON.
+- The application auto-fits every slide (shrinking type slightly when needed, continuing a packed slide onto a follow-up slide) so content always stays inside the slide with a professional gap on all four sides — but write balanced slides of roughly 4-8 concise points so the type stays large and readable.
 - Do not put the JSON in chat prose, and never claim the deck is ready before the app card exists.
+
+## Design Contract
+
+You design every deck. The optional `design` object sets the template, fonts, sizes and colors; anything you omit falls back to a polished professional default.
+
+- `template` — pick the look that matches the topic and audience: `executive` (light, classic), `ocean` (calm blue-green), `noir` (dark, high-impact), `minimal` (white, restrained), `forest` (natural, academic), `royal` (deep purple, premium). Unknown names fall back to `executive`.
+- `fontTitle` / `fontBody` — professional families only: Arial, Calibri, Georgia, Verdana, Tahoma, Trebuchet MS, Times New Roman, Courier New, Helvetica. Serif titles with sans body (Georgia + Calibri) read premium; all-sans reads modern. Match the user's brand when they name fonts.
+- `titleSize` / `bodySize` — the base sizes in points (title 20-36, body 11-20; typical 28 and 15). Choose bigger for stage decks, smaller for dense reference decks.
+- `titleColor` / `textColor` / `accent` / `background` — six-digit hex without `#`. Keep strong contrast between text and background (dark text on light, light text on dark). The accent is the short rule under the title.
+- `footer` — a short footer string (it appears on every slide), or `""` for no footer. Use "Confidential", the company name, or the deck's occasion — never filler.
+
+Choose ONE coherent design per deck and keep it for every slide; do not mix templates. Example:
+
+```pptx
+{"filename":"q3-strategy-review.pptx","design":{"template":"ocean","titleSize":28,"bodySize":15,"footer":"Quantivelle — Internal"},"slides":[{"title":"Q3 Strategy Review","body":"• Revenue up 18% quarter over quarter\n• Operating costs held flat against plan"}]}
+```
 
 ## Output Contract
 

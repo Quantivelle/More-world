@@ -106,6 +106,7 @@
                     pptx: {
                       filename: typeof safePptxName === "function" ? safePptxName(op.filename, "deck") : String(op.filename || "deck.pptx"),
                       slides,
+                      design: op.design || null,
                       size: 0,
                       summary: "",
                     },
@@ -5570,7 +5571,14 @@ Rules: only save personal, durable facts about the user — never secrets, crede
         i = close;
       }
       if (!slides.length) return false;
-      out.push({ filename: fn ? fn[1] : "", slides });
+      const dm = /"design"\s*:\s*(\{[\s\S]*?\})\s*,\s*"slides"/.exec(raw);
+      let design = null;
+      if (dm) {
+        try {
+          design = JSON.parse(dm[1]);
+        } catch {}
+      }
+      out.push({ filename: fn ? fn[1] : "", design, slides });
       if (end > payloadEnd) payloadEnd = end;
       return true;
     };
@@ -5961,24 +5969,31 @@ Rules: only save personal, durable facts about the user — never secrets, crede
      used by the compact card and by the full preview in the side pane */
   function pptxPreviewHtml(pptx, limit) {
     const slides = pptx && Array.isArray(pptx.slides) ? pptx.slides : [];
+    const design = (pptx && pptx.design) || {};
     const has = (v) => v != null && String(v).trim() !== "";
     const val = (v) => esc(v == null ? "" : String(v));
+    /* one point on the sheet: the sheet is 13.333in = 960pt wide and its
+       width is 100 container units, so pt -> cqw is a fixed ratio */
+    const pt = (size) => `font-size:max(6px,${((Number(size) || 14) * 100 / 960).toFixed(3)}cqw)`;
     const lines = (v) =>
       String(v == null ? "" : v)
         .split(/\r?\n/)
-        .filter((line) => line.trim())
-        .map((line) => `<div class="ps-line">${val(line)}</div>`)
+        .map((line) => `<div class="ps-line">${line.trim() ? val(line) : "<br>"}</div>`)
         .join("");
     const shown = typeof limit === "number" && limit > 0 ? slides.slice(0, limit) : slides;
     return shown
       .map((slide, i) => {
         const s = slide && typeof slide === "object" ? slide : {};
+        const bg = /^[\da-f]{6}$/i.test(String(design.background || "")) ? design.background : "F7F7F5";
+        const tc = /^[\da-f]{6}$/i.test(String(design.titleColor || "")) ? design.titleColor : "1A1A2E";
+        const bc = /^[\da-f]{6}$/i.test(String(design.textColor || "")) ? design.textColor : "333333";
+        const ac = /^[\da-f]{6}$/i.test(String(design.accent || "")) ? design.accent : "E94560";
         return (
-          `<div class="ps-slide" data-ps="${i + 1}">` +
-          `<div class="ps-title">${val(s.title || "Slide " + (i + 1))}</div>` +
-          `<div class="ps-accent"></div>` +
-          (has(s.body) ? `<div class="ps-body">${lines(s.body)}</div>` : "") +
-          `<div class="ps-foot">Confidential</div>` +
+          `<div class="ps-slide" data-ps="${i + 1}" style="background:#${bg}${design.fontBody ? ";font-family:" + val(design.fontBody) : ""}">` +
+          `<div class="ps-title" style="color:#${tc}${design.fontTitle ? ";font-family:" + val(design.fontTitle) : ""};${pt(s.titleSize || design.titleSize || 28)}">${val(s.title || "Slide " + (i + 1))}</div>` +
+          `<div class="ps-accent" style="background:#${ac}"></div>` +
+          (has(s.body) ? `<div class="ps-body" style="color:#${bc};${pt(s.bodySize || design.bodySize || 15)}">${lines(s.body)}</div>` : "") +
+          (design.footer ? `<div class="ps-foot">${val(design.footer)}</div>` : "") +
           `</div>`
         );
       })
@@ -6134,6 +6149,11 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       .slice(0, 3);
     const lines = [`Presentation: ${title}`];
     if (slides.length) lines.push(`Slides: ${slides.length}${titles.length ? " — " + titles.join(", ") : ""}.`);
+    if (op.design && (op.design.template || op.design.fontTitle || op.design.fontBody)) {
+      const d = op.design;
+      const bits = [d.template, d.fontTitle, d.fontBody].filter(Boolean).join(" · ");
+      if (bits) lines.push(`Design: ${bits}.`);
+    }
     lines.push(op.filename ? `Filename: ${op.filename}` : "Preparing a ready-to-download .pptx file");
     return lines.join("\n");
   }
@@ -6320,11 +6340,15 @@ Rules: only save personal, durable facts about the user — never secrets, crede
         }))
       : [];
     const filename = safePptxName(op && op.filename, "deck");
-    const { generatePptx } = await import("./pptx.js");
+    const { generatePptx, resolveDesign, fitDeck } = await import("./pptx.js");
+    // the design is resolved and the slides fitted here, once, so the card
+    // preview below shows exactly what the .pptx will contain
+    const design = resolveDesign(op && op.design);
+    const fitted = fitDeck(slides, design);
     // built quietly in the background — nothing downloads until the user
     // presses Download on the card
-    const result = await generatePptx({ slides });
-    return { filename, slides, size: result.blob.size };
+    const result = await generatePptx({ slides: fitted, design });
+    return { filename, slides: fitted, design, size: result.blob.size };
   }
 
   async function runPptxOps(ops, chat, assistant, modelSummary) {
@@ -6337,6 +6361,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
           assistant.pptx = {
             filename: pptx.filename,
             slides: pptx.slides,
+            design: pptx.design,
             size: pptx.size,
             summary: String(modelSummary || "").trim(),
           };
@@ -6358,7 +6383,10 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     if (!saved || !saved.filename) return toast("That presentation is no longer available");
     try {
       const { generatePptx, downloadBlob } = await import("./pptx.js");
-      const result = await generatePptx({ slides: Array.isArray(saved.slides) ? saved.slides : [] });
+      const result = await generatePptx({
+        slides: Array.isArray(saved.slides) ? saved.slides : [],
+        design: saved.design,
+      });
       await downloadBlob(result.blob, saved.filename);
       toast("Presentation downloaded");
     } catch (e) {
