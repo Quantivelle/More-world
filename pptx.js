@@ -272,6 +272,10 @@ export async function generatePptx(data) {
 
   const slides = data && Array.isArray(data.slides) ? data.slides : null;
   if (!slides || !slides.length) throw new Error("the deck has no slides");
+  /* designer JSON: any slide naming a layout goes through the 12 masters */
+  if (slides.some((s) => s && typeof s === "object" && s.layout)) {
+    return generateLayoutDeck(data);
+  }
   const design = resolveDesign(data && data.design);
   const fitted = fitDeck(slides, design);
 
@@ -434,4 +438,377 @@ export async function downloadBlob(blob, filename) {
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 3000);
+}
+
+/* ============================================================
+   layout-deck system: the designer JSON
+
+   {"design":{"headingFont":"...","bodyFont":"...",
+     "colors":{"bg":"......","ink":"......","muted":"......",
+               "accent":"......","accent2":"......"}},
+    "slides":[{"layout":"<name>","<placeholderKey>":"value"}, ...]}
+
+   Every design value is validated first (colors, font whitelist, WCAG
+   contrast); each slide fills exactly the placeholder keys its layout
+   requires (LAYOUTS), with safe fallbacks so one bad slide never stops
+   the deck.
+   ============================================================ */
+
+/** Layout-deck log line: fallbacks, substitutions, warnings. */
+function deckLog(msg) {
+  try {
+    console.warn("[deck] " + msg);
+  } catch (error) {
+    /* logging must never break the build */
+  }
+}
+
+/** Every layout's required placeholder keys. */
+export const LAYOUTS = {
+  "title": ["title", "subtitle"],
+  "section": ["title"],
+  "bullets": ["title", "body"],
+  "two-col": ["title", "left", "right"],
+  "text-image": ["title", "body", "image"],
+  "quote": ["quote", "author"],
+  "stats": ["title", "s1label", "s1value", "s2label", "s2value", "s3label", "s3value"],
+  "comparison": ["title", "leftHead", "rightHead", "leftBody", "rightBody"],
+  "timeline": ["title", "n1", "n2", "n3", "n4"],
+  "table": ["title", "body"],
+  "image-full": ["title", "caption"],
+  "closing": ["title", "subtitle"],
+};
+
+const LAYOUT_FONT_WHITELIST = ["Arial", "Calibri", "Georgia", "Times New Roman", "Verdana",
+  "Trebuchet MS", "Cambria", "Garamond", "Segoe UI", "Helvetica", "Courier New"];
+
+const DESIGN_DEFAULTS = {
+  headingFont: "Georgia",
+  bodyFont: "Arial",
+  colors: { bg: "FFFFFF", ink: "1A1A2E", muted: "6B7280", accent: "E94560", accent2: "0F3460" },
+  sizes: {
+    title: 40, section: 36, slideTitle: 28, subtitle: 18,
+    body: 15, quote: 24, author: 14, statValue: 26, statLabel: 12,
+    head: 16, node: 13, caption: 13, footer: 9,
+  },
+};
+
+/** WCAG relative luminance of a 6-digit hex color. */
+function relLum(hex) {
+  const ch = (c) => {
+    c = c / 255;
+    return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  };
+  const r = parseInt(hex.slice(0, 2), 16);
+  const g = parseInt(hex.slice(2, 4), 16);
+  const b = parseInt(hex.slice(4, 6), 16);
+  return 0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b);
+}
+
+/** WCAG contrast ratio between two 6-digit hex colors. */
+function contrastRatio(hexA, hexB) {
+  const l1 = relLum(hexA);
+  const l2 = relLum(hexB);
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
+
+/**
+ * Validate every design value; each substitution is logged.
+ * Colors must be 6 hex digits (else the token default), fonts must be on
+ * the whitelist (else Arial), sizes clamp to 8-96, and ink-vs-bg contrast
+ * below WCAG 4.5 forces ink to 111111.
+ */
+export function sanitizeDesign(d) {
+  const src = d && typeof d === "object" ? d : {};
+  const out = {
+    headingFont: DESIGN_DEFAULTS.headingFont,
+    bodyFont: DESIGN_DEFAULTS.bodyFont,
+    colors: Object.assign({}, DESIGN_DEFAULTS.colors),
+    sizes: Object.assign({}, DESIGN_DEFAULTS.sizes),
+  };
+
+  const pickFont = (raw, key) => {
+    const s = String(raw == null ? "" : raw).trim();
+    const hit = LAYOUT_FONT_WHITELIST.find((f) => f.toLowerCase() === s.toLowerCase());
+    if (!hit) {
+      deckLog("substituted " + key + ": '" + s + "' -> 'Arial' (font not in whitelist)");
+      return "Arial";
+    }
+    return hit;
+  };
+  out.headingFont = pickFont(src.headingFont, "headingFont");
+  out.bodyFont = pickFont(src.bodyFont, "bodyFont");
+
+  const srcColors = src.colors && typeof src.colors === "object" ? src.colors : {};
+  for (const key of Object.keys(DESIGN_DEFAULTS.colors)) {
+    const raw = srcColors[key];
+    const s = String(raw == null ? "" : raw).trim();
+    if (/^[0-9A-Fa-f]{6}$/.test(s)) {
+      out.colors[key] = s.toUpperCase();
+    } else {
+      deckLog("substituted colors." + key + ": '" + s + "' -> '" + DESIGN_DEFAULTS.colors[key] + "' (not a 6-digit hex color)");
+      out.colors[key] = DESIGN_DEFAULTS.colors[key];
+    }
+  }
+
+  /* absent sizes default silently; provided-but-invalid substitute + log */
+  const srcSizes = src.sizes && typeof src.sizes === "object" ? src.sizes : {};
+  for (const key of Object.keys(DESIGN_DEFAULTS.sizes)) {
+    const raw = srcSizes[key];
+    if (raw === undefined || raw === null || raw === "") {
+      out.sizes[key] = DESIGN_DEFAULTS.sizes[key];
+      continue;
+    }
+    const n = Number(raw);
+    if (isFinite(n) && n >= 8 && n <= 96) {
+      out.sizes[key] = n;
+    } else {
+      deckLog("substituted sizes." + key + ": '" + raw + "' -> '" + DESIGN_DEFAULTS.sizes[key] + "' (size out of 8-96 bounds)");
+      out.sizes[key] = DESIGN_DEFAULTS.sizes[key];
+    }
+  }
+
+  const ratio = contrastRatio(out.colors.ink, out.colors.bg);
+  if (ratio < 4.5) {
+    deckLog("substituted colors.ink: '" + out.colors.ink + "' -> '111111' (contrast vs bg " + ratio.toFixed(2) + " < 4.5)");
+    out.colors.ink = "111111";
+  }
+  return out;
+}
+
+/** One placeholder in a slide master. */
+const mPh = (name, type, x, y, w, h, opts) => ({
+  placeholder: { options: Object.assign({ name, type, x, y, w, h }, opts || {}) },
+});
+/** One filled rectangle in a slide master. */
+const mRect = (x, y, w, h, color) => ({ rect: { x, y, w, h, fill: { color } } });
+/** One static text run in a slide master. */
+const mTxt = (str, x, y, w, h, opts) => ({
+  text: { text: str, options: Object.assign({ x, y, w, h }, opts || {}) },
+});
+
+/**
+ * Define the 12 slide masters from the sanitized design. 10 x 5.625 in
+ * canvas; every value comes from D. Each master carries the "Confidential"
+ * footer and a slide number; one failed master is logged and skipped.
+ */
+function buildLayoutMasters(pptx, D) {
+  const C = D.colors;
+  const S = D.sizes;
+  const footerObj = mTxt("Confidential", 0.6, 5.3, 4, 0.2, {
+    fontFace: D.bodyFont, fontSize: S.footer, color: C.muted,
+  });
+  const slideNumber = {
+    x: 9.0, y: 5.3, w: 0.8, h: 0.2,
+    fontFace: D.bodyFont, fontSize: S.footer, color: C.muted, align: "right",
+  };
+  const titleAt = (x, y, w, h, size, color, extra) =>
+    mPh("title", "title", x, y, w, h, Object.assign(
+      { fontFace: D.headingFont, bold: true, color: color || C.ink, fontSize: size }, extra || {}
+    ));
+  const bodyPh = (name, x, y, w, h, size, extra) =>
+    mPh(name, "body", x, y, w, h, Object.assign(
+      { fontFace: D.bodyFont, color: C.ink, fontSize: size }, extra || {}
+    ));
+
+  const masters = [
+    {
+      title: "title", background: { color: C.bg }, slideNumber,
+      objects: [
+        mRect(1.0, 3.1, 1.6, 0.06, C.accent),
+        titleAt(1.0, 1.9, 8.0, 1.2, S.title),
+        bodyPh("subtitle", 1.0, 3.2, 8.0, 0.6, S.subtitle),
+        footerObj,
+      ],
+    },
+    {
+      title: "section", background: { color: C.bg }, slideNumber,
+      objects: [
+        mRect(0, 0, 10, 5.625, C.accent),
+        titleAt(1.0, 2.2, 8.0, 1.0, S.section, C.bg),
+        footerObj,
+      ],
+    },
+    {
+      title: "bullets", background: { color: C.bg }, slideNumber,
+      objects: [
+        mRect(0.6, 1.28, 1.8, 0.04, C.accent),
+        titleAt(0.6, 0.35, 8.8, 0.9, S.slideTitle),
+        bodyPh("body", 0.6, 1.5, 8.8, 3.9, S.body),
+        footerObj,
+      ],
+    },
+    {
+      title: "two-col", background: { color: C.bg }, slideNumber,
+      objects: [
+        mRect(4.95, 1.5, 0.02, 3.9, C.accent2),
+        titleAt(0.6, 0.35, 8.8, 0.9, S.slideTitle),
+        bodyPh("left", 0.6, 1.5, 4.2, 3.9, S.body),
+        bodyPh("right", 5.2, 1.5, 4.2, 3.9, S.body),
+        footerObj,
+      ],
+    },
+    {
+      title: "text-image", background: { color: C.bg }, slideNumber,
+      objects: [
+        mRect(0.6, 1.28, 1.8, 0.04, C.accent),
+        titleAt(0.6, 0.35, 8.8, 0.9, S.slideTitle),
+        bodyPh("body", 0.6, 1.5, 4.6, 3.9, S.body),
+        mPh("image", "pic", 5.4, 1.5, 4.0, 3.9, {}),
+        footerObj,
+      ],
+    },
+    {
+      title: "quote", background: { color: C.bg }, slideNumber,
+      objects: [
+        mRect(1.0, 1.4, 0.05, 2.6, C.accent),
+        mRect(9.0, 1.4, 0.05, 2.6, C.accent),
+        bodyPh("quote", 1.0, 1.6, 8.0, 2.2, S.quote, { italic: true }),
+        bodyPh("author", 1.0, 4.0, 8.0, 0.4, S.author),
+        footerObj,
+      ],
+    },
+    {
+      title: "stats", background: { color: C.bg }, slideNumber,
+      objects: [
+        mRect(0.6, 1.8, 2.6, 2.4, C.accent2),
+        mRect(3.6, 1.8, 2.6, 2.4, C.accent2),
+        mRect(6.6, 1.8, 2.6, 2.4, C.accent2),
+        titleAt(0.6, 0.35, 8.8, 0.9, S.slideTitle),
+        bodyPh("s1label", 0.8, 2.15, 2.2, 0.45, S.statLabel, { color: C.bg }),
+        bodyPh("s1value", 0.8, 2.65, 2.2, 1.3, S.statValue, { color: C.bg, bold: true }),
+        bodyPh("s2label", 3.8, 2.15, 2.2, 0.45, S.statLabel, { color: C.bg }),
+        bodyPh("s2value", 3.8, 2.65, 2.2, 1.3, S.statValue, { color: C.bg, bold: true }),
+        bodyPh("s3label", 6.8, 2.15, 2.2, 0.45, S.statLabel, { color: C.bg }),
+        bodyPh("s3value", 6.8, 2.65, 2.2, 1.3, S.statValue, { color: C.bg, bold: true }),
+        footerObj,
+      ],
+    },
+    {
+      title: "comparison", background: { color: C.bg }, slideNumber,
+      objects: [
+        mRect(0.6, 1.5, 4.2, 0.5, C.accent),
+        mRect(5.2, 1.5, 4.2, 0.5, C.accent),
+        titleAt(0.6, 0.35, 8.8, 0.9, S.slideTitle),
+        bodyPh("leftHead", 0.6, 1.5, 4.2, 0.5, S.head, { fontFace: D.headingFont, bold: true }),
+        bodyPh("rightHead", 5.2, 1.5, 4.2, 0.5, S.head, { fontFace: D.headingFont, bold: true }),
+        bodyPh("leftBody", 0.6, 2.1, 4.2, 3.3, S.body),
+        bodyPh("rightBody", 5.2, 2.1, 4.2, 3.3, S.body),
+        footerObj,
+      ],
+    },
+    {
+      title: "timeline", background: { color: C.bg }, slideNumber,
+      objects: [
+        mRect(0.6, 2.35, 8.8, 0.03, C.accent2),
+        titleAt(0.6, 0.35, 8.8, 0.9, S.slideTitle),
+        bodyPh("n1", 0.6, 2.6, 2.1, 1.2, S.node),
+        bodyPh("n2", 3.0, 2.6, 2.1, 1.2, S.node),
+        bodyPh("n3", 5.4, 2.6, 2.1, 1.2, S.node),
+        bodyPh("n4", 7.8, 2.6, 2.1, 1.2, S.node),
+        footerObj,
+      ],
+    },
+    {
+      title: "table", background: { color: C.bg }, slideNumber,
+      objects: [
+        titleAt(0.6, 0.35, 8.8, 0.9, S.slideTitle),
+        bodyPh("body", 0.6, 1.5, 8.8, 3.9, S.body),
+        footerObj,
+      ],
+    },
+    {
+      title: "image-full", background: { color: C.bg }, slideNumber,
+      objects: [
+        mRect(0, 0, 10, 5.625, C.ink),
+        titleAt(0.6, 0.35, 8.8, 0.9, S.slideTitle, C.bg),
+        bodyPh("caption", 0.6, 4.7, 8.8, 0.5, S.caption, { color: C.bg }),
+        footerObj,
+      ],
+    },
+    {
+      title: "closing", background: { color: C.bg }, slideNumber,
+      objects: [
+        mRect(4.4, 3.05, 1.2, 0.04, C.accent),
+        titleAt(2.5, 2.3, 5.0, 0.8, S.title, C.ink, { align: "center" }),
+        bodyPh("subtitle", 2.5, 3.1, 5.0, 0.5, S.subtitle, { align: "center" }),
+        footerObj,
+      ],
+    },
+  ];
+
+  let built = 0;
+  for (const m of masters) {
+    try {
+      pptx.defineSlideMaster(m);
+      built++;
+    } catch (error) {
+      deckLog("WARNING master '" + m.title + "' failed: " + ((error && error.message) || error));
+    }
+  }
+  return built;
+}
+
+/**
+ * Build a layout deck from designer JSON. Unknown or missing layouts fall
+ * back to "bullets"; missing placeholder values become "" (warned); every
+ * addText and every slide runs in its own try/catch ("SKIP slide <i>").
+ */
+export async function generateLayoutDeck(data) {
+  const PptxGenJS = await loadPptxGen();
+
+  const slides = data && Array.isArray(data.slides) ? data.slides : null;
+  if (!slides || !slides.length) throw new Error("the deck has no slides");
+  const D = sanitizeDesign(data && data.design);
+
+  let pptx;
+  try {
+    pptx = new PptxGenJS();
+  } catch (error) {
+    throw new Error("could not create the presentation: " + (error && error.message ? error.message : error));
+  }
+  try {
+    pptx.layout = "LAYOUT_16x9"; /* 10 x 5.625 in */
+  } catch (error) {
+    deckLog("WARNING layout LAYOUT_16x9 skipped: " + ((error && error.message) || error));
+  }
+
+  buildLayoutMasters(pptx, D);
+
+  let built = 0;
+  for (let i = 0; i < slides.length; i++) {
+    const spec = slides[i];
+    try {
+      let name = spec && spec.layout;
+      if (!name || !Array.isArray(LAYOUTS[name])) {
+        deckLog("FALLBACK: " + (name == null || name === "" ? "(missing)" : String(name)) + " -> bullets");
+        name = "bullets";
+      }
+      const slide = pptx.addSlide({ masterName: name });
+      for (const key of LAYOUTS[name]) {
+        try {
+          let value = spec ? spec[key] : undefined;
+          if (value === undefined || value === null) {
+            deckLog("WARNING slide " + i + " missing '" + key + "', using \"\"");
+            value = "";
+          }
+          slide.addText(value, { placeholder: key });
+        } catch (error) {
+          deckLog("WARNING slide " + i + " placeholder '" + key + "' failed: " + ((error && error.message) || error));
+        }
+      }
+      built++;
+    } catch (error) {
+      deckLog("SKIP slide " + i);
+      deckLog("WARNING slide " + i + " failed: " + ((error && error.message) || error));
+    }
+  }
+
+  let blob;
+  try {
+    blob = await pptx.write({ outputType: "blob" });
+  } catch (error) {
+    throw new Error("could not write the presentation: " + (error && error.message ? error.message : error));
+  }
+  return { blob, slides, built };
 }

@@ -104,7 +104,7 @@
                     ...message,
                     content: String(pptx.clean || "").trim(),
                     pptx: {
-                      filename: typeof safePptxName === "function" ? safePptxName(op.filename, "deck") : String(op.filename || "deck.pptx"),
+                      filename: typeof safePptxName === "function" ? safePptxName(op.filename, typeof pptxFallbackName === "function" ? pptxFallbackName(op) : "deck") : String(op.filename || "deck.pptx"),
                       slides,
                       design: op.design || null,
                       size: 0,
@@ -5641,6 +5641,23 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     return n;
   }
 
+  /* designer decks carry no filename: derive one from the first slide's
+     title-ish placeholder so cards and downloads stay meaningful */
+  function pptxFallbackName(op) {
+    const slides = op && Array.isArray(op.slides) ? op.slides : [];
+    for (const s of slides) {
+      if (!s || typeof s !== "object") continue;
+      const t = String(s.title || s.subtitle || s.quote || s.caption || "")
+        .trim()
+        .replace(/[\\/:*?"<>|]+/g, "-")
+        .replace(/\s+/g, "-")
+        .replace(/^[.\-]+/, "")
+        .slice(0, 60);
+      if (t) return t;
+    }
+    return "deck";
+  }
+
   function extractDocOps(text) {
     const out = [];
     const original = String(text == null ? "" : text);
@@ -5967,9 +5984,25 @@ Rules: only save personal, durable facts about the user — never secrets, crede
   /* the deck rendered the way it will look in PowerPoint: the PRO master
      styling (light-gray slide, title, red accent line, bullets, footer),
      used by the compact card and by the full preview in the side pane */
+  /* designer decks use headingFont/bodyFont/colors{bg,ink,muted,accent,accent2};
+     map them onto the preview's legacy design keys (footer is always on) */
+  function normalizePptxDesign(design) {
+    const d = design && typeof design === "object" ? design : {};
+    if (!d.colors || typeof d.colors !== "object") return d;
+    return {
+      background: d.colors.bg,
+      titleColor: d.colors.ink,
+      textColor: d.colors.ink,
+      accent: d.colors.accent,
+      fontTitle: d.headingFont,
+      fontBody: d.bodyFont,
+      footer: "Confidential",
+    };
+  }
+
   function pptxPreviewHtml(pptx, limit) {
     const slides = pptx && Array.isArray(pptx.slides) ? pptx.slides : [];
-    const design = (pptx && pptx.design) || {};
+    const design = normalizePptxDesign((pptx && pptx.design) || {});
     const has = (v) => v != null && String(v).trim() !== "";
     const val = (v) => esc(v == null ? "" : String(v));
     /* one point on the sheet: the sheet is 13.333in = 960pt wide and its
@@ -5984,15 +6017,26 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     return shown
       .map((slide, i) => {
         const s = slide && typeof slide === "object" ? slide : {};
+        /* layout slides carry placeholder values: show the most meaningful
+           one as the title and the rest as body lines */
+        const shownTitle = has(s.title) ? s.title
+          : has(s.quote) ? s.quote
+          : has(s.caption) ? s.caption
+          : has(s.subtitle) ? s.subtitle
+          : has(s.leftHead) ? s.leftHead
+          : s.layout ? String(s.layout)
+          : "Slide " + (i + 1);
+        const shownBody = has(s.body) ? s.body
+          : Object.keys(s).filter((k) => k !== "layout" && k !== "title" && has(s[k])).map((k) => s[k]).join("\n");
         const bg = /^[\da-f]{6}$/i.test(String(design.background || "")) ? design.background : "F7F7F5";
         const tc = /^[\da-f]{6}$/i.test(String(design.titleColor || "")) ? design.titleColor : "1A1A2E";
         const bc = /^[\da-f]{6}$/i.test(String(design.textColor || "")) ? design.textColor : "333333";
         const ac = /^[\da-f]{6}$/i.test(String(design.accent || "")) ? design.accent : "E94560";
         return (
           `<div class="ps-slide" data-ps="${i + 1}" style="background:#${bg}${design.fontBody ? ";font-family:" + val(design.fontBody) : ""}">` +
-          `<div class="ps-title" style="color:#${tc}${design.fontTitle ? ";font-family:" + val(design.fontTitle) : ""};${pt(s.titleSize || design.titleSize || 28)}">${val(s.title || "Slide " + (i + 1))}</div>` +
+          `<div class="ps-title" style="color:#${tc}${design.fontTitle ? ";font-family:" + val(design.fontTitle) : ""};${pt(s.titleSize || design.titleSize || 28)}">${val(shownTitle)}</div>` +
           `<div class="ps-accent" style="background:#${ac}"></div>` +
-          (has(s.body) ? `<div class="ps-body" style="color:#${bc};${pt(s.bodySize || design.bodySize || 15)}">${lines(s.body)}</div>` : "") +
+          (has(shownBody) ? `<div class="ps-body" style="color:#${bc};${pt(s.bodySize || design.bodySize || 15)}">${lines(shownBody)}</div>` : "") +
           (design.footer ? `<div class="ps-foot">${val(design.footer)}</div>` : "") +
           `</div>`
         );
@@ -6149,9 +6193,9 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       .slice(0, 3);
     const lines = [`Presentation: ${title}`];
     if (slides.length) lines.push(`Slides: ${slides.length}${titles.length ? " — " + titles.join(", ") : ""}.`);
-    if (op.design && (op.design.template || op.design.fontTitle || op.design.fontBody)) {
+    if (op.design && (op.design.template || op.design.fontTitle || op.design.fontBody || op.design.headingFont || op.design.bodyFont || op.design.colors)) {
       const d = op.design;
-      const bits = [d.template, d.fontTitle, d.fontBody].filter(Boolean).join(" · ");
+      const bits = [d.template, d.fontTitle || d.headingFont, d.fontBody || d.bodyFont].filter(Boolean).join(" · ");
       if (bits) lines.push(`Design: ${bits}.`);
     }
     lines.push(op.filename ? `Filename: ${op.filename}` : "Preparing a ready-to-download .pptx file");
@@ -6333,12 +6377,19 @@ Rules: only save personal, durable facts about the user — never secrets, crede
   }
 
   async function buildPptx(op) {
-    const slides = Array.isArray(op && op.slides)
-      ? op.slides.map((s) => ({
-          title: String((s && s.title) != null ? s.title : ""),
-          body: String((s && s.body) != null ? s.body : ""),
-        }))
-      : [];
+    const raw = Array.isArray(op && op.slides) ? op.slides : [];
+    /* designer JSON: slides carry a "layout" and placeholder values; they are
+       kept raw so Download rebuilds the identical deck from the 12 masters */
+    if (raw.some((s) => s && typeof s === "object" && s.layout)) {
+      const filename = safePptxName(op && op.filename, pptxFallbackName(op));
+      const { generatePptx } = await import("./pptx.js");
+      const result = await generatePptx({ slides: raw, design: op && op.design });
+      return { filename, slides: raw, design: (op && op.design) || null, size: result.blob.size };
+    }
+    const slides = raw.map((s) => ({
+      title: String((s && s.title) != null ? s.title : ""),
+      body: String((s && s.body) != null ? s.body : ""),
+    }));
     const filename = safePptxName(op && op.filename, "deck");
     const { generatePptx, resolveDesign, fitDeck } = await import("./pptx.js");
     // the design is resolved and the slides fitted here, once, so the card
