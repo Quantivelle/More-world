@@ -76,38 +76,45 @@ svg.sprite{position:absolute;width:0;height:0;overflow:hidden}
 .drawer{
   position:fixed; inset:0 auto 0 0; width:min(84vw,310px); z-index:40;
   background:var(--panel); border-right:1px solid var(--line);
-  display:flex; flex-direction:column; gap:6px; padding:10px 10px 8px;
+  display:flex; flex-direction:column; gap:8px; padding:10px 12px calc(8px + env(safe-area-inset-bottom));
   padding-top:calc(10px + env(safe-area-inset-top));
   transform:translate3d(-102%,0,0); transition:transform var(--dur) var(--ease);
   will-change:transform; visibility:hidden;
 }
 .drawer.open{transform:none; visibility:visible}
 .scrim{position:fixed;inset:0;background:rgba(20,19,17,.42);z-index:35;animation:fade .2s var(--ease)}
-.drawer-head{display:flex;gap:6px;align-items:center}
+.drawer-head{display:flex;gap:8px;align-items:center;padding:0 2px 1px}
 .new-chat{
-  flex:1; display:flex;align-items:center;gap:8px; height:38px; padding:0 12px;
-  border:1px solid var(--line-2); border-radius:var(--r-m); background:var(--paper);
-  font-weight:560; font-size:14.5px; transition:background .15s,border-color .15s,transform .1s;
+  flex:0 0 auto; display:inline-flex;align-items:center;gap:6px; height:34px; padding:0 12px 0 10px;
+  border:1px solid var(--line); border-radius:999px; background:var(--paper);
+  color:var(--ink-2); font-weight:560; font-size:13.3px; letter-spacing:.005em;
+  box-shadow:var(--sh-1); transition:background .15s,border-color .15s,color .15s,transform .1s;
 }
+.new-chat .ic{color:var(--brand)}
 .new-chat:active{transform:scale(.985)}
-.new-chat:hover{border-color:var(--brand-2); background:var(--brand-soft)}
+.new-chat:hover{border-color:var(--brand-2); background:var(--brand-soft); color:var(--brand)}
+.drawer-head .icon-btn{width:34px;height:34px;margin-left:auto;border-radius:999px}
 .icon-btn{
   width:36px;height:36px;display:grid;place-items:center;border-radius:var(--r-m);
   color:var(--ink-2); transition:background .15s,color .15s;
 }
 .icon-btn:hover{background:var(--sunk); color:var(--ink)}
 .icon-btn[aria-pressed="true"]{background:var(--brand-soft); color:var(--brand)}
-.drawer-search{display:flex;align-items:center;gap:8px;padding:0 10px;height:36px;
-  background:var(--sunk);border-radius:var(--r-m);color:var(--muted)}
-.drawer-search input{flex:1;background:none;border:0;outline:0;font-size:14px;min-width:0}
-.tabs{display:flex;gap:4px;padding:2px 0 4px}
-.tab{width:38px;height:32px;display:grid;place-items:center;border-radius:9px;color:var(--muted);transition:.15s}
+.drawer-search{display:flex;align-items:center;gap:8px;padding:0 10px;height:34px;
+  background:var(--sunk);border-radius:10px;color:var(--muted)}
+.drawer-search input{flex:1;background:none;border:0;outline:0;font-size:13.8px;min-width:0}
+.tabs{display:flex;gap:2px;padding:0 0 6px;margin-bottom:1px;border-bottom:1px solid var(--line)}
+.tab{width:34px;height:30px;display:grid;place-items:center;border-radius:8px;color:var(--muted);transition:.15s}
 .tab:hover{background:var(--sunk);color:var(--ink)}
 .tab.is-on{background:var(--brand-soft);color:var(--brand)}
-.list{flex:1;overflow-y:auto;overscroll-behavior:contain;margin:0 -4px;padding:0 4px}
+.list{flex:1;overflow-y:auto;overscroll-behavior:contain;margin:0 -4px;padding:0 4px;
+  scrollbar-width:thin;scrollbar-color:var(--line-2) transparent}
+.list::-webkit-scrollbar{width:6px}
+.list::-webkit-scrollbar-thumb{background:var(--line-2);border-radius:99px}
 .row{
   display:flex;align-items:center;gap:9px;width:100%;text-align:left;
-  padding:8px 9px;border-radius:9px;color:var(--ink-2);font-size:14.2px;line-height:1.35;
+  padding:7px 9px;border-radius:9px;color:var(--ink-2);font-size:14px;line-height:1.35;
+  transition:background .15s,color .15s;
 }
 .row:hover{background:var(--sunk);color:var(--ink)}
 .row.is-on{background:var(--brand-soft);color:var(--brand)}
@@ -128,9 +135,65 @@ svg.sprite{position:absolute;width:0;height:0;overflow:hidden}
 .list-head .meta{margin-left:auto;text-transform:none;letter-spacing:0;font-weight:400}
 .row-sub{padding-left:22px}
 .row-sub .txt{font-size:13.6px}
-.drawer-foot{display:flex;gap:6px;border-top:1px solid var(--line);padding-top:8px;margin-top:2px}
-.ghost{flex:1;display:flex;align-items:center;gap:7px;padding:7px 9px;border-radius:9px;color:var(--muted);font-size:13px}
+.drawer-foot{display:flex;gap:4px;border-top:1px solid var(--line);padding-top:6px;margin-top:2px}
+.ghost{flex:1;display:flex;align-items:center;gap:7px;padding:6px 8px;border-radius:9px;color:var(--muted);font-size:12.8px}
 .ghost:hover{background:var(--sunk);color:var(--ink)}
+
+/* ---------- chat list (quiet rows + press/right-click options) ---------- */
+.chat-row{
+  position:relative; min-height:34px; padding:7px 9px; font-size:13.8px; cursor:pointer;
+  -webkit-touch-callout:none; user-select:none; -webkit-user-select:none; touch-action:pan-y;
+}
+.chat-row .txt{transition:padding-right .15s var(--ease)}
+.chat-row.is-on{font-weight:540}
+.chat-row:focus-visible{outline:2px solid var(--brand-2);outline-offset:-2px}
+.chat-row:hover .txt,.chat-row:focus-within .txt,.chat-row.is-menu-open .txt{padding-right:28px}
+.row-more{
+  position:absolute; right:6px; top:50%; width:26px;height:26px;
+  display:grid;place-items:center;border-radius:8px;color:var(--muted);
+  opacity:0;pointer-events:none;transform:translate(3px,-50%);
+  transition:opacity .15s,transform .15s,background .15s,color .15s;
+}
+.chat-row:hover .row-more,.chat-row:focus-within .row-more,.chat-row.is-menu-open .row-more{
+  opacity:1;pointer-events:auto;transform:translate(0,-50%);
+}
+.row-more:hover{background:var(--line);color:var(--ink)}
+.chat-row.is-editing{cursor:default}
+.chat-row.is-editing .row-more{display:none}
+.row-rename{
+  flex:1;min-width:0;height:28px;padding:3px 8px;border:1px solid var(--brand-2);
+  border-radius:7px;background:var(--paper);color:var(--ink);font-size:13.8px;outline:0;
+  box-shadow:0 0 0 2px var(--brand-soft);user-select:text;-webkit-user-select:text;
+}
+.chat-group{
+  padding:13px 9px 5px;font-size:10.5px;font-weight:650;letter-spacing:.08em;
+  text-transform:uppercase;color:var(--faint);
+}
+.chat-group:first-child{padding-top:8px}
+
+/* the floating chat menu sits above the drawer, but below sheets */
+.chat-menu-backdrop{position:fixed;inset:0;z-index:58;background:transparent}
+.chat-menu{
+  position:fixed;z-index:59;width:220px;max-width:calc(100vw - 16px);padding:6px;
+  background:var(--panel);border:1px solid var(--line-2);border-radius:14px;
+  box-shadow:var(--sh-2);animation:menuIn .14s var(--ease) both;
+}
+.cm-head{min-width:0;padding:7px 10px 9px}
+.cm-kicker{display:block;font-size:10px;font-weight:650;letter-spacing:.08em;text-transform:uppercase;color:var(--faint)}
+.cm-name{display:block;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  font-size:13.5px;font-weight:600;color:var(--ink)}
+.cm-sep{height:1px;margin:3px 6px 4px;background:var(--line)}
+.cm-item{
+  display:flex;align-items:center;gap:10px;width:100%;min-height:36px;padding:7px 10px;
+  border-radius:9px;text-align:left;font-size:13.4px;color:var(--ink-2);
+}
+.cm-item .ic{color:var(--muted)}
+.cm-item:hover,.cm-item:focus-visible{background:var(--sunk);color:var(--ink)}
+.cm-item:hover .ic,.cm-item:focus-visible .ic{color:var(--ink)}
+.cm-item:focus-visible{outline:2px solid var(--brand-2);outline-offset:-2px}
+.cm-item.danger,.cm-item.danger .ic{color:var(--err)}
+.cm-item.danger:hover,.cm-item.danger:focus-visible{background:var(--brand-soft);color:var(--err)}
+@keyframes menuIn{from{opacity:0;transform:translate3d(0,-4px,0) scale(.985)}to{opacity:1;transform:none}}
 
 /* ---------- thread ---------- */
 .thread{

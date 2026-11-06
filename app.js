@@ -42,7 +42,7 @@
     think: false,
     model: "",
     memory: "",
-    collapsed: true, // the sidebar starts closed; open it whenever you want it
+    collapsed: false, // the sidebar starts open on desktop
   };
 
   let S = {
@@ -151,8 +151,8 @@
     } catch (e) {
       console.warn("state load failed", e);
     }
-    // first run (or an old install) -> the sidebar starts closed
-    if (typeof S.settings.collapsed !== "boolean") S.settings.collapsed = true;
+    // first run (or an old install) -> the sidebar starts open
+    if (typeof S.settings.collapsed !== "boolean") S.settings.collapsed = false;
     /* one-time link of the web tool: installs from before it was linked by
        default carry a stale "off" that was never an explicit choice - the
        switch stays free afterwards, whatever the user picks persists */
@@ -2486,6 +2486,313 @@ Never explain. Output only the JSON.`;
   }
 
   /* ---------------------------------------------------------
+     8a. chat-list options
+     A chat row stays quiet: actions live in one floating menu, opened
+     by a long press, a right click, the hover control or the keyboard.
+     --------------------------------------------------------- */
+  const CHAT_PRESS_MS = 520;
+  let chatPress = null;
+  let chatMenuChatId = null;
+  let chatMenuAnchor = null;
+  let chatMenuOpenedAt = 0;
+  let suppressChatClick = false;
+  let suppressChatClickTimer = 0;
+
+  function markSuppressedChatClick() {
+    suppressChatClick = true;
+    clearTimeout(suppressChatClickTimer);
+    suppressChatClickTimer = setTimeout(() => (suppressChatClick = false), 800);
+  }
+  function clearSuppressedChatClick() {
+    clearTimeout(suppressChatClickTimer);
+    suppressChatClick = false;
+  }
+  function consumeSuppressedChatClick() {
+    if (!suppressChatClick) return false;
+    clearSuppressedChatClick();
+    return true;
+  }
+  function focusWithoutScroll(el) {
+    if (!el || typeof el.focus !== "function") return;
+    try { el.focus({ preventScroll: true }); } catch { el.focus(); }
+  }
+
+  function startChatPress(row, e) {
+    cancelChatPress();
+    const press = { pointerId: e.pointerId, x: e.clientX, y: e.clientY, timer: 0 };
+    chatPress = press;
+    press.timer = setTimeout(() => {
+      if (chatPress !== press) return;
+      chatPress = null;
+      markSuppressedChatClick(); // lifting the finger must not open the chat
+      openChatMenu(row.dataset.chatId, row, press.x + 6, press.y + 6, true);
+      try { if (navigator.vibrate) navigator.vibrate(12); } catch {}
+    }, CHAT_PRESS_MS);
+  }
+  function moveChatPress(e) {
+    if (!chatPress || e.pointerId !== chatPress.pointerId) return;
+    if (Math.hypot(e.clientX - chatPress.x, e.clientY - chatPress.y) > 10) cancelChatPress();
+  }
+  function cancelChatPress() {
+    if (!chatPress) return;
+    clearTimeout(chatPress.timer);
+    chatPress = null;
+  }
+
+  function setChatMenuOpen(on) {
+    const row = chatMenuAnchor && chatMenuAnchor.closest ? chatMenuAnchor.closest(".chat-row") : null;
+    const more = row && row.querySelector(".row-more");
+    $$(".chat-row").forEach((r) => {
+      r.setAttribute("aria-expanded", "false");
+      r.classList.remove("is-menu-open");
+    });
+    if (!on || !row) return;
+    row.setAttribute("aria-expanded", "true");
+    row.classList.add("is-menu-open");
+    if (more) more.setAttribute("aria-expanded", "true");
+  }
+  function positionChatMenu(menu, x, y) {
+    const m = 8;
+    const r = menu.getBoundingClientRect();
+    const maxX = Math.max(m, window.innerWidth - r.width - m);
+    const maxY = Math.max(m, window.innerHeight - r.height - m);
+    menu.style.left = Math.round(clamp(x, m, maxX)) + "px";
+    menu.style.top = Math.round(clamp(y, m, maxY)) + "px";
+  }
+  function closeChatMenu(restoreFocus) {
+    const menu = $("#chatMenu");
+    const backdrop = $("#chatMenuBackdrop");
+    const focusTarget = chatMenuAnchor && chatMenuAnchor.closest
+      ? chatMenuAnchor.closest(".chat-row") || chatMenuAnchor
+      : chatMenuAnchor;
+    setChatMenuOpen(false);
+    if (menu) {
+      menu.hidden = true;
+      menu.setAttribute("aria-hidden", "true");
+    }
+    if (backdrop) backdrop.hidden = true;
+    chatMenuChatId = null;
+    chatMenuAnchor = null;
+    if (restoreFocus && focusTarget && focusTarget.isConnected) focusWithoutScroll(focusTarget);
+  }
+  function openChatMenu(id, anchor, x, y, fromLongPress) {
+    const c = S.chats.find((item) => item.id === id);
+    const menu = $("#chatMenu");
+    const backdrop = $("#chatMenuBackdrop");
+    if (!c || !menu || !backdrop) return;
+    closeChatMenu();
+
+    const actions = [
+      { act: "pin", icon: "i-pin", label: c.pinned ? "Unpin" : "Pin to top" },
+      { act: "rename", icon: "i-edit", label: "Edit name" },
+      { act: "archive", icon: "i-archive", label: c.archived ? "Unarchive" : "Archive" },
+      { act: "delete", icon: "i-trash", label: "Delete", danger: true },
+    ];
+    menu.innerHTML =
+      `<div class="cm-head" role="presentation"><span class="cm-kicker">Chat options</span><span class="cm-name">${esc(c.title)}</span></div>` +
+      `<div class="cm-sep" role="separator"></div>` +
+      actions
+        .map(
+          (a) =>
+            (a.danger ? `<div class="cm-sep" role="separator"></div>` : "") +
+            `<button type="button" class="cm-item${a.danger ? " danger" : ""}" role="menuitem" tabindex="-1" data-cm-act="${a.act}">` +
+            `${icon(a.icon, "ic sm")}<span>${esc(a.label)}</span></button>`
+        )
+        .join("");
+
+    chatMenuChatId = id;
+    chatMenuAnchor = anchor || null;
+    chatMenuOpenedAt = fromLongPress ? Date.now() : 0;
+    menu.setAttribute("aria-label", "Chat options for " + c.title);
+    menu.style.visibility = "hidden";
+    menu.hidden = false;
+    menu.setAttribute("aria-hidden", "false");
+    backdrop.hidden = false;
+    setChatMenuOpen(true);
+
+    const r = anchor && anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : null;
+    const px = Number.isFinite(x) ? x : r ? r.left + 12 : 16;
+    const py = Number.isFinite(y) ? y : r ? r.bottom + 4 : 16;
+    positionChatMenu(menu, px, py);
+    menu.style.visibility = "";
+    focusWithoutScroll(menu.querySelector(".cm-item"));
+  }
+
+  function chatRowFor(id) {
+    return $$(".chat-row", $("#list")).find((r) => r.dataset.chatId === id) || null;
+  }
+  function runChatMenuAction(act, id) {
+    const c = S.chats.find((item) => item.id === id);
+    if (!c) return;
+    closeChatMenu();
+    if (act === "pin") {
+      c.pinned = !c.pinned;
+      save();
+      renderAll();
+      toast(c.pinned ? "Chat pinned" : "Chat unpinned");
+    } else if (act === "rename") {
+      beginChatRename(c);
+    } else if (act === "archive") {
+      c.archived = !c.archived;
+      save();
+      renderAll();
+      toast(c.archived ? "Chat archived" : "Chat unarchived");
+    } else if (act === "delete") {
+      confirmDeleteChat(c);
+    }
+  }
+  function beginChatRename(c) {
+    const row = chatRowFor(c.id);
+    if (!row) {
+      const t = prompt("Rename chat", c.title);
+      if (t && t.trim() && t.trim() !== c.title) {
+        c.title = t.trim();
+        save();
+        renderAll();
+        toast("Chat renamed");
+      }
+      return;
+    }
+    const txt = row.querySelector(".txt");
+    const more = row.querySelector(".row-more");
+    if (txt) txt.hidden = true;
+    if (more) more.hidden = true;
+    row.classList.add("is-editing");
+
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "row-rename";
+    input.value = c.title;
+    input.maxLength = 120;
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    input.setAttribute("aria-label", "Chat name");
+    row.appendChild(input);
+    focusWithoutScroll(input);
+    input.select();
+
+    let done = false;
+    const finish = (commit) => {
+      if (done) return;
+      done = true;
+      const next = commit ? input.value.trim() : "";
+      if (next && next !== c.title) {
+        c.title = next;
+        save();
+        renderAll();
+        toast("Chat renamed");
+      } else {
+        renderList();
+      }
+    };
+    on(input, "pointerdown", (e) => e.stopPropagation());
+    on(input, "click", (e) => e.stopPropagation());
+    on(input, "contextmenu", (e) => e.stopPropagation());
+    on(input, "keydown", (e) => {
+      e.stopPropagation();
+      if (e.key === "Enter") {
+        e.preventDefault();
+        finish(true);
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        finish(false);
+      }
+    });
+    on(input, "blur", () => finish(true));
+  }
+  function confirmDeleteChat(c) {
+    openSheet(
+      "Delete chat?",
+      `<div class="rowset"><div class="lbl"><b>${esc(c.title)}</b><small>This chat and its messages will be removed from this device.</small></div></div>
+       <div class="btnrow"><button class="btn ghost" id="cmCancelDelete" type="button">Cancel</button>
+       <button class="btn danger" id="cmConfirmDelete" type="button">Delete chat</button></div>`,
+      (root) => {
+        on($("#cmCancelDelete", root), "click", () => closeSheet());
+        focusWithoutScroll($("#cmCancelDelete", root));
+        on($("#cmConfirmDelete", root), "click", () => {
+          S.chats = S.chats.filter((x) => x.id !== c.id);
+          if (S.activeChatId === c.id) S.activeChatId = null;
+          save(true);
+          closeSheet();
+          renderAll();
+          toast("Chat deleted");
+        });
+      }
+    );
+  }
+
+  function chatGroup(label) {
+    const head = document.createElement("div");
+    head.className = "chat-group";
+    head.textContent = label;
+    return head;
+  }
+  function makeChatRow(c) {
+    const row = document.createElement("div");
+    row.className = "row chat-row" + (c.id === S.activeChatId ? " is-on" : "");
+    row.dataset.chatId = c.id;
+    row.setAttribute("role", "button");
+    row.setAttribute("tabindex", "0");
+    row.setAttribute("aria-label", "Open chat: " + c.title);
+    row.setAttribute("aria-haspopup", "menu");
+    row.setAttribute("aria-expanded", "false");
+    row.title = c.title + " · updated " + timeAgo(c.updated);
+
+    const txt = document.createElement("span");
+    txt.className = "txt";
+    txt.textContent = c.title;
+    row.appendChild(txt);
+
+    const more = document.createElement("button");
+    more.type = "button";
+    more.className = "row-more";
+    more.tabIndex = -1;
+    more.setAttribute("aria-label", "Chat options for " + c.title);
+    more.setAttribute("aria-haspopup", "menu");
+    more.setAttribute("aria-expanded", "false");
+    more.innerHTML = icon("i-more", "ic sm");
+    on(more, "pointerdown", (e) => e.stopPropagation());
+    on(more, "click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const r = row.getBoundingClientRect();
+      openChatMenu(c.id, row, r.left + 12, r.bottom + 4);
+    });
+    row.appendChild(more);
+
+    const openThisChat = () => {
+      S.activeChatId = c.id;
+      S.incognito = false;
+      $("#btnIncognito").setAttribute("aria-pressed", "false");
+      save();
+      renderAll();
+      closeDrawer();
+    };
+    on(row, "click", (e) => {
+      const t = e.target && e.target.closest ? e.target : null;
+      if (row.classList.contains("is-editing") || (t && t.closest("button,input"))) return;
+      if (consumeSuppressedChatClick()) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      openThisChat();
+    });
+    on(row, "keydown", (e) => {
+      if (e.target !== row || row.classList.contains("is-editing")) return;
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        openThisChat();
+      } else if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+        e.preventDefault();
+        const r = row.getBoundingClientRect();
+        openChatMenu(c.id, row, r.left + 12, r.bottom + 4);
+      }
+    });
+    return row;
+  }
+
+  /* ---------------------------------------------------------
      8. rendering
      --------------------------------------------------------- */
   function renderThread() {
@@ -2502,6 +2809,8 @@ Never explain. Output only the JSON.`;
   }
 
   function renderList() {
+    closeChatMenu();
+    cancelChatPress();
     const list = $("#list");
     const sec = S.section;
     list.innerHTML = "";
@@ -2521,70 +2830,17 @@ Never explain. Output only the JSON.`;
         list.innerHTML = `<div class="list-empty">${q ? "No chats match." : S.listFilter === "archived" ? "No archived chats." : "No chats yet."}</div>`;
         return;
       }
-      for (const c of chats) {
-        const row = document.createElement("div");
-        row.className = "row" + (c.id === S.activeChatId ? " is-on" : "");
-        const ago = timeAgo(c.updated);
-        row.innerHTML =
-          `${icon(c.pinned ? "i-pin" : "i-chat", "ic sm")}<span class="txt">${esc(c.title)}</span><span class="meta">${esc(ago)}</span>`;
-        const acts = document.createElement("span");
-        acts.className = "row-act";
-        const mk = (id, label, fn) => {
-          const b = document.createElement("button");
-          b.title = label;
-          b.innerHTML = icon(id, "ic sm");
-          on(b, "click", (e) => {
-            e.stopPropagation();
-            fn();
-          });
-          return b;
-        };
-        acts.appendChild(
-          mk("i-pin", c.pinned ? "Unpin" : "Pin", () => {
-            c.pinned = !c.pinned;
-            save();
-            renderList();
-            toast(c.pinned ? "Chat pinned" : "Chat unpinned");
-          })
-        );
-        acts.appendChild(
-          mk("i-edit", "Rename", () => {
-            const t = prompt("Rename chat", c.title);
-            if (t && t.trim()) {
-              c.title = t.trim();
-              save();
-              renderAll();
-              toast("Chat renamed");
-            }
-          })
-        );
-        acts.appendChild(
-          mk("i-archive", c.archived ? "Unarchive" : "Archive", () => {
-            c.archived = !c.archived;
-            save();
-            renderAll();
-            toast(c.archived ? "Chat archived" : "Chat unarchived");
-          })
-        );
-        acts.appendChild(
-          mk("i-trash", "Delete", () => {
-            S.chats = S.chats.filter((x) => x.id !== c.id);
-            if (S.activeChatId === c.id) S.activeChatId = null;
-            save();
-            renderAll();
-            toast("Chat deleted");
-          })
-        );
-        row.appendChild(acts);
-        on(row, "click", () => {
-          S.activeChatId = c.id;
-          S.incognito = false;
-          $("#btnIncognito").setAttribute("aria-pressed", "false");
-          save();
-          renderAll();
-          closeDrawer();
-        });
-        list.appendChild(row);
+
+      const pinned = chats.filter((c) => !!c.pinned);
+      const recent = chats.filter((c) => !c.pinned);
+      const recentLabel = q ? "Results" : S.listFilter === "archived" ? "Archive" : "Recents";
+      if (pinned.length) {
+        list.appendChild(chatGroup("Pinned"));
+        pinned.forEach((c) => list.appendChild(makeChatRow(c)));
+      }
+      if (recent.length) {
+        list.appendChild(chatGroup(recentLabel));
+        recent.forEach((c) => list.appendChild(makeChatRow(c)));
       }
       return;
     }
@@ -4703,6 +4959,10 @@ Before generating the payload, design the document for its audience and purpose:
     $("#btnWeb").setAttribute("aria-pressed", st.web);
     $("#btnThink").setAttribute("aria-pressed", st.think);
     $("#app").classList.toggle("collapsed", !!st.collapsed);
+    $("#btnDrawer").setAttribute(
+      "aria-expanded",
+      String(isDesktop() ? !st.collapsed : $("#drawer").classList.contains("open"))
+    );
     updateModelLabel();
   }
   function updateModelLabel() {
@@ -4730,10 +4990,13 @@ Before generating the payload, design the document for its audience and purpose:
     if (isDesktop()) return;
     $("#drawer").classList.add("open");
     $("#scrim").hidden = false;
+    $("#btnDrawer").setAttribute("aria-expanded", "true");
   }
   function closeDrawer() {
+    closeChatMenu();
     $("#drawer").classList.remove("open");
     $("#scrim").hidden = true;
+    if (!isDesktop()) $("#btnDrawer").setAttribute("aria-expanded", "false");
   }
   function autoGrow() {
     const t = $("#input");
@@ -7315,6 +7578,87 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     });
     on($("#searchInput"), "input", renderList);
 
+    /* chat options: long press, right click, the quiet hover control, keyboard */
+    const list = $("#list");
+    const chatMenu = $("#chatMenu");
+    const chatMenuBackdrop = $("#chatMenuBackdrop");
+    on(list, "pointerdown", (e) => {
+      const t = e.target && e.target.closest ? e.target : null;
+      const row = t && t.closest(".chat-row");
+      if (!row || row.classList.contains("is-editing") || (t && t.closest("button,input"))) return;
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      if (e.isPrimary === false) return;
+      clearSuppressedChatClick();
+      startChatPress(row, e);
+    });
+    on(document, "pointermove", moveChatPress, { passive: true });
+    on(document, "pointerup", cancelChatPress);
+    on(document, "pointercancel", cancelChatPress);
+    on(list, "contextmenu", (e) => {
+      const t = e.target && e.target.closest ? e.target : null;
+      const row = t && t.closest(".chat-row");
+      if (!row || row.classList.contains("is-editing") || (t && t.closest("input"))) return;
+      e.preventDefault();
+      cancelChatPress();
+      if (!chatMenu.hidden && chatMenuChatId === row.dataset.chatId) return;
+      const r = row.getBoundingClientRect();
+      const hasPoint = Number.isFinite(e.clientX) && Number.isFinite(e.clientY) && (e.clientX > 0 || e.clientY > 0);
+      openChatMenu(row.dataset.chatId, row, hasPoint ? e.clientX : r.left + 12, hasPoint ? e.clientY : r.bottom + 4);
+    });
+    on(document, "pointerdown", (e) => {
+      if (chatMenu.hidden) return;
+      const t = e.target && e.target.closest ? e.target : null;
+      if (t && (t.closest("#chatMenu") || t.closest("#chatMenuBackdrop"))) return;
+      closeChatMenu();
+    }, true);
+    on(chatMenuBackdrop, "pointerdown", (e) => e.stopPropagation());
+    on(chatMenuBackdrop, "click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      /* the pointer that triggered the long press can land a click on the
+         fresh backdrop when it lifts — never dismiss the menu with it */
+      if (Date.now() - chatMenuOpenedAt < 320) return;
+      closeChatMenu(true);
+    });
+    on(chatMenuBackdrop, "contextmenu", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    on(chatMenu, "click", (e) => {
+      const t = e.target && e.target.closest ? e.target : null;
+      const b = t && t.closest("button[data-cm-act]");
+      if (!b) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const id = chatMenuChatId;
+      closeChatMenu();
+      runChatMenuAction(b.dataset.cmAct, id);
+    });
+    on(chatMenu, "keydown", (e) => {
+      if (chatMenu.hidden) return;
+      const items = $$(".cm-item", chatMenu);
+      if (!items.length) return;
+      const i = items.indexOf(document.activeElement);
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        const step = e.key === "ArrowDown" ? 1 : -1;
+        focusWithoutScroll(items[i < 0 ? 0 : (i + step + items.length) % items.length]);
+      } else if (e.key === "Home" || e.key === "End") {
+        e.preventDefault();
+        focusWithoutScroll(items[e.key === "Home" ? 0 : items.length - 1]);
+      } else if (e.key === "Escape" || e.key === "Tab") {
+        e.preventDefault();
+        e.stopPropagation();
+        closeChatMenu(true);
+      }
+    });
+    on(document, "scroll", () => {
+      if (!chatMenu.hidden) closeChatMenu();
+    }, true);
+    on(window, "resize", () => {
+      if (!chatMenu.hidden) closeChatMenu();
+    });
+
     /* composer */
     const input = $("#input");
     on(input, "input", autoGrow);
@@ -7561,7 +7905,8 @@ Rules: only save personal, durable facts about the user — never secrets, crede
         e.preventDefault();
         sheetShortcuts();
       } else if (e.key === "Escape") {
-        if (!$("#paletteWrap").hidden) closePalette();
+        if (!$("#chatMenu").hidden) closeChatMenu(true);
+        else if (!$("#paletteWrap").hidden) closePalette();
         else if (!$("#sheetWrap").hidden) {
           dismissSheet();
           closeSheet();
