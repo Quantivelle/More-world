@@ -16,6 +16,18 @@
       gap: 8px;
       margin: 12px 0;
     }
+    label {
+      display: block;
+      margin: 14px 0 6px;
+      font-weight: 600;
+    }
+    #jsonData {
+      width: 100%;
+      margin-bottom: 8px;
+      box-sizing: border-box;
+      font-family: monospace;
+      font-size: 12.5px;
+    }
     button {
       padding: 10px 16px;
       font-size: 15px;
@@ -39,12 +51,24 @@
 <body>
   <h1>PPTX Slide Master Test — 12 masters</h1>
   <p>
-    Standalone harness: every design value comes from one <code>DESIGN</code>
-    token object. <code>sanitizeDesign</code> validates it (colors, font
-    whitelist, WCAG contrast) and <code>buildMasters</code> defines 12 slide
-    masters from it. The build adds one lorem slide per master and downloads
-    <code>test.pptx</code>. No animation, no JSON input.
+    Standalone harness: paste <code>design + slides</code> JSON below.
+    <code>sanitizeDesign</code> validates the design (colors, font whitelist,
+    WCAG contrast) and <code>buildMasters</code> defines 12 slide masters from
+    it. Each slide names its layout; the <code>LAYOUTS</code> registry lists
+    every layout's required placeholder keys. Unknown or missing layouts fall
+    back to <code>bullets</code> (logged), missing placeholder values default
+    to <code>""</code> (logged), and one failed slide never stops the rest.
+    The build downloads <code>test.pptx</code>.
   </p>
+  <label for="jsonData">Slides JSON (design + slides; each slide takes a layout name and its placeholder values)</label>
+  <textarea id="jsonData" rows="18">{"design":{"headingFont":"Georgia","bodyFont":"Arial","colors":{"bg":"FFFFFF","ink":"1A1A2E","muted":"6B7280","accent":"E94560","accent2":"0F3460"}},
+ "slides":[
+  {"layout":"title","title":"Q1 Review","subtitle":"Acme Corp"},
+  {"layout":"bullets","title":"Highlights","body":"• Revenue +18%\n• Costs flat"},
+  {"layout":"stats","title":"Key Numbers","s1label":"Revenue","s1value":"$4.2M","s2label":"Margin","s2value":"31%","s3label":"Churn","s3value":"2.1%"},
+  {"layout":"waterfall","title":"Fallback test"},
+  {"layout":"quote","quote":"Missing author on purpose"}
+ ]}</textarea>
   <div class="controls">
     <button type="button" id="generateButton">Generate &amp; Download test.pptx (12 masters)</button>
   </div>
@@ -146,14 +170,19 @@
         }
       }
 
-      /* sizes: positive numbers inside sane bounds */
+      /* sizes: absent -> silent default; provided-but-invalid -> substitute + log */
       const srcSizes = src.sizes && typeof src.sizes === "object" ? src.sizes : {};
       for (const key of Object.keys(SIZE_DEFAULTS)) {
-        const n = Number(srcSizes[key]);
+        const raw = srcSizes[key];
+        if (raw === undefined || raw === null || raw === "") {
+          out.sizes[key] = SIZE_DEFAULTS[key];
+          continue;
+        }
+        const n = Number(raw);
         if (isFinite(n) && n >= 8 && n <= 96) {
           out.sizes[key] = n;
         } else {
-          logLine("substituted sizes." + key + ": '" + srcSizes[key] + "' -> '" + SIZE_DEFAULTS[key] + "' (size out of 8-96 bounds)");
+          logLine("substituted sizes." + key + ": '" + raw + "' -> '" + SIZE_DEFAULTS[key] + "' (size out of 8-96 bounds)");
           out.sizes[key] = SIZE_DEFAULTS[key];
         }
       }
@@ -339,82 +368,51 @@
       return built;
     }
 
-    /* ---------- 4. test deck: one slide per master, lorem fills ---------- */
-    const SLIDE_FILLS = {
-      "title": {
-        title: "Lorem Ipsum Dolor Sit Amet",
-        subtitle: "Consectetur adipiscing elit sed do eiusmod tempor",
-      },
-      "section": {
-        title: "Section Header Lorem",
-      },
-      "bullets": {
-        title: "Bullets Header",
-        body: "Lorem ipsum dolor sit amet\nConsectetur adipiscing elit\nSed do eiusmod tempor incididunt",
-      },
-      "two-col": {
-        title: "Two Column Header",
-        left: "Left column lorem ipsum dolor sit amet, consectetur adipiscing elit sed do eiusmod.",
-        right: "Right column lorem ipsum dolor sit amet, consectetur adipiscing elit sed do eiusmod.",
-      },
-      "text-image": {
-        title: "Text and Image Header",
-        body: "Body copy lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore.",
-        image: "image placeholder",
-      },
-      "quote": {
-        quote: "Lorem ipsum dolor sit amet, consectetur adipiscing elit sed do eiusmod tempor incididunt.",
-        author: "— Lorem Ipsum",
-      },
-      "stats": {
-        title: "Stats Header",
-        s1label: "Label One", s1value: "98%",
-        s2label: "Label Two", s2value: "4.2x",
-        s3label: "Label Three", s3value: "12M",
-      },
-      "comparison": {
-        title: "Comparison Header",
-        leftHead: "Option A", rightHead: "Option B",
-        leftBody: "Lorem ipsum dolor sit amet, consectetur adipiscing elit sed do eiusmod tempor incididunt ut labore.",
-        rightBody: "Lorem ipsum dolor sit amet, consectetur adipiscing elit sed do eiusmod tempor incididunt ut labore.",
-      },
-      "timeline": {
-        title: "Timeline Header",
-        n1: "Node one lorem ipsum", n2: "Node two lorem ipsum",
-        n3: "Node three lorem ipsum", n4: "Node four lorem ipsum",
-      },
-      "table": {
-        title: "Table Header",
-        body: "Col A | Col B | Col C\n----- | ----- | -----\nlorem | ipsum | dolor\nsit   | amet  | elit",
-      },
-      "image-full": {
-        title: "Image Title",
-        caption: "Caption lorem ipsum dolor sit amet",
-      },
-      "closing": {
-        title: "Thank You",
-        subtitle: "Lorem ipsum dolor sit amet",
-      },
+    /* ---------- 4. LAYOUTS registry + JSON-driven deck ---------- */
+    const LAYOUTS = {
+      "title": ["title", "subtitle"],
+      "section": ["title"],
+      "bullets": ["title", "body"],
+      "two-col": ["title", "left", "right"],
+      "text-image": ["title", "body", "image"],
+      "quote": ["quote", "author"],
+      "stats": ["title", "s1label", "s1value", "s2label", "s2value", "s3label", "s3value"],
+      "comparison": ["title", "leftHead", "rightHead", "leftBody", "rightBody"],
+      "timeline": ["title", "n1", "n2", "n3", "n4"],
+      "table": ["title", "body"],
+      "image-full": ["title", "caption"],
+      "closing": ["title", "subtitle"],
     };
 
-    function buildTestDeck(pptx) {
-      const names = Object.keys(SLIDE_FILLS);
+    function buildDeckFromJson(pptx, data) {
+      const slides = data && Array.isArray(data.slides) ? data.slides : [];
       let ok = 0;
-      for (const name of names) {
+      for (let i = 0; i < slides.length; i++) {
+        const spec = slides[i];
         try {
+          let name = spec && spec.layout;
+          if (!name || !Array.isArray(LAYOUTS[name])) {
+            logLine("FALLBACK: " + (name == null || name === "" ? "(missing)" : String(name)) + " -> bullets");
+            name = "bullets";
+          }
           const slide = pptx.addSlide({ masterName: name });
-          const fills = SLIDE_FILLS[name];
-          for (const phName of Object.keys(fills)) {
+          for (const key of LAYOUTS[name]) {
             try {
-              slide.addText(fills[phName], { placeholder: phName });
+              let value = spec ? spec[key] : undefined;
+              if (value === undefined || value === null) {
+                logLine("WARNING slide " + i + " missing '" + key + "', using \"\"");
+                value = "";
+              }
+              slide.addText(value, { placeholder: key });
             } catch (e) {
-              logLine("WARNING slide '" + name + "' placeholder '" + phName + "' failed: " + ((e && e.message) || e));
+              logLine("WARNING slide " + i + " placeholder '" + key + "' failed: " + ((e && e.message) || e));
             }
           }
           ok++;
-          logLine("slide '" + name + "' added");
+          logLine("slide " + i + " -> '" + name + "' added");
         } catch (e) {
-          logLine("WARNING slide '" + name + "' failed: " + ((e && e.message) || e));
+          logLine("SKIP slide " + i);
+          logLine("WARNING slide " + i + " failed: " + ((e && e.message) || e));
         }
       }
       return ok;
@@ -430,9 +428,16 @@
         }
         const pptx = new window.PptxGenJS();
         pptx.layout = "LAYOUT_16x9"; /* 10 x 5.625 in */
-        const D = sanitizeDesign(DESIGN);
+        let data;
+        try {
+          data = JSON.parse(document.getElementById("jsonData").value);
+        } catch (e) {
+          logLine("ERROR: invalid JSON in the input box: " + ((e && e.message) || e));
+          return;
+        }
+        const D = sanitizeDesign(data.design || DESIGN);
         buildMasters(pptx, D);
-        buildTestDeck(pptx);
+        buildDeckFromJson(pptx, data);
         let blob;
         try {
           blob = await pptx.write({ outputType: "blob" });
@@ -447,7 +452,7 @@
         document.body.appendChild(a);
         a.click();
         setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 2000);
-        logLine("DONE: test.pptx downloaded (" + blob.size + " bytes). 12 slides, one per master, lorem placeholders, footer + page number on every slide.");
+        logLine("DONE: test.pptx downloaded (" + blob.size + " bytes).");
       } catch (e) {
         logLine("ERROR generate failed: " + ((e && e.message) || e));
       }
