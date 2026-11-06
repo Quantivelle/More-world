@@ -2488,7 +2488,7 @@ Never explain. Output only the JSON.`;
   /* ---------------------------------------------------------
      8a. chat-list options
      A chat row stays quiet: actions live in one floating menu, opened
-     by a long press, a right click, the hover control or the keyboard.
+     by a long press on any device, a right click or the keyboard.
      --------------------------------------------------------- */
   const CHAT_PRESS_MS = 520;
   let chatPress = null;
@@ -2517,9 +2517,9 @@ Never explain. Output only the JSON.`;
     try { el.focus({ preventScroll: true }); } catch { el.focus(); }
   }
 
-  function startChatPress(row, e) {
+  function startChatPress(row, point) {
     cancelChatPress();
-    const press = { pointerId: e.pointerId, x: e.clientX, y: e.clientY, timer: 0 };
+    const press = { pointerId: point.id, x: point.x, y: point.y, timer: 0 };
     chatPress = press;
     press.timer = setTimeout(() => {
       if (chatPress !== press) return;
@@ -2529,9 +2529,21 @@ Never explain. Output only the JSON.`;
       try { if (navigator.vibrate) navigator.vibrate(12); } catch {}
     }, CHAT_PRESS_MS);
   }
-  function moveChatPress(e) {
-    if (!chatPress || e.pointerId !== chatPress.pointerId) return;
-    if (Math.hypot(e.clientX - chatPress.x, e.clientY - chatPress.y) > 10) cancelChatPress();
+  function moveChatPress(point) {
+    if (!chatPress || point.id !== chatPress.pointerId) return;
+    if (Math.hypot(point.x - chatPress.x, point.y - chatPress.y) > 10) cancelChatPress();
+  }
+  function pointerPressPoint(e) {
+    return { id: e.pointerId ?? "pointer", x: e.clientX, y: e.clientY };
+  }
+  function touchPressPoint(e, wantedId) {
+    const list = (e.touches && e.touches.length ? e.touches : e.changedTouches) || [];
+    let t = list[0];
+    if (wantedId && typeof wantedId === "string" && wantedId.startsWith("touch-")) {
+      const id = Number(wantedId.slice(6));
+      t = list.find((x) => (x.identifier || 0) === id) || t;
+    }
+    return t ? { id: "touch-" + (t.identifier || 0), x: t.clientX, y: t.clientY } : null;
   }
   function cancelChatPress() {
     if (!chatPress) return;
@@ -2541,7 +2553,6 @@ Never explain. Output only the JSON.`;
 
   function setChatMenuOpen(on) {
     const row = chatMenuAnchor && chatMenuAnchor.closest ? chatMenuAnchor.closest(".chat-row") : null;
-    const more = row && row.querySelector(".row-more");
     $$(".chat-row").forEach((r) => {
       r.setAttribute("aria-expanded", "false");
       r.classList.remove("is-menu-open");
@@ -2549,7 +2560,6 @@ Never explain. Output only the JSON.`;
     if (!on || !row) return;
     row.setAttribute("aria-expanded", "true");
     row.classList.add("is-menu-open");
-    if (more) more.setAttribute("aria-expanded", "true");
   }
   function positionChatMenu(menu, x, y) {
     const m = 8;
@@ -2654,9 +2664,7 @@ Never explain. Output only the JSON.`;
       return;
     }
     const txt = row.querySelector(".txt");
-    const more = row.querySelector(".row-more");
     if (txt) txt.hidden = true;
-    if (more) more.hidden = true;
     row.classList.add("is-editing");
 
     const input = document.createElement("input");
@@ -2733,32 +2741,16 @@ Never explain. Output only the JSON.`;
     row.dataset.chatId = c.id;
     row.setAttribute("role", "button");
     row.setAttribute("tabindex", "0");
-    row.setAttribute("aria-label", "Open chat: " + c.title);
+    row.setAttribute("aria-label", "Open chat: " + c.title + ". Hold for options.");
     row.setAttribute("aria-haspopup", "menu");
     row.setAttribute("aria-expanded", "false");
-    row.title = c.title + " · updated " + timeAgo(c.updated);
+    row.setAttribute("aria-keyshortcuts", "Shift+F10");
+    row.title = c.title + " · hold or right-click for options";
 
     const txt = document.createElement("span");
     txt.className = "txt";
     txt.textContent = c.title;
     row.appendChild(txt);
-
-    const more = document.createElement("button");
-    more.type = "button";
-    more.className = "row-more";
-    more.tabIndex = -1;
-    more.setAttribute("aria-label", "Chat options for " + c.title);
-    more.setAttribute("aria-haspopup", "menu");
-    more.setAttribute("aria-expanded", "false");
-    more.innerHTML = icon("i-more", "ic sm");
-    on(more, "pointerdown", (e) => e.stopPropagation());
-    on(more, "click", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      const r = row.getBoundingClientRect();
-      openChatMenu(c.id, row, r.left + 12, r.bottom + 4);
-    });
-    row.appendChild(more);
 
     const openThisChat = () => {
       S.activeChatId = c.id;
@@ -7578,26 +7570,75 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     });
     on($("#searchInput"), "input", renderList);
 
-    /* chat options: long press, right click, the quiet hover control, keyboard */
+    /* chat options: long press on every device, right click and keyboard */
     const list = $("#list");
     const chatMenu = $("#chatMenu");
     const chatMenuBackdrop = $("#chatMenuBackdrop");
-    on(list, "pointerdown", (e) => {
+    const pressRowFromEvent = (e) => {
       const t = e.target && e.target.closest ? e.target : null;
       const row = t && t.closest(".chat-row");
-      if (!row || row.classList.contains("is-editing") || (t && t.closest("button,input"))) return;
+      if (!row || row.classList.contains("is-editing") || (t && t.closest("button,input"))) return null;
+      return row;
+    };
+    on(list, "pointerdown", (e) => {
+      const row = pressRowFromEvent(e);
+      if (!row) return;
       if (e.pointerType === "mouse" && e.button !== 0) return;
       if (e.isPrimary === false) return;
       clearSuppressedChatClick();
-      startChatPress(row, e);
+      startChatPress(row, pointerPressPoint(e));
     });
-    on(document, "pointermove", moveChatPress, { passive: true });
+    on(document, "pointermove", (e) => moveChatPress(pointerPressPoint(e)), { passive: true });
     on(document, "pointerup", cancelChatPress);
     on(document, "pointercancel", cancelChatPress);
+
+    /* Browsers without PointerEvent get the same hold gesture from native
+       touch and mouse events. Touch scrolling is never blocked. */
+    if (!("PointerEvent" in window)) {
+      let fallbackPressId = null;
+      let lastTouchAt = 0;
+      on(list, "touchstart", (e) => {
+        const row = pressRowFromEvent(e);
+        const point = touchPressPoint(e);
+        if (!row || !point) return;
+        lastTouchAt = Date.now();
+        fallbackPressId = point.id;
+        clearSuppressedChatClick();
+        startChatPress(row, point);
+      }, { passive: true });
+      on(document, "touchmove", (e) => {
+        if (!chatPress) return;
+        const point = touchPressPoint(e, fallbackPressId);
+        if (point) moveChatPress(point);
+      }, { passive: true });
+      const endTouchPress = () => {
+        cancelChatPress();
+        fallbackPressId = null;
+      };
+      on(document, "touchend", endTouchPress);
+      on(document, "touchcancel", endTouchPress);
+      on(list, "mousedown", (e) => {
+        if (e.button !== 0 || Date.now() - lastTouchAt < 700) return;
+        const row = pressRowFromEvent(e);
+        if (!row) return;
+        clearSuppressedChatClick();
+        startChatPress(row, { id: "mouse", x: e.clientX, y: e.clientY });
+      });
+      on(document, "mousemove", (e) => moveChatPress({ id: "mouse", x: e.clientX, y: e.clientY }));
+      on(document, "mouseup", cancelChatPress);
+      const closeMenuOutside = (e) => {
+        if (chatMenu.hidden) return;
+        const t = e.target && e.target.closest ? e.target : null;
+        if (t && (t.closest("#chatMenu") || t.closest("#chatMenuBackdrop"))) return;
+        closeChatMenu();
+      };
+      on(document, "mousedown", closeMenuOutside, true);
+      on(document, "touchstart", closeMenuOutside, { capture: true, passive: true });
+    }
+
     on(list, "contextmenu", (e) => {
-      const t = e.target && e.target.closest ? e.target : null;
-      const row = t && t.closest(".chat-row");
-      if (!row || row.classList.contains("is-editing") || (t && t.closest("input"))) return;
+      const row = pressRowFromEvent(e);
+      if (!row) return;
       e.preventDefault();
       cancelChatPress();
       if (!chatMenu.hidden && chatMenuChatId === row.dataset.chatId) return;
