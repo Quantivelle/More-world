@@ -26,6 +26,37 @@
     titleWords: 7,
   };
 
+  /* Every swatch carries its own literal colours, so changing the active
+     accent can never repaint the other options. */
+  const ACCENTS = [
+    { id: "clay", name: "Clay", color: "#c2613f", color2: "#e08e70" },
+    { id: "moss", name: "Moss", color: "#5b7f52", color2: "#8fb083" },
+    { id: "indigo", name: "Indigo", color: "#4f63a8", color2: "#8296d8" },
+    { id: "plum", name: "Plum", color: "#8a5a86", color2: "#bd93b8" },
+    { id: "amber", name: "Amber", color: "#a66a1e", color2: "#dca54f", premium: true },
+    { id: "teal", name: "Teal", color: "#2f7b75", color2: "#67b8ae", premium: true },
+    { id: "rose", name: "Rose", color: "#a84f68", color2: "#d98aa0", premium: true },
+    { id: "graphite", name: "Graphite", color: "#4b5563", color2: "#8893a4", premium: true },
+  ];
+  function accentButton(a, current) {
+    const active = a.id === current;
+    return `<button type="button" class="swatch${active ? " on" : ""}${a.premium ? " premium" : ""}" data-v="${a.id}" aria-pressed="${active}" aria-label="${esc(a.name)} accent" title="${esc(a.name)}">
+      <span class="swatch-dot" style="background:linear-gradient(135deg,${a.color},${a.color2})"></span>
+      <span class="swatch-name">${esc(a.name)}</span>
+      ${a.premium ? '<span class="swatch-tag" aria-hidden="true">✦</span>' : ""}
+    </button>`;
+  }
+  function accentPickerHtml(current) {
+    const classic = ACCENTS.filter((a) => !a.premium);
+    const premium = ACCENTS.filter((a) => a.premium);
+    return `<div class="accent-picker" id="accentPicker">
+      <div class="accent-group-label">Classic</div>
+      <div class="swatches">${classic.map((a) => accentButton(a, current)).join("")}</div>
+      <div class="accent-group-label accent-premium">${icon("i-spark", "ic sm")}<span>Premium</span></div>
+      <div class="swatches">${premium.map((a) => accentButton(a, current)).join("")}</div>
+    </div>`;
+  }
+
   /* ---------------------------------------------------------
      1. state
      --------------------------------------------------------- */
@@ -3322,9 +3353,7 @@ Never explain. Output only the JSON.`;
          </div>
        </div>
        <div class="field"><label>Accent</label>
-         <div class="swatches" id="swatches">
-           ${["clay", "moss", "indigo", "plum"].map((a) => `<button class="swatch ${st.accent === a ? "on" : ""}" data-v="${a}" style="background:var(--brand-2)"></button>`).join("")}
-         </div>
+         ${accentPickerHtml(st.accent)}
        </div>
        <div class="field"><label>Message text size — <span id="fsVal">${st.textSize}px</span></label>
          <input type="range" id="fsRange" min="14" max="20" step="1" value="${st.textSize}">
@@ -3378,16 +3407,12 @@ Never explain. Output only the JSON.`;
         <button class="btn ghost" id="btnExport">Export all chats</button>
         <button class="btn danger" id="btnClear">Clear everything</button>
       </div>
-      <div class="rowset collapsible" id="scHead" role="button" tabindex="0" aria-expanded="false">
-        <div class="lbl"><b>Keyboard shortcuts</b><small>Everything you can do without the mouse</small></div>
+      <div class="rowset collapsible open" id="scHead" role="button" tabindex="0" aria-expanded="true">
+        <div class="lbl"><b>Keyboard shortcuts</b><small>Clean, boxed reference for every shortcut</small></div>
         <svg class="ic sm sc-caret"><use href="#i-caret"/></svg>
       </div>
-      <div id="shortcutList" hidden>
-        <div class="list-pick">
-          ${SHORTCUTS.map(
-            ([k, v]) => `<div class="sc-row"><span class="m"><b>${esc(v)}</b></span><span class="keys">${esc(k)}</span></div>`
-          ).join("")}
-        </div>
+      <div class="sc-list" id="shortcutList">
+        ${shortcutCardsHtml()}
       </div>
       <p style="color:var(--faint);font-size:12px;padding:4px 2px 0">Server: ${S.keyOk ? "key loaded" : "<b>no key</b> — set OPENROUTER_API_KEY"} · version 1</p>`,
       (root) => {
@@ -3399,11 +3424,15 @@ Never explain. Output only the JSON.`;
           applySettings();
           save();
         });
-        on($("#swatches"), "click", (e) => {
+        on($("#accentPicker"), "click", (e) => {
           const b = e.target.closest(".swatch");
           if (!b) return;
           st.accent = b.dataset.v;
-          $$("#swatches .swatch").forEach((x) => x.classList.toggle("on", x === b));
+          $$("#accentPicker .swatch").forEach((x) => {
+            const active = x === b;
+            x.classList.toggle("on", active);
+            x.setAttribute("aria-pressed", String(active));
+          });
           applySettings();
           save();
         });
@@ -4723,24 +4752,64 @@ Before generating the payload, design the document for its audience and purpose:
     );
   }
 
-  const SHORTCUTS = [
-    ["Ctrl / ⌘ + K", "Command palette"],
-    ["Ctrl / ⌘ + N", "New chat"],
-    ["Ctrl / ⌘ + F", "Search chats"],
-    ["Ctrl / ⌘ + /", "This list"],
-    ["Enter", "Send message"],
-    ["Shift + Enter", "New line"],
-    ["Esc", "Close panel"],
-    ["Hold mic", "Dictate, release to send"],
+  const SHORTCUT_GROUPS = [
+    {
+      title: "App & navigation",
+      items: [
+        { label: "Command palette", keys: ["Ctrl / ⌘", "K"], note: "Find any command quickly" },
+        { label: "New chat", keys: ["Ctrl / ⌘", "N"], note: "Start a fresh conversation" },
+        { label: "Search chats", keys: ["Ctrl / ⌘", "F"], note: "Focus the chat search box" },
+        { label: "Open this guide", keys: ["Ctrl / ⌘", "/"], note: "Works even outside Settings" },
+        { label: "Close panel or menu", keys: ["Esc"], note: "Dialogs, menus, palette and drawer" },
+      ],
+    },
+    {
+      title: "Composer",
+      items: [
+        { label: "Send message", keys: ["Enter"], note: "While the message box is focused" },
+        { label: "New line", keys: ["Shift", "Enter"], note: "Add a line break without sending" },
+        { label: "Dictate", keys: ["Hold mic"], note: "Hold the mic, release to send" },
+      ],
+    },
+    {
+      title: "Chats & menus",
+      items: [
+        { label: "Open chat options", keys: ["Long press"], note: "Pin, edit, archive or delete" },
+        { label: "Open chat options", keys: ["Right click"], note: "Desktop alternative to long press" },
+        { label: "Open focused chat options", keys: ["Shift", "F10"], note: "Or press the ContextMenu key" },
+        { label: "Open focused chat", keys: ["Enter / Space"], note: "When a chat row is focused" },
+        { label: "Move through a menu", keys: ["↑ / ↓"], note: "Command palette and chat options" },
+      ],
+    },
   ];
+  function shortcutKeysHtml(keys) {
+    return keys
+      .map((k, i) => `${i ? '<span class="sc-plus">+</span>' : ""}<kbd>${esc(k)}</kbd>`)
+      .join("");
+  }
+  function shortcutCardsHtml() {
+    return (
+      `<p class="sc-intro">Use <kbd>Ctrl</kbd> on Windows/Linux and <kbd>⌘</kbd> on macOS. Each shortcut sits in its own box.</p>` +
+      SHORTCUT_GROUPS.map(
+        (group) => `<section class="sc-group">
+          <h3>${esc(group.title)}</h3>
+          <div class="sc-grid">
+            ${group.items
+              .map(
+                (item) => `<div class="sc-card">
+                  <div class="sc-copy"><b>${esc(item.label)}</b><small>${esc(item.note)}</small></div>
+                  <div class="sc-keys">${shortcutKeysHtml(item.keys)}</div>
+                </div>`
+              )
+              .join("")}
+          </div>
+        </section>`
+      ).join("")
+    );
+  }
 
   function sheetShortcuts() {
-    openSheet(
-      "Shortcuts",
-      `<div class="list-pick">${SHORTCUTS.map(
-        ([k, v]) => `<div class="sc-row"><span class="m"><b>${esc(v)}</b></span><span class="keys">${esc(k)}</span></div>`
-      ).join("")}</div>`
-    );
+    openSheet("Keyboard shortcuts", shortcutCardsHtml());
   }
 
   /* ---------------------------------------------------------
@@ -4938,7 +5007,9 @@ Before generating the payload, design the document for its audience and purpose:
     const root = document.documentElement;
     const dark = st.theme === "dark" || (st.theme === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
     root.setAttribute("data-theme", dark ? "dark" : "light");
-    root.setAttribute("data-accent", st.accent);
+    const accent = ACCENTS.find((a) => a.id === st.accent) || ACCENTS[0];
+    st.accent = accent.id;
+    root.setAttribute("data-accent", accent.id);
     root.style.setProperty("--fs", st.textSize + "px");
     root.style.setProperty("--code-fs", st.codeSize + "px");
     root.style.setProperty("--wrap", st.wrap ? "1" : "0");
