@@ -58,15 +58,29 @@
   function surfaceButton(s, current) {
     const active = s.id === current;
     const v = s.vars[s.previewMode] || s.vars.light;
+    const same = JSON.stringify(s.vars.light) === JSON.stringify(s.vars.dark);
+    const variants = same ? [["", s.vars.light]] : [["Light", s.vars.light], ["Dark", s.vars.dark]];
+    const chip = (vv, key, label) =>
+      `<span class="surface-chip" title="${esc(label)}: ${vv[key]}" style="background-color:${vv[key]};border-color:${vv["--line"]}"></span>`;
+    const sampleRows = variants.map(([label, vv]) =>
+      `<span class="surface-sample-row">
+        ${label ? `<span class="surface-sample-label">${label}</span>` : ""}
+        ${chip(vv, "--bone", "Main background")}
+        ${chip(vv, "--panel", "Sidebar and panels")}
+        ${chip(vv, "--paper", "Cards and composer")}
+        ${chip(vv, "--ink", "Text")}
+      </span>`
+    ).join("");
     return `<button type="button" class="surface-card${active ? " on" : ""}${s.premium ? " premium" : ""}" data-v="${s.id}" aria-pressed="${active}" aria-label="${esc(s.name)} canvas" title="${esc(s.name)}">
-      <span class="surface-preview" style="--pv-bg:${v["--bone"]};--pv-side:${v["--panel"]};--pv-card:${v["--paper"]};--pv-line:${v["--line"]};--pv-ink:${v["--ink"]}">
-        <span class="surface-preview-side"></span>
-        <span class="surface-preview-main">
-          <span class="surface-preview-bar"></span>
-          <span class="surface-preview-bar short"></span>
-          <span class="surface-preview-bubble"></span>
+      <span class="surface-preview" style="background-color:${v["--bone"]};border-color:${v["--line"]}">
+        <span class="surface-preview-side" style="background-color:${v["--panel"]};border-color:${v["--line"]}"></span>
+        <span class="surface-preview-main" style="background-color:${v["--paper"]}">
+          <span class="surface-preview-bar" style="background-color:${v["--ink"]}"></span>
+          <span class="surface-preview-bar short" style="background-color:${v["--ink"]}"></span>
+          <span class="surface-preview-bubble" style="background-color:var(--brand)"></span>
         </span>
       </span>
+      <span class="surface-samples" aria-hidden="true">${sampleRows}<span class="surface-sample-caption">Main · Side · Cards · Ink</span></span>
       <span class="surface-copy"><b>${esc(s.name)}</b><small>${esc(s.note)}</small></span>
       ${s.premium ? '<span class="surface-tag" aria-hidden="true">✦</span>' : ""}
     </button>`;
@@ -99,7 +113,8 @@
     think: false,
     model: "",
     memory: "",
-    collapsed: false, // the sidebar starts open on desktop
+    collapsed: true, // the side menu starts hidden on every device
+    sidebarHiddenV2: false, // one-time migration to the hidden default
   };
 
   let S = {
@@ -208,8 +223,8 @@
     } catch (e) {
       console.warn("state load failed", e);
     }
-    // first run (or an old install) -> the sidebar starts open
-    if (typeof S.settings.collapsed !== "boolean") S.settings.collapsed = false;
+    // first run (or an old install) -> the side menu starts hidden
+    if (typeof S.settings.collapsed !== "boolean") S.settings.collapsed = true;
     /* one-time link of the web tool: installs from before it was linked by
        default carry a stale "off" that was never an explicit choice - the
        switch stays free afterwards, whatever the user picks persists */
@@ -3367,44 +3382,63 @@ Never explain. Output only the JSON.`;
 
   function sheetSettings() {
     const st = S.settings;
-    const webAvail = S.models.length > 0;
+    const appearanceCard = (title, note, body) => `
+      <section class="appearance-group">
+        <h3>${esc(title)}</h3>
+        <div class="appearance-card">
+          ${note ? `<p class="appearance-note">${esc(note)}</p>` : ""}
+          ${body}
+        </div>
+      </section>`;
+    const appearanceHtml = () => `
+      <div class="appearance-list" id="appearanceList" hidden>
+        ${appearanceCard("Colour & theme", "Accent tints buttons; canvas recolours the main background and areas.", `
+          <div class="field"><label>Theme</label>
+            <div class="seg" id="segTheme">
+              ${["auto", "light", "dark"].map((t) => `<button data-v="${t}" class="${st.theme === t ? "on" : ""}">${t[0].toUpperCase() + t.slice(1)}</button>`).join("")}
+            </div>
+            <p class="field-note">Auto follows your device. Fixed canvases keep their own light or dark balance.</p>
+          </div>
+          <div class="field"><label>Accent</label>
+            ${accentPickerHtml(st.accent)}
+            <p class="field-note">Accent colours buttons, links, active rows and highlights.</p>
+          </div>
+          <div class="field"><label>Main background &amp; areas</label>
+            ${surfacePickerHtml(st.surface)}
+            <p class="field-note">Canvas changes the chat stage, sidebar, top bar, composer, sheets and panels. Accent stays independent.</p>
+          </div>
+        `)}
+        ${appearanceCard("Text", "Reading and code sizes apply immediately.", `
+          <div class="field"><label>Message text size — <span id="fsVal">${st.textSize}px</span></label>
+            <input type="range" id="fsRange" min="14" max="20" step="1" value="${st.textSize}">
+          </div>
+          <div class="field"><label>Code text size — <span id="csVal">${st.codeSize}px</span></label>
+            <input type="range" id="csRange" min="11" max="17" step="0.5" value="${st.codeSize}">
+          </div>
+          <div class="rowset">
+            <div class="lbl"><b>Wrap long lines</b><small>Soft-wrap code blocks</small></div>
+            <div class="switch" role="switch" id="swWrap" aria-checked="${st.wrap}"></div>
+          </div>
+        `)}
+        ${appearanceCard("Motion & feedback", "Optional motion and sound cues.", `
+          <div class="rowset">
+            <div class="lbl"><b>Animations</b><small>Motion and transitions</small></div>
+            <div class="switch" role="switch" id="swAnim" aria-checked="${st.anim}"></div>
+          </div>
+          <div class="rowset">
+            <div class="lbl"><b>Sound cues</b><small>Subtle feedback tones</small></div>
+            <div class="switch" role="switch" id="swSound" aria-checked="${st.sounds}"></div>
+          </div>
+        `)}
+      </div>`;
     openSheet(
       "Settings",
-      `<div class="rowset">
-         <div class="lbl"><b>Appearance</b><small>Theme, accent, canvas and text size</small></div>
+      `<div class="rowset collapsible" id="appearanceHead" role="button" tabindex="0" aria-expanded="false">
+         <div class="lbl"><b>Appearance</b><small>Tap to view colours, canvas and text settings</small></div>
+         <svg class="ic sm sc-caret"><use href="#i-caret"/></svg>
        </div>
-       <div class="field"><label>Theme</label>
-         <div class="seg" id="segTheme">
-           ${["auto", "light", "dark"].map((t) => `<button data-v="${t}" class="${st.theme === t ? "on" : ""}">${t[0].toUpperCase() + t.slice(1)}</button>`).join("")}
-         </div>
-         <p class="field-note">Auto follows your device. Fixed canvases keep their own light or dark balance.</p>
-       </div>
-       <div class="field"><label>Accent</label>
-         ${accentPickerHtml(st.accent)}
-         <p class="field-note">Accent colours buttons, links, active rows and highlights.</p>
-       </div>
-       <div class="field"><label>Main background &amp; areas</label>
-         ${surfacePickerHtml(st.surface)}
-         <p class="field-note">Canvas changes the chat stage, sidebar, top bar, composer, sheets and panels. Accent stays independent.</p>
-       </div>
-       <div class="field"><label>Message text size — <span id="fsVal">${st.textSize}px</span></label>
-         <input type="range" id="fsRange" min="14" max="20" step="1" value="${st.textSize}">
-       </div>
-       <div class="field"><label>Code text size — <span id="csVal">${st.codeSize}px</span></label>
-         <input type="range" id="csRange" min="11" max="17" step="0.5" value="${st.codeSize}">
-       </div>
-       <div class="rowset">
-         <div class="lbl"><b>Wrap long lines</b><small>Soft-wrap code blocks</small></div>
-         <div class="switch" role="switch" id="swWrap" aria-checked="${st.wrap}"></div>
-       </div>
-       <div class="rowset">
-         <div class="lbl"><b>Animations</b><small>Motion and transitions</small></div>
-         <div class="switch" role="switch" id="swAnim" aria-checked="${st.anim}"></div>
-       </div>
-       <div class="rowset">
-         <div class="lbl"><b>Sound cues</b><small>Subtle feedback tones</small></div>
-         <div class="switch" role="switch" id="swSound" aria-checked="${st.sounds}"></div>
-       </div>
+       ${appearanceHtml()}
+       <div class="settings-group-label">Assistant &amp; data</div>
          <div class="rowset">
            <div class="lbl"><b>Web search</b><small>${esc(
              "Claude will automatically search the web when it determines it needs current information"
@@ -3487,8 +3521,8 @@ Never explain. Output only the JSON.`;
             applySettings();
             save();
           });
-        bindRange("#fsRange", "textSize", "#fsVal");
-        bindRange("#csRange", "codeSize", "#csVal");
+        bindRange("#fsRange", "textSize", "#fsVal", (v) => v + "px");
+        bindRange("#csRange", "codeSize", "#csVal", (v) => v + "px");
         const bindSwitch = (id, key, after) =>
           on($(id), "click", () => {
             st[key] = !st[key];
@@ -3506,22 +3540,26 @@ Never explain. Output only the JSON.`;
         on($("#btnSheetModel"), "click", () => sheetModels());
         on($("#btnAbout"), "click", () => sheetAbout());
         on($("#btnExport"), "click", exportAll);
-        // shortcuts: collapsed by default, tap the header to expand / collapse
-        const scHead = $("#scHead");
-        const scList = $("#shortcutList");
-        const toggleShortcuts = () => {
-          const open = scList.hidden;
-          scList.hidden = !open;
-          scHead.setAttribute("aria-expanded", String(open));
-          scHead.classList.toggle("open", open);
+        // Appearance and shortcuts start hidden; both expand on click / Enter / Space.
+        const bindCollapsible = (headId, listId) => {
+          const head = $(headId);
+          const list = $(listId);
+          const toggle = () => {
+            const open = list.hidden;
+            list.hidden = !open;
+            head.setAttribute("aria-expanded", String(open));
+            head.classList.toggle("open", open);
+          };
+          on(head, "click", toggle);
+          on(head, "keydown", (e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              toggle();
+            }
+          });
         };
-        on(scHead, "click", toggleShortcuts);
-        on(scHead, "keydown", (e) => {
-          if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault();
-            toggleShortcuts();
-          }
-        });
+        bindCollapsible("#appearanceHead", "#appearanceList");
+        bindCollapsible("#scHead", "#shortcutList");
         on($("#btnClear"), "click", () => {
           if (!confirm("Delete every chat, project, task and artifact stored in this browser?")) return;
           localStorage.removeItem(CFG.storeKey);
@@ -5111,7 +5149,13 @@ Before generating the payload, design the document for its audience and purpose:
      --------------------------------------------------------- */
   const isDesktop = () => matchMedia("(min-width:860px)").matches;
   function openDrawer() {
-    if (isDesktop()) return;
+    if (isDesktop()) {
+      $("#app").classList.remove("collapsed");
+      S.settings.collapsed = false;
+      $("#btnDrawer").setAttribute("aria-expanded", "true");
+      save();
+      return;
+    }
     $("#drawer").classList.add("open");
     $("#scrim").hidden = false;
     $("#btnDrawer").setAttribute("aria-expanded", "true");
@@ -7676,10 +7720,6 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       const p = ensureProject();
       if (p) sheetProject(p);
     });
-    on($("#btnTopSearch"), "click", () => {
-      openDrawer();
-      $("#searchInput").focus();
-    });
     on($("#btnIncognito"), "click", toggleIncognito);
     on($("#btnMemory"), "click", sheetMemory);
     on($("#btnArchive"), "click", () => {
@@ -8176,6 +8216,13 @@ Rules: only save personal, durable facts about the user — never secrets, crede
 
   async function init() {
     load();
+    // one-time: from this build onward the side menu is hidden by default,
+    // but any later choice is persisted and respected on reload.
+    if (!S.settings.sidebarHiddenV2) {
+      S.settings.collapsed = true;
+      S.settings.sidebarHiddenV2 = true;
+      save(true);
+    }
     memLoad();
     applySettings();
     wire();
