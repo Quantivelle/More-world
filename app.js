@@ -26,18 +26,16 @@
     titleWords: 7,
   };
 
-  /* Every swatch carries its own literal colours, so changing the active
-     accent can never repaint the other options. */
-  const ACCENTS = [
-    { id: "clay", name: "Clay", color: "#c2613f", color2: "#e08e70" },
-    { id: "moss", name: "Moss", color: "#5b7f52", color2: "#8fb083" },
-    { id: "indigo", name: "Indigo", color: "#4f63a8", color2: "#8296d8" },
-    { id: "plum", name: "Plum", color: "#8a5a86", color2: "#bd93b8" },
-    { id: "amber", name: "Amber", color: "#a66a1e", color2: "#dca54f", premium: true },
-    { id: "teal", name: "Teal", color: "#2f7b75", color2: "#67b8ae", premium: true },
-    { id: "rose", name: "Rose", color: "#a84f68", color2: "#d98aa0", premium: true },
-    { id: "graphite", name: "Graphite", color: "#4b5563", color2: "#8893a4", premium: true },
-  ];
+  /* Colour system. Accent colours only drive buttons, links and highlights;
+     canvas colours drive the main background, sidebar, top bar, composer,
+     sheets and panels. Every swatch owns literal colours, so selecting one
+     never repaints the other options. */
+  const ACCENT_GROUPS = [{"id":"classic","label":"Classic","premium":false},{"id":"signature","label":"Signature","premium":true},{"id":"mono","label":"Mono & metal","premium":false},{"id":"premium","label":"Premium","premium":true}];
+  const ACCENTS = [{"id":"clay","name":"Clay","group":"classic","premium":false,"color":"#c2613f","color2":"#e08e70"},{"id":"moss","name":"Moss","group":"classic","premium":false,"color":"#5b7f52","color2":"#8fb083"},{"id":"indigo","name":"Indigo","group":"classic","premium":false,"color":"#4f63a8","color2":"#8296d8"},{"id":"plum","name":"Plum","group":"classic","premium":false,"color":"#8a5a86","color2":"#bd93b8"},{"id":"old-money","name":"Old Money","group":"signature","premium":true,"color":"#4f5b3a","color2":"#9aa478"},{"id":"royal","name":"Royal","group":"signature","premium":true,"color":"#4b2e83","color2":"#9a7bd1"},{"id":"champagne","name":"Champagne","group":"signature","premium":true,"color":"#9a7b3f","color2":"#d8bd7d"},{"id":"burgundy","name":"Burgundy","group":"signature","premium":true,"color":"#7b2d3b","color2":"#bd6a76"},{"id":"emerald","name":"Emerald","group":"signature","premium":true,"color":"#2f6b4f","color2":"#65ad86"},{"id":"sapphire","name":"Sapphire","group":"signature","premium":true,"color":"#2c5aa0","color2":"#6f9bd8"},{"id":"pure-black","name":"Pure Black","group":"mono","premium":false,"color":"#171717","color2":"#555555"},{"id":"pure-white","name":"Pure White","group":"mono","premium":false,"color":"#d8d8d8","color2":"#ffffff"},{"id":"copper","name":"Copper","group":"mono","premium":false,"color":"#a85a32","color2":"#dfa078"},{"id":"slate","name":"Slate","group":"mono","premium":false,"color":"#52616e","color2":"#91a1b0"},{"id":"amber","name":"Amber","group":"premium","premium":true,"color":"#a66a1e","color2":"#dca54f"},{"id":"teal","name":"Teal","group":"premium","premium":true,"color":"#2f7b75","color2":"#67b8ae"},{"id":"rose","name":"Rose","group":"premium","premium":true,"color":"#a84f68","color2":"#d98aa0"},{"id":"graphite","name":"Graphite","group":"premium","premium":true,"color":"#4b5563","color2":"#8893a4"},{"id":"aurora","name":"Aurora","group":"premium","premium":true,"color":"#3b7a83","color2":"#8f79c9"},{"id":"sunset","name":"Sunset","group":"premium","premium":true,"color":"#c45b3e","color2":"#e9a05e"}];
+  const SURFACE_GROUPS = [{"id":"light","label":"Light canvases","premium":false},{"id":"signature","label":"Signature canvases","premium":true},{"id":"dark","label":"Dark canvases","premium":false}];
+  const SURFACES = [{"id":"bone","name":"Original","note":"Warm parchment, light or dark","group":"light","mode":"adaptive","premium":false,"previewMode":"light","vars":{"light":{"--bone":"#f0eee6","--paper":"#f8f7f2","--panel":"#fbfaf6","--sunk":"#e9e7dd","--ink":"#1f1e1d","--ink-2":"#4b4842","--muted":"#7a756b","--faint":"#a39d91","--line":"#e2dfd4","--line-2":"#d3cfc1","--code-bg":"#f2f0e8","--code-ink":"#2c2a26","--overlay":"rgba(20,19,17,.45)","--sh-1":"0 1px 2px rgba(31,30,29,.06), 0 8px 24px rgba(31,30,29,.07)","--sh-2":"0 2px 6px rgba(31,30,29,.1), 0 18px 48px rgba(31,30,29,.14)"},"dark":{"--bone":"#262624","--paper":"#1d1d1b","--panel":"#30302e","--sunk":"#191918","--ink":"#ecebe4","--ink-2":"#c8c5bb","--muted":"#97938a","--faint":"#6f6c64","--line":"#3b3b38","--line-2":"#484843","--code-bg":"#222220","--code-ink":"#e6e4dc","--overlay":"rgba(0,0,0,.62)","--sh-1":"0 1px 2px rgba(0,0,0,.4), 0 8px 24px rgba(0,0,0,.35)","--sh-2":"0 2px 8px rgba(0,0,0,.5), 0 20px 52px rgba(0,0,0,.5)"}}},{"id":"pure-white","name":"Pure White","note":"True white, crisp grey lines","group":"light","mode":"light","premium":false,"previewMode":"light","vars":{"light":{"--bone":"#ffffff","--paper":"#ffffff","--panel":"#fafafa","--sunk":"#f1f1f1","--ink":"#111111","--ink-2":"#3f3f3f","--muted":"#6b6b6b","--faint":"#9a9a9a","--line":"#e6e6e6","--line-2":"#d4d4d4","--code-bg":"#f5f5f5","--code-ink":"#202020","--overlay":"rgba(20,19,17,.45)","--sh-1":"0 1px 2px rgba(31,30,29,.06), 0 8px 24px rgba(31,30,29,.07)","--sh-2":"0 2px 6px rgba(31,30,29,.1), 0 18px 48px rgba(31,30,29,.14)"},"dark":{"--bone":"#ffffff","--paper":"#ffffff","--panel":"#fafafa","--sunk":"#f1f1f1","--ink":"#111111","--ink-2":"#3f3f3f","--muted":"#6b6b6b","--faint":"#9a9a9a","--line":"#e6e6e6","--line-2":"#d4d4d4","--code-bg":"#f5f5f5","--code-ink":"#202020","--overlay":"rgba(20,19,17,.45)","--sh-1":"0 1px 2px rgba(31,30,29,.06), 0 8px 24px rgba(31,30,29,.07)","--sh-2":"0 2px 6px rgba(31,30,29,.1), 0 18px 48px rgba(31,30,29,.14)"}}},{"id":"cloud","name":"Cloud","note":"Cool blue-grey, adaptive","group":"light","mode":"adaptive","premium":false,"previewMode":"light","vars":{"light":{"--bone":"#f3f6f8","--paper":"#fbfcfd","--panel":"#ffffff","--sunk":"#e8edf1","--ink":"#1d2630","--ink-2":"#455360","--muted":"#71808c","--faint":"#9aa7b1","--line":"#dde5eb","--line-2":"#c6d2dc","--code-bg":"#eef3f6","--code-ink":"#26333c","--overlay":"rgba(20,19,17,.45)","--sh-1":"0 1px 2px rgba(31,30,29,.06), 0 8px 24px rgba(31,30,29,.07)","--sh-2":"0 2px 6px rgba(31,30,29,.1), 0 18px 48px rgba(31,30,29,.14)"},"dark":{"--bone":"#1c232a","--paper":"#151b21","--panel":"#252f38","--sunk":"#10161b","--ink":"#eaf1f6","--ink-2":"#c2cfd9","--muted":"#91a1ae","--faint":"#667788","--line":"#33414c","--line-2":"#43525e","--code-bg":"#1b242c","--code-ink":"#dce8ef","--overlay":"rgba(0,0,0,.62)","--sh-1":"0 1px 2px rgba(0,0,0,.4), 0 8px 24px rgba(0,0,0,.35)","--sh-2":"0 2px 8px rgba(0,0,0,.5), 0 20px 52px rgba(0,0,0,.5)"}}},{"id":"sand","name":"Sand","note":"Soft beige, warm brown ink","group":"light","mode":"adaptive","premium":false,"previewMode":"light","vars":{"light":{"--bone":"#f4eee2","--paper":"#fbf7ef","--panel":"#fffcf5","--sunk":"#e9dfcd","--ink":"#2a241c","--ink-2":"#554a3a","--muted":"#857763","--faint":"#b1a18a","--line":"#e5d9c4","--line-2":"#d1c1a7","--code-bg":"#f1e9da","--code-ink":"#352d21","--overlay":"rgba(20,19,17,.45)","--sh-1":"0 1px 2px rgba(31,30,29,.06), 0 8px 24px rgba(31,30,29,.07)","--sh-2":"0 2px 6px rgba(31,30,29,.1), 0 18px 48px rgba(31,30,29,.14)"},"dark":{"--bone":"#2b251d","--paper":"#1f1a14","--panel":"#363024","--sunk":"#15110c","--ink":"#f3ecdf","--ink-2":"#d3c5ae","--muted":"#a6977f","--faint":"#7d6f5b","--line":"#473d2f","--line-2":"#5b4e3c","--code-bg":"#241e16","--code-ink":"#eadfc9","--overlay":"rgba(0,0,0,.62)","--sh-1":"0 1px 2px rgba(0,0,0,.4), 0 8px 24px rgba(0,0,0,.35)","--sh-2":"0 2px 8px rgba(0,0,0,.5), 0 20px 52px rgba(0,0,0,.5)"}}},{"id":"ivory","name":"Ivory","note":"Cream paper with quiet contrast","group":"light","mode":"light","premium":false,"previewMode":"light","vars":{"light":{"--bone":"#fbf7ec","--paper":"#fffdf7","--panel":"#fffaf0","--sunk":"#efe7d6","--ink":"#282318","--ink-2":"#574d3b","--muted":"#8a7d66","--faint":"#b6a88f","--line":"#e9dfcb","--line-2":"#d8c9ae","--code-bg":"#f5efdf","--code-ink":"#322b1e","--overlay":"rgba(20,19,17,.45)","--sh-1":"0 1px 2px rgba(31,30,29,.06), 0 8px 24px rgba(31,30,29,.07)","--sh-2":"0 2px 6px rgba(31,30,29,.1), 0 18px 48px rgba(31,30,29,.14)"},"dark":{"--bone":"#fbf7ec","--paper":"#fffdf7","--panel":"#fffaf0","--sunk":"#efe7d6","--ink":"#282318","--ink-2":"#574d3b","--muted":"#8a7d66","--faint":"#b6a88f","--line":"#e9dfcb","--line-2":"#d8c9ae","--code-bg":"#f5efdf","--code-ink":"#322b1e","--overlay":"rgba(20,19,17,.45)","--sh-1":"0 1px 2px rgba(31,30,29,.06), 0 8px 24px rgba(31,30,29,.07)","--sh-2":"0 2px 6px rgba(31,30,29,.1), 0 18px 48px rgba(31,30,29,.14)"}}},{"id":"rose-paper","name":"Rose Paper","note":"Blush paper, plum dark mode","group":"light","mode":"adaptive","premium":false,"previewMode":"light","vars":{"light":{"--bone":"#faf1f1","--paper":"#fff8f8","--panel":"#fffbfb","--sunk":"#f0e3e4","--ink":"#2d2024","--ink-2":"#5c434a","--muted":"#8e6f77","--faint":"#b79aa1","--line":"#ecdcdf","--line-2":"#dcc2c7","--code-bg":"#f5e9ea","--code-ink":"#38262b","--overlay":"rgba(20,19,17,.45)","--sh-1":"0 1px 2px rgba(31,30,29,.06), 0 8px 24px rgba(31,30,29,.07)","--sh-2":"0 2px 6px rgba(31,30,29,.1), 0 18px 48px rgba(31,30,29,.14)"},"dark":{"--bone":"#2a1f22","--paper":"#1e171a","--panel":"#35272b","--sunk":"#140f11","--ink":"#f6e9eb","--ink-2":"#d6bdc2","--muted":"#aa8d95","--faint":"#7f626a","--line":"#49373c","--line-2":"#5c454b","--code-bg":"#231a1d","--code-ink":"#f0dfe2","--overlay":"rgba(0,0,0,.62)","--sh-1":"0 1px 2px rgba(0,0,0,.4), 0 8px 24px rgba(0,0,0,.35)","--sh-2":"0 2px 8px rgba(0,0,0,.5), 0 20px 52px rgba(0,0,0,.5)"}}},{"id":"old-money","name":"Old Money","note":"Heritage cream and olive","group":"signature","mode":"adaptive","premium":true,"previewMode":"light","vars":{"light":{"--bone":"#eee9dc","--paper":"#f8f4e8","--panel":"#fdfaf0","--sunk":"#ded6c0","--ink":"#27301f","--ink-2":"#4f5740","--muted":"#7d8067","--faint":"#a9a98e","--line":"#dcd4bd","--line-2":"#c4b99b","--code-bg":"#eae4d2","--code-ink":"#2f3525","--overlay":"rgba(20,19,17,.45)","--sh-1":"0 1px 2px rgba(31,30,29,.06), 0 8px 24px rgba(31,30,29,.07)","--sh-2":"0 2px 6px rgba(31,30,29,.1), 0 18px 48px rgba(31,30,29,.14)"},"dark":{"--bone":"#22261c","--paper":"#171b13","--panel":"#2d3225","--sunk":"#10140d","--ink":"#eef0df","--ink-2":"#c9ccb0","--muted":"#969b81","--faint":"#6f755e","--line":"#3b4230","--line-2":"#4c543e","--code-bg":"#1c2117","--code-ink":"#e3e7d0","--overlay":"rgba(0,0,0,.62)","--sh-1":"0 1px 2px rgba(0,0,0,.4), 0 8px 24px rgba(0,0,0,.35)","--sh-2":"0 2px 8px rgba(0,0,0,.5), 0 20px 52px rgba(0,0,0,.5)"}}},{"id":"royal","name":"Royal","note":"Midnight navy with gold ink","group":"signature","mode":"dark","premium":true,"previewMode":"dark","vars":{"light":{"--bone":"#10162c","--paper":"#0b1124","--panel":"#182142","--sunk":"#080d1c","--ink":"#f3edda","--ink-2":"#cfc7ad","--muted":"#a39a80","--faint":"#756e59","--line":"#2b3760","--line-2":"#3d4c7a","--code-bg":"#111a38","--code-ink":"#e8e0c6","--overlay":"rgba(0,0,0,.70)","--sh-1":"0 1px 2px rgba(0,0,0,.4), 0 8px 24px rgba(0,0,0,.35)","--sh-2":"0 2px 8px rgba(0,0,0,.5), 0 20px 52px rgba(0,0,0,.5)"},"dark":{"--bone":"#10162c","--paper":"#0b1124","--panel":"#182142","--sunk":"#080d1c","--ink":"#f3edda","--ink-2":"#cfc7ad","--muted":"#a39a80","--faint":"#756e59","--line":"#2b3760","--line-2":"#3d4c7a","--code-bg":"#111a38","--code-ink":"#e8e0c6","--overlay":"rgba(0,0,0,.70)","--sh-1":"0 1px 2px rgba(0,0,0,.4), 0 8px 24px rgba(0,0,0,.35)","--sh-2":"0 2px 8px rgba(0,0,0,.5), 0 20px 52px rgba(0,0,0,.5)"}}},{"id":"pure-black","name":"Pure Black","note":"Absolute black canvas","group":"dark","mode":"dark","premium":false,"previewMode":"dark","vars":{"light":{"--bone":"#000000","--paper":"#080808","--panel":"#101010","--sunk":"#191919","--ink":"#f5f5f5","--ink-2":"#cfcfcf","--muted":"#9a9a9a","--faint":"#6f6f6f","--line":"#262626","--line-2":"#3a3a3a","--code-bg":"#101010","--code-ink":"#eaeaea","--overlay":"rgba(0,0,0,.78)","--sh-1":"0 1px 2px rgba(0,0,0,.8), 0 8px 24px rgba(0,0,0,.65)","--sh-2":"0 2px 8px rgba(0,0,0,.9), 0 20px 52px rgba(0,0,0,.8)"},"dark":{"--bone":"#000000","--paper":"#080808","--panel":"#101010","--sunk":"#191919","--ink":"#f5f5f5","--ink-2":"#cfcfcf","--muted":"#9a9a9a","--faint":"#6f6f6f","--line":"#262626","--line-2":"#3a3a3a","--code-bg":"#101010","--code-ink":"#eaeaea","--overlay":"rgba(0,0,0,.78)","--sh-1":"0 1px 2px rgba(0,0,0,.8), 0 8px 24px rgba(0,0,0,.65)","--sh-2":"0 2px 8px rgba(0,0,0,.9), 0 20px 52px rgba(0,0,0,.8)"}}},{"id":"obsidian","name":"Obsidian","note":"Near-black neutral graphite","group":"dark","mode":"dark","premium":false,"previewMode":"dark","vars":{"light":{"--bone":"#0e1012","--paper":"#131619","--panel":"#1a1e22","--sunk":"#0a0c0e","--ink":"#eef1f3","--ink-2":"#c5ccd1","--muted":"#8e989f","--faint":"#657077","--line":"#262c31","--line-2":"#374047","--code-bg":"#151a1e","--code-ink":"#dce5ea","--overlay":"rgba(0,0,0,.62)","--sh-1":"0 1px 2px rgba(0,0,0,.4), 0 8px 24px rgba(0,0,0,.35)","--sh-2":"0 2px 8px rgba(0,0,0,.5), 0 20px 52px rgba(0,0,0,.5)"},"dark":{"--bone":"#0e1012","--paper":"#131619","--panel":"#1a1e22","--sunk":"#0a0c0e","--ink":"#eef1f3","--ink-2":"#c5ccd1","--muted":"#8e989f","--faint":"#657077","--line":"#262c31","--line-2":"#374047","--code-bg":"#151a1e","--code-ink":"#dce5ea","--overlay":"rgba(0,0,0,.62)","--sh-1":"0 1px 2px rgba(0,0,0,.4), 0 8px 24px rgba(0,0,0,.35)","--sh-2":"0 2px 8px rgba(0,0,0,.5), 0 20px 52px rgba(0,0,0,.5)"}}},{"id":"forest","name":"Forest","note":"Deep green, low glare","group":"dark","mode":"dark","premium":false,"previewMode":"dark","vars":{"light":{"--bone":"#101a14","--paper":"#0c140f","--panel":"#18261d","--sunk":"#08100b","--ink":"#e9f2e9","--ink-2":"#c1d2c2","--muted":"#8fa791","--faint":"#667d69","--line":"#2a4030","--line-2":"#3b5541","--code-bg":"#122017","--code-ink":"#dcebdd","--overlay":"rgba(0,0,0,.62)","--sh-1":"0 1px 2px rgba(0,0,0,.4), 0 8px 24px rgba(0,0,0,.35)","--sh-2":"0 2px 8px rgba(0,0,0,.5), 0 20px 52px rgba(0,0,0,.5)"},"dark":{"--bone":"#101a14","--paper":"#0c140f","--panel":"#18261d","--sunk":"#08100b","--ink":"#e9f2e9","--ink-2":"#c1d2c2","--muted":"#8fa791","--faint":"#667d69","--line":"#2a4030","--line-2":"#3b5541","--code-bg":"#122017","--code-ink":"#dcebdd","--overlay":"rgba(0,0,0,.62)","--sh-1":"0 1px 2px rgba(0,0,0,.4), 0 8px 24px rgba(0,0,0,.35)","--sh-2":"0 2px 8px rgba(0,0,0,.5), 0 20px 52px rgba(0,0,0,.5)"}}},{"id":"midnight","name":"Midnight","note":"Blue-black evening canvas","group":"dark","mode":"dark","premium":false,"previewMode":"dark","vars":{"light":{"--bone":"#0d1320","--paper":"#0a0f19","--panel":"#151d2c","--sunk":"#070b12","--ink":"#e9eef7","--ink-2":"#c2cde0","--muted":"#8e9ab0","--faint":"#657189","--line":"#263248","--line-2":"#36445e","--code-bg":"#111a29","--code-ink":"#dce6f5","--overlay":"rgba(0,0,0,.62)","--sh-1":"0 1px 2px rgba(0,0,0,.4), 0 8px 24px rgba(0,0,0,.35)","--sh-2":"0 2px 8px rgba(0,0,0,.5), 0 20px 52px rgba(0,0,0,.5)"},"dark":{"--bone":"#0d1320","--paper":"#0a0f19","--panel":"#151d2c","--sunk":"#070b12","--ink":"#e9eef7","--ink-2":"#c2cde0","--muted":"#8e9ab0","--faint":"#657189","--line":"#263248","--line-2":"#36445e","--code-bg":"#111a29","--code-ink":"#dce6f5","--overlay":"rgba(0,0,0,.62)","--sh-1":"0 1px 2px rgba(0,0,0,.4), 0 8px 24px rgba(0,0,0,.35)","--sh-2":"0 2px 8px rgba(0,0,0,.5), 0 20px 52px rgba(0,0,0,.5)"}}}];
+  const SURFACE_KEYS = ["--bone","--paper","--panel","--sunk","--ink","--ink-2","--muted","--faint","--line","--line-2","--code-bg","--code-ink","--overlay","--sh-1","--sh-2"];
+
   function accentButton(a, current) {
     const active = a.id === current;
     return `<button type="button" class="swatch${active ? " on" : ""}${a.premium ? " premium" : ""}" data-v="${a.id}" aria-pressed="${active}" aria-label="${esc(a.name)} accent" title="${esc(a.name)}">
@@ -47,14 +45,41 @@
     </button>`;
   }
   function accentPickerHtml(current) {
-    const classic = ACCENTS.filter((a) => !a.premium);
-    const premium = ACCENTS.filter((a) => a.premium);
-    return `<div class="accent-picker" id="accentPicker">
-      <div class="accent-group-label">Classic</div>
-      <div class="swatches">${classic.map((a) => accentButton(a, current)).join("")}</div>
-      <div class="accent-group-label accent-premium">${icon("i-spark", "ic sm")}<span>Premium</span></div>
-      <div class="swatches">${premium.map((a) => accentButton(a, current)).join("")}</div>
-    </div>`;
+    return `<div class="accent-picker" id="accentPicker">` +
+      ACCENT_GROUPS.map((g) => {
+        const items = ACCENTS.filter((a) => a.group === g.id);
+        if (!items.length) return "";
+        return `<div class="accent-group-label${g.premium ? " accent-premium" : ""}">${g.premium ? icon("i-spark", "ic sm") : ""}<span>${esc(g.label)}</span></div>` +
+          `<div class="swatches">${items.map((a) => accentButton(a, current)).join("")}</div>`;
+      }).join("") +
+      `</div>`;
+  }
+
+  function surfaceButton(s, current) {
+    const active = s.id === current;
+    const v = s.vars[s.previewMode] || s.vars.light;
+    return `<button type="button" class="surface-card${active ? " on" : ""}${s.premium ? " premium" : ""}" data-v="${s.id}" aria-pressed="${active}" aria-label="${esc(s.name)} canvas" title="${esc(s.name)}">
+      <span class="surface-preview" style="--pv-bg:${v["--bone"]};--pv-side:${v["--panel"]};--pv-card:${v["--paper"]};--pv-line:${v["--line"]};--pv-ink:${v["--ink"]}">
+        <span class="surface-preview-side"></span>
+        <span class="surface-preview-main">
+          <span class="surface-preview-bar"></span>
+          <span class="surface-preview-bar short"></span>
+          <span class="surface-preview-bubble"></span>
+        </span>
+      </span>
+      <span class="surface-copy"><b>${esc(s.name)}</b><small>${esc(s.note)}</small></span>
+      ${s.premium ? '<span class="surface-tag" aria-hidden="true">✦</span>' : ""}
+    </button>`;
+  }
+  function surfacePickerHtml(current) {
+    return `<div class="surface-picker" id="surfacePicker">` +
+      SURFACE_GROUPS.map((g) => {
+        const items = SURFACES.filter((s) => s.group === g.id);
+        if (!items.length) return "";
+        return `<div class="surface-group-label${g.premium ? " accent-premium" : ""}">${g.premium ? icon("i-spark", "ic sm") : ""}<span>${esc(g.label)}</span></div>` +
+          `<div class="surface-grid">${items.map((s) => surfaceButton(s, current)).join("")}</div>`;
+      }).join("") +
+      `</div>`;
   }
 
   /* ---------------------------------------------------------
@@ -63,6 +88,7 @@
   const defaults = {
     theme: "auto",
     accent: "clay",
+    surface: "bone",
     textSize: 16,
     codeSize: 13.5,
     wrap: true,
@@ -3345,15 +3371,21 @@ Never explain. Output only the JSON.`;
     openSheet(
       "Settings",
       `<div class="rowset">
-         <div class="lbl"><b>Appearance</b><small>Theme, accent and text size</small></div>
+         <div class="lbl"><b>Appearance</b><small>Theme, accent, canvas and text size</small></div>
        </div>
        <div class="field"><label>Theme</label>
          <div class="seg" id="segTheme">
            ${["auto", "light", "dark"].map((t) => `<button data-v="${t}" class="${st.theme === t ? "on" : ""}">${t[0].toUpperCase() + t.slice(1)}</button>`).join("")}
          </div>
+         <p class="field-note">Auto follows your device. Fixed canvases keep their own light or dark balance.</p>
        </div>
        <div class="field"><label>Accent</label>
          ${accentPickerHtml(st.accent)}
+         <p class="field-note">Accent colours buttons, links, active rows and highlights.</p>
+       </div>
+       <div class="field"><label>Main background &amp; areas</label>
+         ${surfacePickerHtml(st.surface)}
+         <p class="field-note">Canvas changes the chat stage, sidebar, top bar, composer, sheets and panels. Accent stays independent.</p>
        </div>
        <div class="field"><label>Message text size — <span id="fsVal">${st.textSize}px</span></label>
          <input type="range" id="fsRange" min="14" max="20" step="1" value="${st.textSize}">
@@ -3407,11 +3439,11 @@ Never explain. Output only the JSON.`;
         <button class="btn ghost" id="btnExport">Export all chats</button>
         <button class="btn danger" id="btnClear">Clear everything</button>
       </div>
-      <div class="rowset collapsible open" id="scHead" role="button" tabindex="0" aria-expanded="true">
-        <div class="lbl"><b>Keyboard shortcuts</b><small>Clean, boxed reference for every shortcut</small></div>
+      <div class="rowset collapsible" id="scHead" role="button" tabindex="0" aria-expanded="false">
+        <div class="lbl"><b>Keyboard shortcuts</b><small>Tap to view the boxed reference</small></div>
         <svg class="ic sm sc-caret"><use href="#i-caret"/></svg>
       </div>
-      <div class="sc-list" id="shortcutList">
+      <div class="sc-list" id="shortcutList" hidden>
         ${shortcutCardsHtml()}
       </div>
       <p style="color:var(--faint);font-size:12px;padding:4px 2px 0">Server: ${S.keyOk ? "key loaded" : "<b>no key</b> — set OPENROUTER_API_KEY"} · version 1</p>`,
@@ -3429,6 +3461,18 @@ Never explain. Output only the JSON.`;
           if (!b) return;
           st.accent = b.dataset.v;
           $$("#accentPicker .swatch").forEach((x) => {
+            const active = x === b;
+            x.classList.toggle("on", active);
+            x.setAttribute("aria-pressed", String(active));
+          });
+          applySettings();
+          save();
+        });
+        on($("#surfacePicker"), "click", (e) => {
+          const b = e.target.closest(".surface-card");
+          if (!b) return;
+          st.surface = b.dataset.v;
+          $$("#surfacePicker .surface-card").forEach((x) => {
             const active = x === b;
             x.classList.toggle("on", active);
             x.setAttribute("aria-pressed", String(active));
@@ -5005,11 +5049,28 @@ Before generating the payload, design the document for its audience and purpose:
   function applySettings() {
     const st = S.settings;
     const root = document.documentElement;
-    const dark = st.theme === "dark" || (st.theme === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
+    const surface = SURFACES.find((s) => s.id === st.surface) || SURFACES[0];
+    st.surface = surface.id;
+
+    let dark;
+    if (surface.mode === "dark") dark = true;
+    else if (surface.mode === "light") dark = false;
+    else if (st.theme === "dark") dark = true;
+    else if (st.theme === "light") dark = false;
+    else dark = matchMedia("(prefers-color-scheme: dark)").matches;
+
     root.setAttribute("data-theme", dark ? "dark" : "light");
+    root.setAttribute("data-surface", surface.id);
+    root.style.setProperty("color-scheme", dark ? "dark" : "light");
+
     const accent = ACCENTS.find((a) => a.id === st.accent) || ACCENTS[0];
     st.accent = accent.id;
     root.setAttribute("data-accent", accent.id);
+
+    const vars = surface.vars[dark ? "dark" : "light"];
+    SURFACE_KEYS.forEach((k) => root.style.removeProperty(k));
+    Object.entries(vars).forEach(([k, v]) => root.style.setProperty(k, v));
+
     root.style.setProperty("--fs", st.textSize + "px");
     root.style.setProperty("--code-fs", st.codeSize + "px");
     root.style.setProperty("--wrap", st.wrap ? "1" : "0");
@@ -5018,7 +5079,7 @@ Before generating the payload, design the document for its audience and purpose:
     document.body.style.setProperty("--wrap", st.wrap ? "normal" : "pre");
     document.body.style.setProperty("--code-wrap", st.wrap ? "pre-wrap" : "pre");
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute("content", dark ? "#262624" : "#f0eee6");
+    if (meta) meta.setAttribute("content", vars["--bone"]);
     $("#btnWeb").setAttribute("aria-pressed", st.web);
     $("#btnThink").setAttribute("aria-pressed", st.think);
     $("#app").classList.toggle("collapsed", !!st.collapsed);
@@ -8183,6 +8244,8 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     // debug/inspection handle (also used by the test snippets)
     window.OpenChat = {
       S,
+      ACCENTS,
+      SURFACES,
       MEM,
       memSave,
       memLoad,
