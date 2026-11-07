@@ -1,7 +1,7 @@
 /* OpenChat service worker.
    Network-first for the app shell so a new build is picked up immediately;
    cache is only a fallback for offline use. Bump CACHE when the shell changes. */
-const CACHE = "openchat-v33";
+const CACHE = "openchat-v34";
 const ASSETS = [
   "./",
   "./index.html",
@@ -15,12 +15,24 @@ const ASSETS = [
   "./templates/catalog.json",
   "./templates/pdf_catalog.json",
 ];
+/* Pinned third-party modules used by the document tools. Cache them one by
+   one: one blocked CDN must not prevent the whole app shell from installing. */
+const CDN_ASSETS = [
+  "https://cdn.jsdelivr.net/npm/easy-template-x@7.0.1/+esm",
+  "https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/+esm",
+  "https://cdn.jsdelivr.net/npm/@bapunhansdah/pptxgenjs@1.1.3/dist/pptxgen.bundle.js",
+];
+const CDN_URLS = new Set(CDN_ASSETS);
 
 self.addEventListener("install", (e) => {
   e.waitUntil(
     caches
       .open(CACHE)
-      .then((c) => c.addAll(ASSETS))
+      .then((c) =>
+        c.addAll(ASSETS).then(() =>
+          Promise.all(CDN_ASSETS.map((url) => c.add(url).catch(() => {})))
+        )
+      )
       .catch(() => {})
       .then(() => self.skipWaiting())
   );
@@ -40,22 +52,27 @@ self.addEventListener("message", (e) => {
 });
 
 self.addEventListener("fetch", (e) => {
+  if (e.request.method !== "GET") return;
   const url = new URL(e.request.url);
-  if (e.request.method !== "GET" || url.origin !== location.origin) return;
-  if (url.pathname.startsWith("/api/")) return; // never cache API traffic
+  const sameOrigin = url.origin === location.origin;
+  const cdnAsset = CDN_URLS.has(url.href);
+  if (!sameOrigin && !cdnAsset) return;
+  if (sameOrigin && url.pathname.startsWith("/api/")) return; // never cache API traffic
 
   // network first, bypassing the HTTP cache: always run the newest app code when online
   e.respondWith(
     fetch(e.request, { cache: "no-cache" })
       .then((res) => {
-        const copy = res.clone();
-        caches.open(CACHE).then((c) => c.put(e.request, copy)).catch(() => {});
+        if (res.ok || res.type === "opaque") {
+          const copy = res.clone();
+          caches.open(CACHE).then((c) => c.put(e.request, copy)).catch(() => {});
+        }
         return res;
       })
       .catch(async () => {
         const hit = await caches.match(e.request);
         if (hit) return hit;
-        if (e.request.mode === "navigate") {
+        if (sameOrigin && e.request.mode === "navigate") {
           const shell = await caches.match("./index.html");
           if (shell) return shell;
         }

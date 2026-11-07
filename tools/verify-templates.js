@@ -202,7 +202,7 @@ const LONG_IDS = [
   }
 
   console.log("filled: " + filled + "/" + catalog.templates.length +
-    " templates, long-document checks: " + LONG_IDS.length + " documents + 40-row invoice");
+    " templates, long-document checks: " + longDone + "/" + LONG_IDS.length + " documents + 40-row invoice");
   if (failures.length) {
     console.error("FAILED (" + failures.length + "):");
     failures.forEach((f) => console.error("  - " + f));

@@ -176,7 +176,6 @@ const border = (side, sz, color, space) =>
 function stylesXml(d) {
   const P = PALETTES[d.pal];
   const F = FONTS[d.font];
-  const isInvoice = d.shape === "invoice";
 
   /* title block flavour per layout */
   const T = {

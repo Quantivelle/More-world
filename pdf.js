@@ -4,7 +4,7 @@
  * PDFs are drawn directly in the browser. There are no fillable AcroForm
  * boxes, fixed templates, or app-defined page limits.
  */
-import { PDFDocument, StandardFonts, rgb } from "https://cdn.jsdelivr.net/npm/pdf-lib@latest/+esm";
+import { PDFDocument, StandardFonts, rgb } from "https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/+esm";
 
 const PDF_MIME = "application/pdf";
 
@@ -154,7 +154,6 @@ export async function generateFilledPdf(templateUrl, data = {}) {
   const sections = normalizedSections(data);
   const isInvoice = /invoice|receipt|quotation|quote|bill|statement/i.test([templateUrl, data.kind, data.template, data.documentType].join(" "));
 
-  let fieldCount = 0;
   const addPage = (continuation = false) => {
     const page = pdfDoc.addPage([595.28,841.89]);
     page.drawRectangle({ x: 0, y: 0, width: 595.28, height: 841.89, color: palette.paper });
@@ -168,7 +167,6 @@ export async function generateFilledPdf(templateUrl, data = {}) {
       page.drawRectangle({ x: 0, y: 788, width: 595.28, height: 54, color: palette.dark });
       page.drawText(title.toUpperCase(), { x: 42, y: 807, size: 10, font: bold, color: rgb(1,1,1) });
     }
-    fieldCount++;
     return page;
   };
 
@@ -263,8 +261,7 @@ export async function generateFilledPdf(templateUrl, data = {}) {
     const tax = first(data, ["tax","Tax"]);
     const total = first(data, ["total","Total"]);
     const notes = first(data, ["notes","Notes","payment","Payment"]);
-    const totals = pdfDoc.getPages()[pdfDoc.getPageCount()-1];
-    if (invoiceY < 120) { const next=addPage(true); invoiceY=738; }
+    if (invoiceY < 120) { addPage(true); invoiceY=738; }
     const activeTotals = pdfDoc.getPages()[pdfDoc.getPageCount()-1];
     activeTotals.drawText(`SUBTOTAL  ${subtotal || "-"}`, { x:390, y:invoiceY, size:9, font:bold, color:palette.dark });
     activeTotals.drawText(`TAX       ${tax || "-"}`, { x:390, y:invoiceY-20, size:9, font:regular, color:muted });
