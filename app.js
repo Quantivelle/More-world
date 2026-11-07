@@ -117,6 +117,137 @@
     sidebarHiddenV2: false, // one-time migration to the hidden default
   };
 
+  /* localStorage is user-editable and older builds wrote different shapes.
+     Keep every setting in a valid range so a stale or corrupted install can
+     never produce broken CSS, a dead theme switch or a non-working slider. */
+  function normalizeSettings(st) {
+    if (!st || typeof st !== "object" || Array.isArray(st)) st = {};
+    if (!["auto", "light", "dark"].includes(st.theme)) st.theme = defaults.theme;
+    const accent = ACCENTS.find((a) => a.id === st.accent) || ACCENTS[0];
+    st.accent = accent.id;
+    const surface = SURFACES.find((x) => x.id === st.surface) || SURFACES[0];
+    st.surface = surface.id;
+    const number = (v, fallback, min, max) => {
+      if (v == null || v === "" || typeof v === "boolean") return fallback;
+      const n = Number(v);
+      return Number.isFinite(n) ? clamp(n, min, max) : fallback;
+    };
+    st.textSize = number(st.textSize, defaults.textSize, 14, 20);
+    st.codeSize = number(st.codeSize, defaults.codeSize, 11, 17);
+    const boolean = (v, fallback) => (typeof v === "boolean" ? v : fallback);
+    st.wrap = boolean(st.wrap, defaults.wrap);
+    st.anim = boolean(st.anim, defaults.anim);
+    st.sounds = boolean(st.sounds, defaults.sounds);
+    st.web = boolean(st.web, defaults.web);
+    st.webAuto = boolean(st.webAuto, defaults.webAuto);
+    st.think = boolean(st.think, defaults.think);
+    st.collapsed = boolean(st.collapsed, defaults.collapsed);
+    st.sidebarHiddenV2 = boolean(st.sidebarHiddenV2, defaults.sidebarHiddenV2);
+    st.model = typeof st.model === "string" ? st.model : "";
+    st.memory = typeof st.memory === "string" ? st.memory : "";
+    return st;
+  }
+
+  /* Validate every stored collection before any render or save routine
+     touches it. A single null chat or a string where an array belongs must
+     not be able to stop the whole app from starting. */
+  function normalizeState() {
+    const obj = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
+    const arr = (v) => (Array.isArray(v) ? v : []);
+    const str = (v, fallback = "") => (typeof v === "string" ? v : fallback);
+    const text = (v) => (typeof v === "string" ? v : String(v == null ? "" : v));
+    const num = (v, fallback = 0) => {
+      const n = Number(v);
+      return Number.isFinite(n) ? n : fallback;
+    };
+    const bool = (v) => !!v;
+    const id = (v) => (typeof v === "string" && v ? v : uid());
+
+    S.chats = arr(S.chats).map((c) => {
+      if (!c || typeof c !== "object" || Array.isArray(c)) return null;
+      const msgs = arr(c.msgs).map((m) => {
+        if (!m || typeof m !== "object" || Array.isArray(m)) return null;
+        return {
+          ...m,
+          id: id(m.id),
+          role: m.role === "user" || m.role === "assistant" ? m.role : "assistant",
+          content: text(m.content),
+          steps: arr(m.steps).map((x) => (x && typeof x === "object" && !Array.isArray(x) ? { ...x } : {})),
+          attachments: arr(m.attachments).map((x) => (x && typeof x === "object" && !Array.isArray(x) ? { ...x } : {})),
+          hidden: bool(m.hidden),
+          ts: num(m.ts, Date.now()),
+        };
+      }).filter(Boolean);
+      return {
+        ...c,
+        id: id(c.id),
+        title: str(c.title, "New chat"),
+        msgs,
+        created: num(c.created, Date.now()),
+        updated: num(c.updated, Date.now()),
+        project: typeof c.project === "string" ? c.project : null,
+        archived: bool(c.archived),
+        pinned: bool(c.pinned),
+        unread: bool(c.unread),
+        incognito: bool(c.incognito),
+        memory: c.memory === "off" ? "off" : "on",
+      };
+    }).filter(Boolean);
+
+    S.projects = arr(S.projects).map((x) => {
+      if (!x || typeof x !== "object" || Array.isArray(x)) return null;
+      return { ...x, id: id(x.id), name: str(x.name, "Project"), instructions: str(x.instructions), created: num(x.created, Date.now()) };
+    }).filter(Boolean);
+
+    S.tasks = arr(S.tasks).map((x) => {
+      if (!x || typeof x !== "object" || Array.isArray(x)) return null;
+      const dueAt = typeof x.dueAt === "number" && Number.isFinite(x.dueAt) ? x.dueAt : parseDueText(x.due);
+      return {
+        ...x,
+        id: id(x.id),
+        text: str(x.text),
+        due: str(x.due),
+        dueAt: Number.isFinite(dueAt) ? dueAt : null,
+        fired: bool(x.fired),
+        done: bool(x.done),
+        created: num(x.created, Date.now()),
+        updatedAt: num(x.updatedAt, Date.now()),
+      };
+    }).filter(Boolean);
+
+    S.taskLog = arr(S.taskLog).map((x) => {
+      if (!x || typeof x !== "object" || Array.isArray(x)) return null;
+      return { at: num(x.at, Date.now()), op: str(x.op), text: str(x.text), from: str(x.from), to: str(x.to) };
+    }).filter(Boolean).slice(0, 12);
+
+    S.artifacts = arr(S.artifacts).map((x) => {
+      if (!x || typeof x !== "object" || Array.isArray(x)) return null;
+      return {
+        ...x,
+        id: id(x.id),
+        hash: str(x.hash),
+        chatId: typeof x.chatId === "string" ? x.chatId : null,
+        chatTitle: str(x.chatTitle, "Chat"),
+        msgId: typeof x.msgId === "string" ? x.msgId : null,
+        lang: str(x.lang, "text"),
+        code: text(x.code),
+        name: str(x.name, "Artifact"),
+        created: num(x.created, Date.now()),
+        updated: num(x.updated, Date.now()),
+      };
+    }).filter(Boolean).slice(-60);
+
+    S.webSearches = num(S.webSearches, 0);
+    S.webLinked = bool(S.webLinked);
+    S.settings = normalizeSettings({ ...defaults, ...obj(S.settings) });
+    if (typeof S.activeChatId !== "string" || !S.chats.some((c) => c.id === S.activeChatId)) S.activeChatId = null;
+    if (!["chats", "projects", "tasks", "artifacts"].includes(S.section)) S.section = "chats";
+    if (!["active", "archived"].includes(S.listFilter)) S.listFilter = "active";
+    S.incognito = bool(S.incognito);
+    S.models = arr(S.models).filter((x) => x && typeof x === "object" && !Array.isArray(x));
+    S.keyOk = bool(S.keyOk);
+  }
+
   let S = {
     chats: [],
     projects: [],
@@ -149,7 +280,8 @@
     try {
       const raw = localStorage.getItem(CFG.storeKey);
       if (!raw) return;
-      const d = JSON.parse(raw);
+      let d = JSON.parse(raw);
+      if (!d || typeof d !== "object") d = {};
       S.chats = Array.isArray(d.chats)
         ? d.chats.map((chat) => {
             if (!chat || !Array.isArray(chat.msgs)) return chat;
@@ -208,23 +340,27 @@
           })
         : [];
       S.projects = Array.isArray(d.projects) ? d.projects : [];
-      S.tasks = (Array.isArray(d.tasks) ? d.tasks : []).map((t) => ({
-        ...t,
-        // old tasks only had a free-text "when" -> give them a real timestamp
-        dueAt: typeof t.dueAt === "number" ? t.dueAt : parseDueText(t.due),
-        fired: !!t.fired,
-      }));
+      S.tasks = (Array.isArray(d.tasks) ? d.tasks : []).map((t) => {
+        const task = t && typeof t === "object" && !Array.isArray(t) ? t : {};
+        return {
+          ...task,
+          // old tasks only had a free-text "when" -> give them a real timestamp
+          dueAt: typeof task.dueAt === "number" ? task.dueAt : parseDueText(task.due),
+          fired: !!task.fired,
+        };
+      });
       S.taskLog = Array.isArray(d.taskLog) ? d.taskLog : [];
       S.artifacts = Array.isArray(d.artifacts) ? d.artifacts : [];
       S.webSearches = Number(d.webSearches) || 0;
       S.webLinked = !!d.webLinked;
-      S.settings = { ...defaults, ...(d.settings || {}) };
-      if (d.activeChatId && S.chats.some((c) => c.id === d.activeChatId)) S.activeChatId = d.activeChatId;
+      S.settings = { ...defaults, ...(d.settings && typeof d.settings === "object" && !Array.isArray(d.settings) ? d.settings : {}) };
+      S.activeChatId = typeof d.activeChatId === "string" ? d.activeChatId : null;
     } catch (e) {
       console.warn("state load failed", e);
     }
-    // first run (or an old install) -> the side menu starts hidden
-    if (typeof S.settings.collapsed !== "boolean") S.settings.collapsed = true;
+    /* validate all stored state once, whether this was a fresh install, a
+       normal reload or a corrupted store that was partly recovered above */
+    normalizeState();
     /* one-time link of the web tool: installs from before it was linked by
        default carry a stale "off" that was never an explicit choice - the
        switch stays free afterwards, whatever the user picks persists */
@@ -306,7 +442,6 @@
 
   const RULES = {};
   function buildRules() {
-    const c = (n) => `(?:${n})`;
     const word = (kw) => `\\b(?:${kw})\\b`;
     RULES.js = new RegExp(
       `(?<com>\\/\\*[\\s\\S]*?\\*\\/|\\/\\/[^\\n]*)|(?<str>\`(?:\\\\.|[^\`\\\\])*\`|"(?:\\\\.|[^"\\\\])*"|'(?:\\\\.|[^'\\\\])*')|(?<num>\\b\\d+(?:\\.\\d+)?\\b)|(?<kw>${word(HL.js.kw)})|(?<fn>\\b[A-Za-z_$][\\w$]*(?=\\s*\\())|(?<var>\\b[A-Za-z_$][\\w$]*\\b)|(?<pun>[{}()\\[\\];,.:?!+\\-*/%=<>&|^~]+)`,
@@ -373,17 +508,6 @@
     }
     out += esc(code.slice(last));
     return out;
-  }
-
-  function thinkingBlock(text) {
-    const t = String(text || "").trim();
-    if (!t) return "";
-    const cut = t.length > 1400 ? t.slice(-1400) : t;
-    return (
-      '<details class="thinking"><summary><span class="spark think"></span>Thinking' +
-      `<span class="tk-meta">${t.length} chars</span></summary>` +
-      `<div class="tk-body">${esc(cut)}</div></details>`
-    );
   }
 
   function inlineMd(s) {
@@ -806,7 +930,6 @@
     },
   };
 
-  let statusTimer = 0;
   const liveStreams = new Map(); // chatId -> {status, meta, msgId}
   let statusMsgId = null; // the message the status row belongs to
   /* which panels / steps the user has opened (UI state, never saved) */
@@ -939,7 +1062,7 @@
     panel.hidden = !openPanels.has(m.id);
   }
 
-  function setStatus(key, meta) {
+  function setStatus(key) {
     const s = STATUS[key];
     if (!s) return;
     if (s.sound) blip(s.sound);
@@ -1008,17 +1131,10 @@
      4b. web search ("Web search in answers")
 
      The server owns the feature: it searches, reads the pages and
-     keeps the result in its cache, all in the background. This part
-     only starts the job, watches it and writes what happened into the
-     System status panel - the chat itself never blocks on the network.
+     keeps the result in its cache, all in the background. This client
+     keeps the switch, the decision request and the search counter in
+     step with the server; results arrive through the model's web tool.
      --------------------------------------------------------- */
-  const WEB_COUNT = 6;
-
-  /* every web search this device made is counted, like the app does.
-     the server is the authority - it is the only one that runs them. */
-  function countWebSearch() {
-    syncWebState();
-  }
 
   /* ask the server how many searches this device made and keep the
      counter in step with it */
@@ -1086,69 +1202,6 @@
     } catch {
       return null;
     }
-  }
-
-  /* start the search and watch it until the result list is there */
-  async function runWebSearch(assistant, query) {
-    let jobId = "";
-    try {
-      const r = await fetch("/api/websearch", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ query, count: WEB_COUNT }),
-      });
-      if (r.status === 403) {
-        setStepInfo(assistant, "searching", "The web search feature is switched off on the server, so nothing was searched.");
-        return { ok: false, query };
-      }
-      const j = await r.json().catch(() => ({}));
-      jobId = j.jobId || "";
-    } catch {
-      setStepInfo(assistant, "searching", "The web search could not be started.");
-      return { ok: false, query };
-    }
-    if (!jobId) return { ok: false, query };
-
-    // the search part is quick - the page reading keeps going afterwards
-    for (let i = 0; i < 60; i++) {
-      await new Promise((r2) => setTimeout(r2, 250));
-      const job = await pollWebJob(jobId);
-      if (!job) continue;
-      setStepInfo(assistant, "searching", job.info, job.lines);
-      if (job.state === "done" || job.state === "error" || job.state === "cancelled") {
-        if (job.state === "done") countWebSearch();
-        return { ok: job.state === "done", query, jobId };
-      }
-      if (job.state === "reading") {
-        // the results are in - the pages are read in the background
-        return { ok: true, query, jobId };
-      }
-    }
-    return { ok: true, query, jobId };
-  }
-
-  async function pollWebJob(jobId) {
-    try {
-      const r = await fetch("/api/websearch/status?job=" + encodeURIComponent(jobId));
-      const j = await r.json();
-      return (j && j.job) || null;
-    } catch {
-      return null;
-    }
-  }
-
-  /* keeps reporting while the background job finishes the work */
-  function watchWebJob(assistant, jobId) {
-    if (!jobId) return;
-    (async () => {
-      for (let i = 0; i < 240; i++) {
-        await new Promise((r2) => setTimeout(r2, 500));
-        const job = await pollWebJob(jobId);
-        if (!job) return;
-        setStepInfo(assistant, "searching", job.info, job.lines);
-        if (job.state === "done" || job.state === "error" || job.state === "cancelled") return;
-      }
-    })();
   }
 
   /* ---------------------------------------------------------
@@ -1307,11 +1360,6 @@
     if (!chat) return null;
     return chat.msgs.find((x) => x.id === id) || null;
   };
-  const clearStatus = () => {
-    clearTimeout(statusTimer);
-    const sb = $("#statusBar");
-    if (sb) sb.hidden = true;
-  };
 
   /* status follows the chat you are looking at */
   function setStatusFor(chat, key, meta) {
@@ -1324,7 +1372,6 @@
     logStep(m, key, (STATUS[key] || {}).text, meta);
   }
   function syncStatus() {
-    const chat = activeChat();
     const m = currentStatusMsg();
     if (m) {
       paintStatusRow(m);
@@ -1850,7 +1897,6 @@ Never explain. Output only the JSON.`;
     else chat.msgs.push(assistant);
     statusMsgId = assistant.id;
     const node = appendMsg(assistant, opts.before);
-    const body = node.querySelector(".body");
     node.classList.add("is-stream");
 
     let acc = "";
@@ -1959,7 +2005,6 @@ Never explain. Output only the JSON.`;
        only decides whether the tool is on the table - it never searches by
        itself, so a message that needs no current information touches no
        website at all. */
-    let webRun = null;
     if (S.settings.web && !opts.reminder && !opts.trigger) {
       const q = lastUserQuery(chat);
       if (q) {
@@ -2790,6 +2835,13 @@ Never explain. Output only the JSON.`;
         on($("#cmCancelDelete", root), "click", () => closeSheet());
         focusWithoutScroll($("#cmCancelDelete", root));
         on($("#cmConfirmDelete", root), "click", () => {
+          const active = streams.get(c.id);
+          if (active) {
+            try { active.ctrl.abort(); } catch {}
+            streams.delete(c.id);
+            setBusy(false);
+          }
+          cancelApproval();
           S.chats = S.chats.filter((x) => x.id !== c.id);
           if (S.activeChatId === c.id) S.activeChatId = null;
           save(true);
@@ -3148,15 +3200,6 @@ Never explain. Output only the JSON.`;
     $("#app").classList.toggle("has-artifact", !$("#artifactPane").hidden);
   }
 
-  function timeAgo(ts) {
-    const d = Date.now() - ts;
-    if (d < 60e3) return "now";
-    if (d < 3600e3) return Math.floor(d / 60e3) + "m";
-    if (d < 86400e3) return Math.floor(d / 3600e3) + "h";
-    if (d < 7 * 86400e3) return Math.floor(d / 86400e3) + "d";
-    return new Date(ts).toLocaleDateString();
-  }
-
   /* ---------------------------------------------------------
      9. artifacts — every HTML / SVG / Markdown block in a chat
         becomes an artifact of THAT chat (the APK keeps artifacts
@@ -3225,13 +3268,11 @@ Never explain. Output only the JSON.`;
   let currentArtifact = null;
   let currentDoc = null; // the Word file open in the side pane
   let currentPdf = null; // the PDF file open in the side pane
-  let currentPptx = null; // the slide deck open in the side pane
 
   function openArtifact(id) {
     const a = S.artifacts.find((x) => x.id === id);
     if (!a) return;
     currentDoc = null;
-    currentPptx = null;
     ["#btnApPrev", "#btnApNext", "#btnApCopy"].forEach((s) => { $(s).hidden = false; });
     currentArtifact = a.id;
     const list = S.artifacts.filter((x) => x.chatId === a.chatId);
@@ -3255,10 +3296,19 @@ Never explain. Output only the JSON.`;
       f.setAttribute("title", a.name);
       f.srcdoc = a.code;
       body.appendChild(f);
-    } else if (a.lang === "svg" || a.lang === "xml") {
+    } else if (a.lang === "svg") {
+      // SVG is untrusted model output: never inject it into the parent page.
+      // A fully sandboxed iframe renders it without scripts or same-origin access.
+      const f = document.createElement("iframe");
+      f.setAttribute("sandbox", "");
+      f.setAttribute("referrerpolicy", "no-referrer");
+      f.setAttribute("title", a.name);
+      f.srcdoc = a.code;
+      body.appendChild(f);
+    } else if (a.lang === "xml") {
       const d = document.createElement("div");
       d.className = "card";
-      d.innerHTML = a.code.replace(/<script[\s\S]*?<\/script>/gi, "");
+      d.innerHTML = `<pre><code>${highlight(a.code, "xml")}</code></pre>`;
       body.appendChild(d);
     } else if (a.lang === "markdown" || a.lang === "md") {
       const d = document.createElement("div");
@@ -3296,7 +3346,6 @@ Never explain. Output only the JSON.`;
       try { URL.revokeObjectURL(currentPdf.url); } catch {}
     }
     currentPdf = null;
-    currentPptx = null;
   }
 
   /* ---------------------------------------------------------
@@ -3362,20 +3411,17 @@ Never explain. Output only the JSON.`;
         try {
           info = await fetch("/api/about").then((r) => r.json());
         } catch {}
-        const notices = "";
         const body = root.querySelector("#aboutBody");
         if (!body) return;
-        const components = (info && info.components) || [];
-        body.innerHTML =
-          components
-            .map(
-              (c) =>
-                `<div class="vm-row"><span class="vm-label">${esc(c.name)}</span><span class="vm-value">${esc(c.license)}</span></div>`
-            )
-            .join("") +
-          (notices
-            ? `<details style="margin-top:12px"><summary style="cursor:pointer;color:var(--muted);font-size:13px">Third-party notices</summary><pre style="white-space:pre-wrap;max-height:42vh;overflow:auto;font-size:11px;line-height:1.45;color:var(--faint);padding:10px 0">${esc(notices)}</pre></details>`
-            : "");
+        const components = info && Array.isArray(info.components)
+          ? info.components.filter((c) => c && typeof c === "object")
+          : [];
+        const val = (v) => esc(v == null ? "" : String(v));
+        body.innerHTML = components.length
+          ? components
+              .map((c) => `<div class="vm-row"><span class="vm-label">${val(c.name)}</span><span class="vm-value">${val(c.license)}</span></div>`)
+              .join("")
+          : `<div class="list-empty">No third-party components reported.</div>`;
       }
     );
   }
@@ -3433,7 +3479,7 @@ Never explain. Output only the JSON.`;
       </div>`;
     openSheet(
       "Settings",
-      `<div class="rowset collapsible" id="appearanceHead" role="button" tabindex="0" aria-expanded="false">
+      `<div class="rowset collapsible" id="appearanceHead" role="button" tabindex="0" aria-expanded="false" aria-controls="appearanceList" data-collapse="#appearanceList">
          <div class="lbl"><b>Appearance</b><small>Tap to view colours, canvas and text settings</small></div>
          <svg class="ic sm sc-caret"><use href="#i-caret"/></svg>
        </div>
@@ -3473,7 +3519,7 @@ Never explain. Output only the JSON.`;
         <button class="btn ghost" id="btnExport">Export all chats</button>
         <button class="btn danger" id="btnClear">Clear everything</button>
       </div>
-      <div class="rowset collapsible" id="scHead" role="button" tabindex="0" aria-expanded="false">
+      <div class="rowset collapsible" id="scHead" role="button" tabindex="0" aria-expanded="false" aria-controls="shortcutList" data-collapse="#shortcutList">
         <div class="lbl"><b>Keyboard shortcuts</b><small>Tap to view the boxed reference</small></div>
         <svg class="ic sm sc-caret"><use href="#i-caret"/></svg>
       </div>
@@ -3481,7 +3527,7 @@ Never explain. Output only the JSON.`;
         ${shortcutCardsHtml()}
       </div>
       <p style="color:var(--faint);font-size:12px;padding:4px 2px 0">Server: ${S.keyOk ? "key loaded" : "<b>no key</b> — set OPENROUTER_API_KEY"} · version 1</p>`,
-      (root) => {
+      () => {
         on($("#segTheme"), "click", (e) => {
           const b = e.target.closest("button[data-v]");
           if (!b) return;
@@ -3540,28 +3586,13 @@ Never explain. Output only the JSON.`;
         on($("#btnSheetModel"), "click", () => sheetModels());
         on($("#btnAbout"), "click", () => sheetAbout());
         on($("#btnExport"), "click", exportAll);
-        // Appearance and shortcuts start hidden; both expand on click / Enter / Space.
-        const bindCollapsible = (headId, listId) => {
-          const head = $(headId);
-          const list = $(listId);
-          const toggle = () => {
-            const open = list.hidden;
-            list.hidden = !open;
-            head.setAttribute("aria-expanded", String(open));
-            head.classList.toggle("open", open);
-          };
-          on(head, "click", toggle);
-          on(head, "keydown", (e) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              toggle();
-            }
-          });
-        };
-        bindCollapsible("#appearanceHead", "#appearanceList");
-        bindCollapsible("#scHead", "#shortcutList");
         on($("#btnClear"), "click", () => {
           if (!confirm("Delete every chat, project, task and artifact stored in this browser?")) return;
+          for (const live of streams.values()) {
+            try { live.ctrl.abort(); } catch {}
+          }
+          streams.clear();
+          cancelApproval();
           localStorage.removeItem(CFG.storeKey);
           location.reload();
         });
@@ -3594,70 +3625,6 @@ Never explain. Output only the JSON.`;
           updateModelLabel();
           closeSheet();
           toast("Model: " + b.dataset.id.replace(/:free$/, ""));
-        });
-      }
-    );
-  }
-
-  function sheetProjects() {
-    openSheet(
-      "Projects",
-      `<div class="field"><label>Name</label><input type="text" id="pName" placeholder="my-project"></div>
-       <div class="field"><label>Standing instructions</label><textarea id="pInstr" placeholder="Always answer in Spanish. Prefer short examples."></textarea></div>
-       <div class="btnrow"><button class="btn" id="pSave">Save project</button></div>
-       <div class="list-pick">${S.projects
-         .map((p) => `<button data-edit="${p.id}"><span class="m"><b>${esc(p.name)}</b><small>${esc((p.instructions || "").slice(0, 80))}</small></span></button>`)
-         .join("")}</div>`,
-      (root) => {
-        on($("#pSave"), "click", () => {
-          const name = $("#pName").value.trim();
-          if (!name) return;
-          S.projects.push({ id: uid(), name, instructions: $("#pInstr").value.trim(), created: Date.now() });
-          save();
-          closeSheet();
-          renderAll();
-          toast("Project created");
-        });
-        on(root, "click", (e) => {
-          const b = e.target.closest("button[data-edit]");
-          if (!b) return;
-          const p = S.projects.find((x) => x.id === b.dataset.edit);
-          if (!p) return;
-          closeSheet();
-          setTimeout(() => editProject(p), 120);
-        });
-      }
-    );
-  }
-
-  function editProject(p) {
-    openSheet(
-      "Edit project",
-      `<div class="field"><label>Name</label><input type="text" id="pName" value="${esc(p.name)}"></div>
-       <div class="field"><label>Standing instructions</label><textarea id="pInstr">${esc(p.instructions || "")}</textarea></div>
-       <div class="field"><label>Attach to current chat</label>
-         <div class="seg" id="segAttach">
-           <button data-v="" class="${!activeChat()?.project ? "on" : ""}">None</button>
-           <button data-v="${p.id}" class="${activeChat()?.project === p.id ? "on" : ""}">This chat</button>
-         </div>
-       </div>
-       <div class="btnrow"><button class="btn" id="pSave">Save</button></div>`,
-      (root) => {
-        on($("#segAttach"), "click", (e) => {
-          const b = e.target.closest("button[data-v]");
-          if (!b) return;
-          const c = activeChat();
-          if (c) c.project = b.dataset.v || null;
-          save();
-          $$("#segAttach button").forEach((x) => x.classList.toggle("on", x === b));
-          toast("Chat linked to project");
-        });
-        on($("#pSave"), "click", () => {
-          p.name = $("#pName").value.trim() || p.name;
-          p.instructions = $("#pInstr").value.trim();
-          save();
-          closeSheet();
-          renderAll();
         });
       }
     );
@@ -3856,7 +3823,6 @@ Rules:
 - Never invent a deadline. If the user gave no time for a reminder, ask when instead of guessing.
 - When the user asks for several things in one message, do all of them: answer the main request fully and well, and set any reminder task in the same reply. Add one short closing line about the task and its deadline — never let the tool call interrupt or replace the answer.
 - Never print the block, never repeat the JSON, and never mention the tasks block itself.`;
-
 
   /* ---------------------------------------------------------
      the assistant's HTML artifact capability — it can create
@@ -4817,23 +4783,6 @@ Before generating the payload, design the document for its audience and purpose:
     );
   }
 
-  function sheetMemory() {
-    openSheet(
-      "Memory",
-      `<div class="field"><label>Facts worth remembering</label>
-         <textarea id="memBox" placeholder="Prefers concise answers. Works in TypeScript. Timezone UTC+5:30.">${esc(S.settings.memory)}</textarea></div>
-       <p style="color:var(--faint);font-size:12px">Injected into the system prompt for every new message. Stored only in this browser.</p>
-       <div class="btnrow"><button class="btn" id="memSave">Save memory</button></div>`,
-      (root) =>
-        on($("#memSave"), "click", () => {
-          S.settings.memory = $("#memBox").value.trim();
-          save();
-          closeSheet();
-          toast("Memory saved");
-        })
-    );
-  }
-
   const SHORTCUT_GROUPS = [
     {
       title: "App & navigation",
@@ -5085,6 +5034,7 @@ Before generating the payload, design the document for its audience and purpose:
      15. settings application
      --------------------------------------------------------- */
   function applySettings() {
+    normalizeSettings(S.settings);
     const st = S.settings;
     const root = document.documentElement;
     const surface = SURFACES.find((s) => s.id === st.surface) || SURFACES[0];
@@ -5208,6 +5158,7 @@ Before generating the payload, design the document for its audience and purpose:
     style: "concise",
     files: {},
     seq: 0,
+    legacyMigrated: false,
   };
 
   function memLoad() {
@@ -5215,10 +5166,88 @@ Before generating the payload, design the document for its audience and purpose:
       const raw = localStorage.getItem(MEM_STORE);
       if (raw) {
         const d = JSON.parse(raw);
-        MEM = { ...MEM, ...d, files: d.files || {} };
+        if (d && typeof d === "object" && !Array.isArray(d)) {
+          MEM = {
+            ...MEM,
+            ...d,
+            files: d.files && typeof d.files === "object" && !Array.isArray(d.files) ? d.files : {},
+          };
+        }
       }
     } catch {}
-    for (const f of MEM_FILES) if (!MEM.files[f.id]) MEM.files[f.id] = { ...f, entries: [], updated: 0 };
+    const boolean = (v, fallback) => (typeof v === "boolean" ? v : fallback);
+    MEM.enabled = boolean(MEM.enabled, true);
+    MEM.auto = boolean(MEM.auto, true);
+    MEM.sensitive = boolean(MEM.sensitive, false);
+    MEM.legacyMigrated = boolean(MEM.legacyMigrated, false);
+    if (!MEM_STYLES[MEM.style]) MEM.style = "concise";
+    const seq = Number(MEM.seq);
+    MEM.seq = Number.isFinite(seq) ? Math.max(0, Math.floor(seq)) : 0;
+    const text = (v) => (typeof v === "string" ? v : String(v == null ? "" : v));
+    const num = (v, fallback) => {
+      const n = Number(v);
+      return Number.isFinite(n) ? n : fallback;
+    };
+    const files = MEM.files && typeof MEM.files === "object" && !Array.isArray(MEM.files) ? MEM.files : {};
+    for (const f of MEM_FILES) {
+      const cur = files[f.id] && typeof files[f.id] === "object" && !Array.isArray(files[f.id]) ? files[f.id] : {};
+      files[f.id] = {
+        ...f,
+        ...cur,
+        id: f.id,
+        path: f.path,
+        name: f.name,
+        cat: f.cat,
+        updated: num(cur.updated, 0),
+        entries: (Array.isArray(cur.entries) ? cur.entries : [])
+          .map((e) => {
+            if (!e || typeof e !== "object" || Array.isArray(e)) return null;
+            return {
+              ...e,
+              id: typeof e.id === "string" && e.id ? e.id : "m" + ++MEM.seq + "_" + Date.now().toString(36),
+              text: text(e.text).replace(/\s+/g, " ").slice(0, 400),
+              kind: text(e.kind || "note").slice(0, 40),
+              tags: Array.isArray(e.tags) ? e.tags.slice(0, 5).map(text) : [],
+              source: e.source === "manual" ? "manual" : "auto",
+              created: num(e.created, Date.now()),
+              updated: num(e.updated, Date.now()),
+              pinned: !!e.pinned,
+              hits: Math.max(0, num(e.hits, 0)),
+            };
+          })
+          .filter(Boolean)
+          .filter((e) => e.text.trim()),
+      };
+    }
+    MEM.files = files;
+    /* One-time import of the old single-textarea memory into the richer
+       per-file store. The legacy text is cleared so it is never injected
+       twice into the system prompt. */
+    if (!MEM.legacyMigrated) {
+      MEM.legacyMigrated = true;
+      const legacy = String(S.settings.memory || "").trim();
+      if (legacy) {
+        const key = legacy.toLowerCase().replace(/\s+/g, " ").trim();
+        const exists = MEM.files.user.entries.some((e) => e.text.toLowerCase().replace(/\s+/g, " ").trim() === key);
+        if (!exists) {
+          MEM.files.user.entries.push({
+            id: "m" + ++MEM.seq + "_" + Date.now().toString(36),
+            text: legacy.slice(0, 400),
+            kind: "note",
+            tags: ["legacy"],
+            source: "manual",
+            created: Date.now(),
+            updated: Date.now(),
+            pinned: false,
+            hits: 0,
+          });
+          MEM.files.user.updated = Date.now();
+        }
+        S.settings.memory = "";
+        save(true);
+      }
+    }
+    memSave();
   }
   function memSave() {
     try {
@@ -5555,7 +5584,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       <div id="mResults"></div>
       <p style="color:var(--faint);font-size:12px;padding:6px 2px 0">Stored in this browser only. Never uploaded, never synced. Clearing site data removes it permanently.</p>`;
 
-    openSheet("Memory", html, (root) => {
+    openSheet("Memory", html, () => {
       const sw = (id, key) =>
         on($(id), "click", () => {
           MEM[key] = !MEM[key];
@@ -5752,10 +5781,6 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       chats, memory and a code environment; code runs in a
       sandboxed isolate — here a Web Worker, entirely on device)
      --------------------------------------------------------- */
-  const DOC_PROTO = "doc";
-  const FILE_PROTO = "files";
-
-
 
   function extractOps(text) {
     const out = { memory: [], clean: text };
@@ -5785,6 +5810,18 @@ Rules: only save personal, durable facts about the user — never secrets, crede
   }
 
   /* ---------- project helpers ---------- */
+  function langOf(name) {
+    const ext = String(name || "").split(".").pop().toLowerCase();
+    const map = {
+      js: "javascript", mjs: "javascript", cjs: "javascript", jsx: "javascript",
+      ts: "typescript", tsx: "typescript",
+      py: "python", sh: "sh", bash: "sh", zsh: "sh",
+      html: "html", htm: "html", css: "css", xml: "xml", svg: "xml",
+      json: "json", md: "markdown", markdown: "markdown",
+      yml: "yaml", yaml: "yaml", csv: "csv", sql: "sql",
+    };
+    return map[ext] || "text";
+  }
   const projById = (id) => S.projects.find((p) => p.id === id) || null;
   function ensureProject() {
     const chat = activeChat();
@@ -6394,7 +6431,6 @@ Rules: only save personal, durable facts about the user — never secrets, crede
   function pdfCardHtml(m) {
     const pdf = m && m.pdf;
     if (!pdf || !pdf.filename) return "";
-    const data = pdf.data && typeof pdf.data === "object" ? pdf.data : {};
     const kb = Number(pdf.size) > 0 ? Math.max(1, Math.round(Number(pdf.size) / 1024)) + " KB" : "";
     const templateName = typeof pdfTemplateName === "function" ? pdfTemplateName(pdf.template || "form") : "PDF Form";
     return (
@@ -6436,6 +6472,14 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     const design = normalizePptxDesign((pptx && pptx.design) || {});
     const has = (v) => v != null && String(v).trim() !== "";
     const val = (v) => esc(v == null ? "" : String(v));
+    /* font names go into an inline style attribute: only plain family names
+       are accepted, never quotes, semicolons or url() payloads */
+    const safeFont = (v) => {
+      const name = String(v == null ? "" : v).trim();
+      return /^[A-Za-z][A-Za-z0-9 ,.'-]{0,48}$/.test(name) ? esc(name) : "";
+    };
+    const fontBody = safeFont(design.fontBody);
+    const fontTitle = safeFont(design.fontTitle);
     /* one point on the sheet: the sheet is 13.333in = 960pt wide and its
        width is 100 container units, so pt -> cqw is a fixed ratio */
     const pt = (size) => `font-size:max(6px,${((Number(size) || 14) * 100 / 960).toFixed(3)}cqw)`;
@@ -6464,8 +6508,8 @@ Rules: only save personal, durable facts about the user — never secrets, crede
         const bc = /^[\da-f]{6}$/i.test(String(design.textColor || "")) ? design.textColor : "333333";
         const ac = /^[\da-f]{6}$/i.test(String(design.accent || "")) ? design.accent : "E94560";
         return (
-          `<div class="ps-slide" data-ps="${i + 1}" style="background:#${bg}${design.fontBody ? ";font-family:" + val(design.fontBody) : ""}">` +
-          `<div class="ps-title" style="color:#${tc}${design.fontTitle ? ";font-family:" + val(design.fontTitle) : ""};${pt(s.titleSize || design.titleSize || 28)}">${val(shownTitle)}</div>` +
+          `<div class="ps-slide" data-ps="${i + 1}" style="background:#${bg}${fontBody ? ";font-family:" + fontBody : ""}">` +
+          `<div class="ps-title" style="color:#${tc}${fontTitle ? ";font-family:" + fontTitle : ""};${pt(s.titleSize || design.titleSize || 28)}">${val(shownTitle)}</div>` +
           `<div class="ps-accent" style="background:#${ac}"></div>` +
           (has(shownBody) ? `<div class="ps-body" style="color:#${bc};${pt(s.bodySize || design.bodySize || 15)}">${lines(shownBody)}</div>` : "") +
           (design.footer ? `<div class="ps-foot">${val(design.footer)}</div>` : "") +
@@ -6880,7 +6924,6 @@ Rules: only save personal, durable facts about the user — never secrets, crede
   function openPptxPreview(saved) {
     if (!saved || !saved.filename) return;
     try {
-      currentPptx = { ...saved };
       currentDoc = null;
       currentArtifact = null;
       const slides = Array.isArray(saved.slides) ? saved.slides : [];
@@ -6999,10 +7042,6 @@ Rules: only save personal, durable facts about the user — never secrets, crede
      --------------------------------------------------------- */
 
   /* the last thing the user actually said */
-  function lastUserTextOf(chat) {
-    const m = chat && [...chat.msgs].reverse().find((x) => x.role === "user" && x.content);
-    return m ? String(m.content) : "";
-  }
 
   function userWantsDocument() {
     return false;
@@ -7027,7 +7066,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
   }
 
   /* the extra line this turn's system prompt gets when a file was asked for */
-  function documentRequestNote(chat) {
+  function documentRequestNote() {
     return (
       "For each user message, choose the deliverable format from the user's explicit request and intent: .pdf means use the PDF tool and template catalog only; .docx or 'Word document' means use the Word document tool and Word catalog only; an unspecified file request lets you decide based on purpose. Never route a PDF request through the Word document tool. If the user asks for ordinary conversation, explanation, comparison, rewriting, or code without requesting a file, answer normally without a file tool block. " +
       "Use this skill-level judgment every turn. When you decide that a document is appropriate, complete planning and creation in one reply with exactly one document tool block. Keep the brief plan visible and let the application render the preview and summary."
@@ -7050,6 +7089,10 @@ Rules: only save personal, durable facts about the user — never secrets, crede
      when the answer is turned into a file */
   const MANUAL_WORD_RE =
     /\bfile\s*>\s*save\b|\bsteps? to save\b|\b(copy|paste)\b[\s\S]{0,70}\b(word|document|docx)\b|\bopen\s+(microsoft\s+)?word\b|\bsave\s+(it|this|the)\s+as\b[\s\S]{0,60}\b(word|\.docx)|\bformatted for (microsoft\s+)?word\b|\bcopy the (text|table|content|above)\b/i;
+
+  /* words that mean the answer should become an invoice-like document.
+     The capture group becomes the document title (Invoice, Receipt, ...). */
+  const DOC_FILE_WORDS = /\b(invoice|receipt|quotation|quote|estimate|bill|statement|pro\s+forma|credit\s+note)\b/i;
 
   /* ---------- markdown table ---------- */
   function parseMdTable(md) {
@@ -7242,7 +7285,6 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     return { template: "document", filename, data };
   }
 
-
   /* ---------- on-device code execution (sandboxed worker) ---------- */
 
   /* ---------------------------------------------------------
@@ -7417,35 +7459,6 @@ Rules: only save personal, durable facts about the user — never secrets, crede
   }
 
   /* ---------- direct PDF (no library, no print dialog) ---------- */
-  const PDF_SAFE = { "—": "-", "–": "-", "‘": "'", "’": "'", "“": '"', "”": '"', "…": "...", "•": "*", " ": " " };
-  function pdfEscape(s) {
-    return String(s)
-      .replace(/[—–‘’“”…• ]/g, (c) => PDF_SAFE[c] || "?")
-      .replace(/[^\x20-\x7e]/g, "?")
-      .replace(/\\/g, "\\\\")
-      .replace(/\(/g, "\\(")
-      .replace(/\)/g, "\\)");
-  }
-  function wrapText(text, width) {
-    const out = [];
-    for (const raw of String(text).split("\n")) {
-      if (!raw.trim()) {
-        out.push("");
-        continue;
-      }
-      let line = "";
-      for (const word of raw.split(/\s+/)) {
-        if (!line) line = word;
-        else if ((line + " " + word).length <= width) line += " " + word;
-        else {
-          out.push(line);
-          line = word;
-        }
-      }
-      if (line) out.push(line);
-    }
-    return out;
-  }
   /* ---------- the editable document editor ---------- */
   /* ---------------------------------------------------------
      19c. DOCUMENT FORMATS  (mirrors the APK: pdf, docx, xlsx,
@@ -7689,6 +7702,29 @@ Rules: only save personal, durable facts about the user — never secrets, crede
   }
 
   function wire() {
+    /* Sheet bodies are replaced whenever a sheet opens. Wire collapsible
+       lists once at document level so Appearance and the shortcut guide
+       always respond to click, Enter and Space, even after a re-render. */
+    const toggleCollapsible = (head) => {
+      const selector = head.getAttribute("data-collapse");
+      const list = selector && $(selector);
+      if (!list) return;
+      const open = list.hidden;
+      list.hidden = !open;
+      head.setAttribute("aria-expanded", String(open));
+      head.classList.toggle("open", open);
+    };
+    on(document, "click", (e) => {
+      const head = e.target && e.target.closest ? e.target.closest(".collapsible[data-collapse]") : null;
+      if (head) toggleCollapsible(head);
+    });
+    on(document, "keydown", (e) => {
+      if (e.key !== "Enter" && e.key !== " " && e.key !== "Spacebar") return;
+      const head = e.target && e.target.closest ? e.target.closest(".collapsible[data-collapse]") : null;
+      if (!head) return;
+      e.preventDefault();
+      toggleCollapsible(head);
+    });
     /* a background tab throttles timers -> re-check deadlines when the user
        comes back, so a reminder is never silently missed */
     on(document, "visibilitychange", () => {
@@ -8249,7 +8285,6 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     loadDocCatalog();
     // the premium PDF template catalog: AI can select by intent, category, theme, and palette
     loadPdfCatalog();
-
 
     // PWA share target: prefill the composer with shared text
     try {

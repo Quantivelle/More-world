@@ -11,7 +11,7 @@
  * slide with a small professional gap on all four sides.
  */
 
-const PPTX_CDN = "https://cdn.jsdelivr.net/npm/@bapunhansdah/pptxgenjs/dist/pptxgen.bundle.js";
+const PPTX_CDN = "https://cdn.jsdelivr.net/npm/@bapunhansdah/pptxgenjs@1.1.3/dist/pptxgen.bundle.js";
 
 let pptxLibPromise = null;
 
