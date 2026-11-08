@@ -130,8 +130,6 @@ const PUBLIC_FILES = new Set([
   "docx.js",
   /* the PDF tool: the module that fills the form template */
   "pdf.js",
-  /* the slide-deck tool: the module that builds the .pptx */
-  "pptx.js",
 ]);
 /* templates/<id>.docx and templates/catalog.json — the design catalog the
    app renders from and the model reads from. Lowercase names only, exactly
@@ -892,9 +890,8 @@ async function chat(req, res) {
         if ((!hasCalls && !cutOff) || round >= 12) break;
         round++;
         if (!hasCalls) {
-          /* the model hit its output limit mid-answer - a 40-slide deck can.
-             The answer stream stays open, so the continuation is streamed
-             into the same reply and the client joins the parts seamlessly. */
+          /* Continue a response that hit its output limit, streaming the rest
+             into the same reply so the client can join the parts seamlessly. */
           const assistantTurn = { role: "assistant", content: current.assistantText };
           if (current.reasoningDetails && current.reasoningDetails.length) {
             assistantTurn.reasoning_details = current.reasoningDetails;

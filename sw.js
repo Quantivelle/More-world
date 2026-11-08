@@ -11,7 +11,6 @@ const ASSETS = [
   "./icon.svg",
   "./docx.js",
   "./pdf.js",
-  "./pptx.js",
   "./templates/catalog.json",
   "./templates/pdf_catalog.json",
 ];

@@ -31,7 +31,7 @@ Two function tools are provided in the request when the Web switch (Settings) is
 
 ## Research + Deliverables
 
-When one request asks for research and then deliverables (a Word document, a PDF, a PowerPoint, HTML artifacts), treat it as one pipeline: run `web_search` first, read the results, then create every deliverable from that real material — never from memory alone. Put the real source URLs into the content where the user asked for references or citations, and keep the deliverables consistent with what the sources actually say.
+When one request asks for research and then deliverables (a Word document, a PDF, or an HTML artifact), treat it as one pipeline: run `web_search` first, read the results, then create every deliverable from that real material — never from memory alone. Put the real source URLs into the content where the user asked for references or citations, and keep the deliverables consistent with what the sources actually say.
 
 ## Tool Contract
 
