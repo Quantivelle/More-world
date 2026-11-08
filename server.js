@@ -130,11 +130,15 @@ const PUBLIC_FILES = new Set([
   "docx.js",
   /* the PDF tool: the module that fills the form template */
   "pdf.js",
+  /* the slide-deck tool: the module that builds a designed deck */
+  "pptx.js",
+  /* the PowerPoint template tool: fills an existing .pptx in the browser */
+  "js/ppt.js",
 ]);
 /* templates/<id>.docx and templates/catalog.json — the design catalog the
    app renders from and the model reads from. Lowercase names only, exactly
    like the ids in catalog.json. */
-const TEMPLATE_FILE_RE = /^templates\/[a-z0-9][a-z0-9_-]*(?:\.docx|\.pdf|\.json)$/;
+const TEMPLATE_FILE_RE = /^templates\/[a-z0-9][a-z0-9_-]*(?:\.docx|\.pdf|\.pptx|\.json)$/;
 
 /* keep a resolved path inside the project root — the static server must
    never read outside it, whatever the request looks like */
