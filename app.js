@@ -2111,7 +2111,10 @@ Never explain. Output only the JSON.`;
             reasoning: S.settings.think ? "on" : "off",
             // the server gives the model the web_search tool and the model
             // decides by itself whether it needs it
-            web: !!S.settings.web,
+            /* a continuation already carries the search results in its
+               context: letting it reach for the web again is how a turn
+               turns into a search loop */
+            web: !!S.settings.web && continuationRound === 1,
             webQuery: lastUserQuery(chat),
             lastTurnSearched: chat.prevTurnSearched === true,
             chatId: chat.id || "",
@@ -4229,7 +4232,8 @@ __PPT_CATALOG__
 
   function pptTemplateName(id) {
     const entry = pptTemplateEntry(id);
-    return (entry && entry.name) || id === "pitch-deck" ? "Pitch Deck" : String(id || "Presentation");
+    if (entry && entry.name) return entry.name;
+    return id === "pitch-deck" ? "Pitch Deck" : String(id || "Presentation");
   }
 
   async function loadPptCatalog() {
@@ -6746,7 +6750,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       (pptx.previewOnly ? "" : `<button type="button" class="btn" data-pptx-dl>Download</button>`) +
       `</figcaption>` +
       `<div class="doc-sheet pptx-sheet-preview" data-pptx-open title="Click to see the whole deck">` +
-      pptxPreviewHtml(pptx, 1) +
+      pptxCardPreviewHtml(pptx, 1) +
       (count > 1 ? `<div class="ps-more">+ ${count - 1} more slide${count === 2 ? "" : "s"}</div>` : "") +
       `</div>` +
       `</figure>` +
@@ -7351,8 +7355,20 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     return built;
   }
 
+  /* One click saves one file. A repeated event for the same deck — the
+     browser firing the click twice, a card re-rendered under the pointer —
+     must never reach the disk twice, so a deck that is already being saved
+     is skipped instead of saved again. */
+  const pptxSaving = new Set();
+
   async function downloadPptx(saved) {
     if (!saved || !saved.filename) return toast("That presentation is no longer available");
+    const key = saved.filename;
+    if (pptxSaving.has(key)) {
+      console.warn("[pptx] duplicate download ignored for", key);
+      return;
+    }
+    pptxSaving.add(key);
     try {
       const { downloadBlob } = await import("./docx.js");
       let blob = saved.blob && saved.blob.size ? saved.blob : null;
@@ -7367,26 +7383,85 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     } catch (e) {
       console.warn("[pptx]", (e && e.message) || e);
       toast("Couldn't build the slide deck — " + ((e && e.message) || e));
+    } finally {
+      /* a short pause after the save, so the same file can still be saved
+         again on purpose but a repeated event cannot */
+      setTimeout(() => pptxSaving.delete(key), 1000);
     }
+  }
+
+  /* The plainest way to show a deck: one card per slide with the words the
+     model wrote. It is only used when the sheet renderer cannot draw it, and
+     it is never allowed to raise — a deck that exists is always shown. */
+  function pptSlidesFallbackHtml(pptx, limit) {
+    try {
+      const all = pptx && pptx.plan && Array.isArray(pptx.plan.slides)
+        ? pptx.plan.slides.slice().sort((a, b) => Number(a.index) - Number(b.index))
+        : [];
+      const slides = typeof limit === "number" && limit > 0 ? all.slice(0, limit) : all;
+      return slides
+        .map((slide, i) => {
+          const fields = (slide && slide.fields && typeof slide.fields === "object") ? slide.fields : {};
+          const title = fields.heading || fields.title || fields.section_title || fields.quote || "Slide " + (i + 1);
+          const body = Object.keys(fields)
+            .filter((k) => !/^(heading|title|section_title|quote|index)$/.test(k))
+            .filter((k) => fields[k] != null && String(fields[k]).trim())
+            .map((k) => `<div class="ps-line">${esc(String(fields[k]))}</div>`)
+            .join("");
+          return (
+            `<div class="ps-slide" data-ps="${i + 1}">` +
+            `<div class="ps-title">${esc(String(title))}</div>` +
+            (body ? `<div class="ps-body">${body}</div>` : "") +
+            `</div>`
+          );
+        })
+        .join("");
+    } catch (e) {
+      console.warn("[pptx-preview-fallback]", (e && e.message) || e);
+      return "";
+    }
+  }
+
+  /* the card draws the first slide; a deck it cannot draw is still shown as
+     a plain list, so a rendering problem never breaks the whole answer */
+  function pptxCardPreviewHtml(pptx, limit) {
+    try {
+      const html = pptxPreviewHtml(pptx, limit);
+      if (String(html).trim()) return html;
+    } catch (e) {
+      console.warn("[pptx-card]", (e && e.message) || e);
+    }
+    return pptSlidesFallbackHtml(pptx, limit);
   }
 
   function openPptxPreview(saved) {
     if (!saved || !saved.filename) return;
+    const setText = (sel, value) => { const el = $(sel); if (el) el.textContent = value; };
     try {
       currentPptx = { ...saved };
       currentDoc = null;
       currentArtifact = null;
       const slides = Array.isArray(saved.slides) ? saved.slides : [];
       const count = saved.plan && Array.isArray(saved.plan.slides) ? saved.plan.slides.length : slides.length;
-      $("#apName").textContent = saved.filename;
-      $("#apMeta").textContent = "PowerPoint deck · " + count + " slide" + (count === 1 ? "" : "s") +
-        (saved.template ? " · " + pptTemplateName(saved.template) : "");
-      $("#apBody").innerHTML = `<div class="doc-sheet doc-full pptx-full-preview">${pptxPreviewHtml(saved)}</div>`;
-      $("#btnApPrev").hidden = true;
-      $("#btnApNext").hidden = true;
-      $("#btnApCopy").hidden = true;
-      $("#artifactPane").hidden = false;
-      $("#app").classList.add("has-artifact");
+      setText("#apName", saved.filename);
+      setText("#apMeta", "PowerPoint deck · " + count + " slide" + (count === 1 ? "" : "s") +
+        (saved.template ? " · " + pptTemplateName(saved.template) : ""));
+      /* the deck is what the user asked to see: a sheet that fails to draw
+         falls back to the plain list instead of an error message */
+      let html = "";
+      try {
+        html = pptxPreviewHtml(saved);
+      } catch (e) {
+        console.warn("[pptx-preview]", (e && e.message) || e);
+      }
+      if (!String(html).trim()) html = pptSlidesFallbackHtml(saved);
+      const body = $("#apBody");
+      if (body) body.innerHTML = `<div class="doc-sheet doc-full pptx-full-preview">${html}</div>`;
+      ["#btnApPrev", "#btnApNext", "#btnApCopy"].forEach((sel) => { const el = $(sel); if (el) el.hidden = true; });
+      const pane = $("#artifactPane");
+      if (pane) pane.hidden = false;
+      const app = $("#app");
+      if (app) app.classList.add("has-artifact");
     } catch (e) {
       console.warn("[pptx-preview]", (e && e.message) || e);
       toast("Couldn't preview the presentation — " + ((e && e.message) || e));
