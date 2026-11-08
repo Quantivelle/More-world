@@ -727,6 +727,7 @@
     pptxerror: { state: "error", text: "The slide deck could not be built", sound: null },
     docerror: { state: "error", text: "The document could not be built", sound: null },
     docskip: { state: "error", text: "No file was built for this reply", sound: null },
+    truncated: { state: "error", text: "The answer is incomplete", sound: null },
     thinking: { state: "thinking", text: "Claude is thinking", sound: "processing" },
     decide: { state: "thinking", text: "Working out whether the web is needed", sound: null },
     searching: { state: "searching", text: "Searching the web…", sound: "processing" },
@@ -760,6 +761,7 @@
     pptxerror: "i-x",
     docerror: "i-x",
     docskip: "i-file",
+    truncated: "i-x",
     done: "i-check",
     reconnecting: "i-refresh",
     reconnected: "i-check",
@@ -871,6 +873,14 @@
         "The tool module (js/ppt.js), the template, or the generator could not be reached — the app may be offline, or the server may be running an older copy of the app.",
         "Nothing was uploaded: the file is always built on this device.",
         "Restart the app server (stop it and run `node server.js` again), reload the page once with Ctrl+Shift+R, then ask again.",
+      ],
+    },
+    truncated: {
+      info: "The model stopped before the work was finished.",
+      lines: [
+        "The app asked it to carry on from the exact point it stopped, more than once.",
+        "It added no new content, so the reply you see is what it managed to produce.",
+        "Send the message again, split the task into smaller parts, or pick a different model in Settings.",
       ],
     },
     docskip: {
@@ -1786,6 +1796,59 @@ Never explain. Output only the JSON.`;
     }
   }
 
+  /* ---------------------------------------------------------
+     is the work actually finished?
+     finish_reason alone is not enough: a provider reports "stop"
+     for a payload cut in half, a deck that only got some of its
+     slides, or an answer that ends inside a code block. The app
+     looks at what it has, so a long task only stops when the
+     work itself is complete.
+     Returns "" when the answer is finished, otherwise why not.
+     --------------------------------------------------------- */
+  function unfinishedWork(text) {
+    const s = String(text || "");
+    if (!s.trim()) return "";
+    /* an odd number of fences means a block was opened and never closed */
+    const fences = (s.match(/```/g) || []).length;
+    if (fences % 2 !== 0) return "a code or file block was left open";
+    /* a deck that is missing slides of the template it chose */
+    try {
+      if (typeof extractPptOps === "function" && typeof pptBuildPlan === "function") {
+        const ops = extractPptOps(s).ops;
+        const plan = ops.length ? pptBuildPlan(ops[ops.length - 1]) : null;
+        const entry = plan && typeof pptTemplateEntry === "function" ? pptTemplateEntry(plan.key) : null;
+        const want = entry && Array.isArray(entry.slides) ? entry.slides.length : 0;
+        if (want && plan.slides.length < want) return plan.slides.length + " of " + want + " slides written";
+      }
+    } catch {}
+    return "";
+  }
+
+  /* what to say to a model that has to carry on: name what is still open,
+     and never let it restart, apologise or write a second plan */
+  function continuationNudge(reason) {
+    if (reason && /slides written$/.test(reason)) {
+      return (
+        "The deck is not finished: only " + reason +
+        ". Emit the whole deck again in ONE ```pptx payload, with every slide of that template in order, " +
+        "keeping the slides already written and adding the missing ones. " +
+        "Do not write a plan, do not apologise, and do not emit a second deck."
+      );
+    }
+    if (reason) {
+      return (
+        "The reply was cut off — " + reason +
+        ". Continue from exactly the final character: the same block, list or file payload, the same structure, " +
+        "topic, tone and filename intent. Do not repeat or rewrite what is already written, do not apologise, " +
+        "do not start a second block or a new plan, and close the block only when the content is complete."
+      );
+    }
+    return (
+      "Continue the reply from exactly the final character. Keep the same structure, topic, tone and filename intent. " +
+      "Do not repeat, restart, summarize or rewrite earlier content, and do not add a new plan or a second block."
+    );
+  }
+
   async function stream(chat, opts = {}) {
     const models = S.models;
     const model = opts.model || S.settings.model || (models[0] && models[0].id);
@@ -2020,10 +2083,19 @@ Never explain. Output only the JSON.`;
        the real document lands */
     docTurn = !!docTurn;
     try {
+      /* Every continuation resends the original request plus everything
+         written so far. Re-sending the earlier continuations as well would
+         grow the request quadratically and a long task would die of its own
+         context, so the base is kept fixed. */
+      const baseMsgs = messages;
       let msgs = messages;
       let continuationRound = 0;
       let lastTruncatedLength = -1;
       let stalledTruncations = 0;
+      let shortDeckNudges = 0;
+      /* a long task keeps going until it is finished; this ceiling only
+         exists so a model that never finishes cannot run forever */
+      const maxContinuations = 60;
       for (;;) {
         continuationRound++;
         const res = await fetch("/api/chat", {
@@ -2274,9 +2346,18 @@ Never explain. Output only the JSON.`;
             } catch {}
           }
         }
-        // The only stop condition is completion or no new output. Provider
-        // truncation is a continuation signal, not an app page limit.
-        if (finishReason !== "length" || !acc) {
+        /* Stop only when the work is finished: the provider ended the reply
+           naturally AND the answer itself holds nothing half-written. A
+           truncated stream, an open fence and a half-filled deck are all
+           continuation signals, never a reason to abandon the task. */
+        let why = unfinishedWork(acc);
+        /* a deck may be deliberately shorter than its template, so that is
+           asked for once and then accepted as finished */
+        if (why && /slides written$/.test(why)) {
+          if (shortDeckNudges >= 1) why = "";
+          else shortDeckNudges += 1;
+        }
+        if ((finishReason !== "length" && !why) || !acc) {
           if (!sawDone && acc && finishReason !== "length") {
             console.warn("[stream] ended without [DONE], kept", acc.length, "chars");
           }
@@ -2289,22 +2370,23 @@ Never explain. Output only the JSON.`;
           lastTruncatedLength = truncatedLength;
           stalledTruncations = 0;
         }
-        if (stalledTruncations >= 2) {
-          setStatusFor(chat, "error", "The provider stopped without adding new content; keeping the complete section generated so far.");
+        if (stalledTruncations >= 3) {
+          setStatusFor(chat, "truncated", "The model stopped adding new content — keeping the work completed so far.");
+          break;
+        }
+        if (continuationRound >= maxContinuations) {
+          setStatusFor(chat, "truncated", "Stopped after " + maxContinuations + " continuations — the task is still unfinished.");
           break;
         }
         setStatusFor(
           chat,
           "writing",
-          "The answer was cut off — continuing where it stopped (" + continuationRound + " continuation" + (continuationRound === 1 ? "" : "s") + ")."
+          (why ? "Still working — " + why + ". " : "The answer was cut off — ") +
+            "continuing where it stopped (continuation " + continuationRound + ")."
         );
-        msgs = msgs.concat([
+        msgs = baseMsgs.concat([
           { role: "assistant", content: acc },
-          {
-            role: "user",
-            content:
-              "Continue this generated document or PDF from exactly the final character. Keep the same document structure, topic, tone, and filename intent. Do not repeat, restart, summarize, or rewrite earlier content. For a tool-fence payload that is still open, continue the same payload and close it only when the requested content is complete. Do not add a new plan or a second document/PDF block.",
-          },
+          { role: "user", content: continuationNudge(why) },
         ]);
       }
     } catch (e) {
@@ -2462,7 +2544,8 @@ Never explain. Output only the JSON.`;
           "done",
           "Answer ready — " + readyPptx.filename + " was generated. Preview it on the card below, or press Download to save it."
         );
-      } else if (!failed && !readyDoc && !readyPdf && !readyPptx && acc && lastKind !== "stopped" && lastKind !== "error" && lastKind !== "docerror" && lastKind !== "pdferror" && lastKind !== "pptxerror" && lastKind !== "docskip") {
+        /* an answer the model never finished is never reported as complete */
+      } else if (!failed && !readyDoc && !readyPdf && !readyPptx && acc && lastKind !== "stopped" && lastKind !== "error" && lastKind !== "docerror" && lastKind !== "pdferror" && lastKind !== "pptxerror" && lastKind !== "truncated" && lastKind !== "docskip") {
         const chars = acc.length;
         const words = acc.trim() ? acc.trim().split(/\s+/).length : 0;
         setStatusFor(chat, "done", "The reply is complete — " + chars + " characters, " + words + " word" + (words === 1 ? "" : "s") + ".");

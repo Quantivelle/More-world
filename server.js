@@ -895,7 +895,9 @@ async function chat(req, res) {
         reapTextToolCalls(current);
         const hasCalls = current.toolCalls && current.toolCalls.length;
         const cutOff = current.finishReason === "length" && !!current.assistantText;
-        if ((!hasCalls && !cutOff) || round >= 12) break;
+        /* a long task keeps going: 12 rounds cut a long document or a full
+           deck short, and the client continues past it anyway */
+        if ((!hasCalls && !cutOff) || round >= 40) break;
         round++;
         if (!hasCalls) {
           /* Continue a response that hit its output limit, streaming the rest
@@ -911,7 +913,7 @@ async function chat(req, res) {
           const nudge = {
             role: "user",
             content:
-              "Continue your reply from exactly where it stopped. Output only the remaining continuation - no preamble, no repetition, no restart. If a code block or file payload was cut off, finish it.",
+              "Continue your reply from exactly where it stopped. Output only the remaining continuation - no preamble, no repetition, no restart, no apology. If a code block or file payload was cut off, finish it and close it only when the content is complete. If a deck or document is only partly written, keep going until every part asked for exists.",
           };
           messages.push(nudge);
           serverAdded.push(nudge);
