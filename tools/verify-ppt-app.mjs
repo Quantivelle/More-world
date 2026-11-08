@@ -33,7 +33,8 @@ try {
 
 /** Lift one top-level `function name(...) { ... }` out of app.js by braces. */
 function sliceFn(name) {
-  const start = source.indexOf("  function " + name);
+  let start = source.indexOf("  function " + name);
+  if (start < 0) start = source.indexOf("  async function " + name);
   if (start < 0) throw new Error("app.js no longer defines " + name + "() — update this verifier.");
   const open = source.indexOf("{", start);
   let depth = 0;
@@ -157,6 +158,73 @@ check("filename: as given", api.pptxFilename("My Deck.pptx", "pitch-deck"), "My-
 check("filename: derived from the template", api.pptxFilename("", "pitch-deck"), "pitch-deck.pptx");
 check("filename: path escaped", api.pptxFilename("../../etc/passwd", "x"), "..-etc-passwd.pptx");
 check("filename: dots only fall back", api.pptxFilename("..", "pitch-deck"), "pitch-deck.pptx");
+
+/* ---------- the module loader: a missing js/ppt.js must degrade, not throw ---------- */
+/* Node cannot resolve a browser-relative specifier, which is exactly the
+   failure a stale server produces — so the real function is exercised. */
+let filler;
+try {
+  filler = await new Function(`
+    ${sliceFn("loadPptFiller")}
+    return loadPptFiller();
+  `)();
+} catch (error) {
+  filler = null;
+  console.log("FAIL  loadPptFiller threw instead of degrading: " + error.message);
+  failures += 1;
+  checks += 1;
+}
+if (filler) {
+  checks += 1;
+  const ok = filler.fillPptTemplate === null && /could not be loaded/.test(filler.warning || "");
+  if (!ok) failures += 1;
+  console.log(`${ok ? "PASS" : "FAIL"}  loadPptFiller degrades to a warning`);
+  check("loadPptFiller tells the user what to do", /restart the app server/.test(filler.warning || ""), true);
+}
+
+/* ---------- the code fallback: the deck is still built ---------- */
+const captured = { slides: null };
+const inCodeSrc = sliceFn("buildPptxInCode").replace(
+  'await import("./pptx.js")',
+  'await globalThis.__pptGenerator()'
+);
+globalThis.__pptGenerator = async () => ({
+  generatePptx: async (data) => {
+    captured.slides = data.slides;
+    return { blob: new Blob(["pptx-bytes"], { type: "application/vnd.openxmlformats-officedocument.presentationml.presentation" }), slides: data.slides.length };
+  },
+});
+const buildInCode = new Function("PPT_TEMPLATES", `
+  ${sliceFn("pptxFilename")}
+  ${sliceFn("pptSlidesArray")}
+  ${sliceFn("pptTemplateKey")}
+  ${inCodeSrc}
+  return buildPptxInCode;
+`)({ "pitch-deck": "pitch-deck.pptx", "lesson-plan": "lesson-plan.pptx" });
+
+try {
+  const built = await buildInCode(
+    { filename: "acme.pptx" },
+    "pitch-deck",
+    [
+      { index: 0, fields: { title: "Acme Robotics", subtitle: "Seed round", date: "November 2026" } },
+      { index: 1, fields: { heading: "The problem", b1: "Manual audits", b2: "Quarterly counts", b3: "Costly scanners", b4: "No trust" } },
+    ],
+    "js/ppt.js could not be loaded"
+  );
+  check("fallback: builds a file", built.blob && built.blob.size > 0, true);
+  check("fallback: keeps the filename", built.filename, "acme.pptx");
+  check("fallback: marked as not from a template", built.fromTemplate, false);
+  check("fallback: explains itself", /js\/ppt\.js could not be loaded/.test(built.warnings[0] || ""), true);
+  check("fallback: one slide per plan slide", captured.slides.length, 2);
+  check("fallback: title comes from the heading", captured.slides[0].title, "Acme Robotics");
+  check("fallback: bullets become the body", /Manual audits/.test(captured.slides[1].body) && /No trust/.test(captured.slides[1].body), true);
+  check("fallback: subtitle is not repeated as a bullet", /Seed round/.test(captured.slides[0].body), false);
+} catch (error) {
+  checks += 1;
+  failures += 1;
+  console.log("FAIL  fallback build threw: " + error.message);
+}
 
 console.log(`\nchecks: ${checks}\nPASS: ${checks - failures}\nFAIL: ${failures}`);
 process.exit(failures ? 1 : 0);

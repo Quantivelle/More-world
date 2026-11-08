@@ -868,9 +868,9 @@
     pptxerror: {
       info: "The PowerPoint deck could not be built.",
       lines: [
-        "The template could not be loaded, or the content did not fit it — the app may be offline.",
+        "The tool module (js/ppt.js), the template, or the generator could not be reached — the app may be offline, or the server may be running an older copy of the app.",
         "Nothing was uploaded: the file is always built on this device.",
-        "The answer above is complete — ask again to retry, and name the template you want.",
+        "Restart the app server (stop it and run `node server.js` again), reload the page once with Ctrl+Shift+R, then ask again.",
       ],
     },
     docskip: {
@@ -7065,6 +7065,75 @@ Rules: only save personal, durable facts about the user — never secrets, crede
   /* one pptx call -> the chosen template, filled on this device.
      Nothing downloads here: the file waits on the card until the user
      presses Download. */
+  /* ---------------------------------------------------------
+     loading the PowerPoint filler
+     js/ppt.js is a separate module, so the deck tool stays out of
+     the app bundle. A server started before the file existed, or a
+     service worker holding an old entry, can refuse the first
+     request: it is retried with a cache-buster and then from the
+     site root. Nothing here guesses a different library — the same
+     pinned module is simply asked for again.
+     --------------------------------------------------------- */
+  async function loadPptFiller() {
+    const fresh = "?v=" + Date.now();
+    const attempts = ["./js/ppt.js", "./js/ppt.js" + fresh, "/js/ppt.js", "/js/ppt.js" + fresh];
+    let last = null;
+    for (const specifier of attempts) {
+      try {
+        const mod = await import(specifier);
+        if (mod && typeof mod.fillPptTemplate === "function") return { fillPptTemplate: mod.fillPptTemplate, warning: "" };
+        last = new Error("js/ppt.js did not export fillPptTemplate");
+      } catch (error) {
+        last = error;
+      }
+    }
+    return {
+      fillPptTemplate: null,
+      warning:
+        "the PowerPoint tool module (js/ppt.js) could not be loaded — restart the app server and reload the page (" +
+        ((last && last.message) || "unknown error") +
+        ")",
+    };
+  }
+
+  /* Last resort: the app's own deck generator. It cannot use the chosen
+     template, but it still hands the user a real .pptx, which is better
+     than failing a request they already made. The reason travels in the
+     warnings so the status line can say what happened. */
+  async function buildPptxInCode(op, key, slides, reason) {
+    const { generatePptx } = await import("./pptx.js");
+    const titleKeys = ["title", "heading", "section_title", "quote"];
+    const skip = new Set(titleKeys.concat(["author", "date", "subtitle", "contact", "left_head", "right_head", "col1", "col2", "col3"]));
+    const mapped = slides
+      .map((slide) => {
+        const fields = (slide && slide.fields) || {};
+        const title = titleKeys.map((k) => fields[k]).find((v) => v != null && String(v).trim() !== "") || "";
+        const body = Object.keys(fields)
+          .filter((k) => !skip.has(k))
+          .map((k) => String(fields[k]))
+          .filter((v) => String(v).trim())
+          .join("\n");
+        return { title: String(title), body };
+      })
+      .filter((slide) => slide.title || slide.body);
+    if (!mapped.length) throw new Error("the deck carried no slide content to fill");
+    const built = await generatePptx({ slides: mapped, design: {} });
+    const blob = built && built.blob;
+    if (!blob || !blob.size) throw new Error("the deck generator returned no file");
+    const warnings = [reason ? "built without the " + key + " template: " + reason : "built without a template"];
+    warnings.forEach((warning) => console.warn("[ppt]", warning));
+    return {
+      template: key,
+      filename: pptxFilename(op && op.filename, key),
+      plan: { template: PPT_TEMPLATES[key] || key + ".pptx", slides },
+      slideCount: mapped.length,
+      size: blob.size,
+      blob,
+      warnings,
+      fromTemplate: false,
+    };
+  }
+
   async function buildPptx(op) {
     const raw = Array.isArray(op && op.slides) ? op.slides : [];
 
@@ -7096,8 +7165,17 @@ Rules: only save personal, durable facts about the user — never secrets, crede
 
     if (!slides.length) throw new Error("the deck carried no slide content to fill");
 
-    const { fillPptTemplate } = await import("./js/ppt.js");
-    const result = await fillPptTemplate({ template: file, slides });
+    const { fillPptTemplate, warning } = await loadPptFiller();
+    if (!fillPptTemplate) return buildPptxInCode(op, key, slides, warning);
+
+    let result;
+    try {
+      result = await fillPptTemplate({ template: file, slides });
+    } catch (error) {
+      /* the template itself refused: the deck is still built, just not
+         from the design the model picked */
+      return buildPptxInCode(op, key, slides, (error && error.message) || String(error));
+    }
     (result.warnings || []).forEach((warning) => console.warn("[ppt]", warning));
 
     return {
@@ -7106,7 +7184,9 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       plan: { template: file, slides },
       slideCount: slides.length,
       size: result.blob.size,
+      blob: result.blob,
       warnings: result.warnings || [],
+      fromTemplate: true,
     };
   }
 
@@ -7120,6 +7200,10 @@ Rules: only save personal, durable facts about the user — never secrets, crede
           assistant.pptx = {
             template: pptx.template || "",
             filename: pptx.filename,
+            /* the finished file is kept so Download works even when the
+               template or the tool module is gone by then */
+            blob: pptx.blob || null,
+            fromTemplate: pptx.fromTemplate !== false,
             plan: pptx.plan || null,
             slideCount: pptx.slideCount || (Array.isArray(pptx.slides) ? pptx.slides.length : 0),
             slides: Array.isArray(pptx.slides) ? pptx.slides : [],
@@ -7147,7 +7231,8 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       let blob = saved.blob && saved.blob.size ? saved.blob : null;
       if (!blob) {
         if (!saved.plan) throw new Error("that deck no longer carries its content");
-        const { fillPptTemplate } = await import("./js/ppt.js");
+        const { fillPptTemplate, warning } = await loadPptFiller();
+        if (!fillPptTemplate) throw new Error(warning || "the PowerPoint tool module is unavailable");
         blob = (await fillPptTemplate(saved.plan)).blob;
       }
       await downloadBlob(blob, saved.filename);

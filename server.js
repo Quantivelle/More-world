@@ -139,6 +139,9 @@ const PUBLIC_FILES = new Set([
    app renders from and the model reads from. Lowercase names only, exactly
    like the ids in catalog.json. */
 const TEMPLATE_FILE_RE = /^templates\/[a-z0-9][a-z0-9_-]*(?:\.docx|\.pdf|\.pptx|\.json)$/;
+/* modules under js/ — a tool module must be served even if this list is ever
+   forgotten, so the folder is allowed as a whole */
+const JS_FILE_RE = /^js\/[a-z0-9][a-z0-9._-]*\.js$/;
 
 /* keep a resolved path inside the project root — the static server must
    never read outside it, whatever the request looks like */
@@ -159,6 +162,7 @@ function serveStatic(req, res, urlPath) {
   let file = "";
   if (PUBLIC_FILES.has(name)) file = path.join(ROOT, name);
   else if (TEMPLATE_FILE_RE.test(name)) file = path.join(ROOT, name);
+  else if (JS_FILE_RE.test(name)) file = path.join(ROOT, name);
   else return json(res, 404, { error: "not found" });
   const resolved = path.resolve(file);
   if (!isInside(ROOT, resolved)) return json(res, 403, { error: "forbidden" });
