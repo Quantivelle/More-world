@@ -17,6 +17,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const LOCAL_LIB = pathToFileURL(join(ROOT, "node_modules", "@office-open", "pptx", "dist", "index.mjs")).href;
+/* the first pinned host in js/ppt.js — swapped for the local install */
 const CDN_SPECIFIER = '"https://esm.sh/@office-open/pptx@0.15.1"';
 
 let source;
@@ -30,10 +31,20 @@ if (!source.includes(CDN_SPECIFIER)) {
   console.error("js/ppt.js no longer pins " + CDN_SPECIFIER + " — update this verifier to match.");
   process.exit(1);
 }
+/* every other pinned host is dropped too, so the run stays offline */
+if (/cdn\.jsdelivr\.net\/npm\/@office-open\/pptx@/.test(source) === false) {
+  console.error("js/ppt.js lost its fallback CDN — update this verifier to match.");
+  process.exit(1);
+}
 
 const shimDir = mkdtempSync(join(tmpdir(), "ppt-verify-"));
 const shimPath = join(shimDir, "ppt.local.mjs");
-writeFileSync(shimPath, source.replace(CDN_SPECIFIER, JSON.stringify(LOCAL_LIB)));
+writeFileSync(
+  shimPath,
+  source
+    .replace(CDN_SPECIFIER, JSON.stringify(LOCAL_LIB))
+    .replace(/"https:\/\/cdn\.jsdelivr\.net\/npm\/@office-open\/pptx@0\.15\.1\/\+esm"/, JSON.stringify(LOCAL_LIB))
+);
 
 /* the module fetches "./templates/<file>" — serve it from disk */
 globalThis.fetch = async (url) => {

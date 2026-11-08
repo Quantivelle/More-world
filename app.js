@@ -279,10 +279,12 @@
                 const storedContent = pptxStored.clean;
                 if (pptxStored.ops.length) {
                   const op = pptxStored.ops[0];
-                  const key = typeof pptTemplateKey === "function" ? pptTemplateKey(op.template || op.kind || "pitch-deck") : "pitch-deck";
+                  const key = typeof pptTemplateKey === "function" ? pptTemplateKey(op.template || op.kind || op.deck || "pitch-deck") : "pitch-deck";
+                  const restoredProse = String(storedContent || "").trim();
                   return {
                     ...message,
-                    content: String(storedContent || "").trim(),
+                    /* a deck-only message still says what it built after a reload */
+                    content: restoredProse || (typeof derivePptPlan === "function" ? derivePptPlan(op) : ""),
                     pptx: {
                       template: key,
                       filename: pptxFilename(op.filename, key),
@@ -720,7 +722,9 @@
     task: { state: "task", text: "Claude is setting up a task", sound: null },
     document: { state: "writing", text: "Creating your document", sound: null },
     pdf: { state: "writing", text: "Creating your PDF", sound: null },
+    pptx: { state: "writing", text: "Creating your PowerPoint deck", sound: null },
     pdferror: { state: "error", text: "The PDF could not be built", sound: null },
+    pptxerror: { state: "error", text: "The slide deck could not be built", sound: null },
     docerror: { state: "error", text: "The document could not be built", sound: null },
     docskip: { state: "error", text: "No file was built for this reply", sound: null },
     thinking: { state: "thinking", text: "Claude is thinking", sound: "processing" },
@@ -751,7 +755,9 @@
     saved: "i-check",
     document: "i-file",
     pdf: "i-file",
+    pptx: "i-file",
     pdferror: "i-x",
+    pptxerror: "i-x",
     docerror: "i-x",
     docskip: "i-file",
     done: "i-check",
@@ -847,6 +853,24 @@
         "Filled its tags with the values from the tool call.",
         "Assembled the file in the browser — nothing was uploaded.",
         "The card under the answer carries the Preview and the Download buttons.",
+      ],
+    },
+    pptx: {
+      info: "The PowerPoint deck is being built on this device.",
+      lines: [
+        "Your content and the chosen template are prepared in the background — none of it is shown in the chat.",
+        "Loaded the .pptx template that ships with this app.",
+        "Filled its placeholders with the values from the tool call, slide by slide.",
+        "Assembled the file in the browser — nothing was uploaded.",
+        "The card under the answer carries the Preview and the Download buttons.",
+      ],
+    },
+    pptxerror: {
+      info: "The PowerPoint deck could not be built.",
+      lines: [
+        "The template could not be loaded, or the content did not fit it — the app may be offline.",
+        "Nothing was uploaded: the file is always built on this device.",
+        "The answer above is complete — ask again to retry, and name the template you want.",
       ],
     },
     docskip: {
@@ -1561,6 +1585,9 @@
     // only when this turn's message really asks for a file
     const docNote = documentRequestNote(chat);
     if (docNote) parts.push(docNote);
+    // only when this turn's message really asks for a slide deck
+    const pptNote = pptRequestNote(chat);
+    if (pptNote) parts.push(pptNote);
     if (taskNote) {
       parts.push(
         taskNote +
@@ -1902,16 +1929,24 @@ Never explain. Output only the JSON.`;
         const lb = live.querySelector(".body");
         if (docTurn) {
           const plan = condenseDocumentPlan(visibleDocumentPlan(acc));
+          const pptParsed = typeof extractPptOps === "function" ? extractPptOps(acc).ops : [];
+          const pdfParsed = typeof extractPdfOps === "function" ? extractPdfOps(acc).ops : [];
           const parsed = extractDocOps(acc).ops;
-          const fallbackPlan = parsed.length
-          ? deriveDocumentPlan(parsed[0])
-          : "";
+          /* a deck that arrives with no prose still says what is being built,
+             instead of leaving the reply looking empty while it streams */
+          const fallbackPlan = pptParsed.length
+            ? derivePptPlan(pptParsed[0])
+            : parsed.length
+            ? deriveDocumentPlan(parsed[0])
+            : "";
           const visiblePlan = plan || fallbackPlan;
           if (lb) lb.innerHTML = visiblePlan ? md(visiblePlan) : "";
+          const pptDetected =
+            (typeof PPT_FENCE_RE !== "undefined" && PPT_FENCE_RE.test(acc)) || pptParsed.length > 0;
           const pdfDetected =
-            (typeof PDF_FENCE_RE !== "undefined" && PDF_FENCE_RE.test(acc)) ||
-            (typeof extractPdfOps === "function" && extractPdfOps(acc).ops.length > 0);
-          if (pdfDetected) showPdfCreating(assistant, live, chat);
+            (typeof PDF_FENCE_RE !== "undefined" && PDF_FENCE_RE.test(acc)) || pdfParsed.length > 0;
+          if (pptDetected) showPptxCreating(assistant, live, chat);
+          else if (pdfDetected) showPdfCreating(assistant, live, chat);
           else showDocCreating(assistant, live, chat);
         } else if (lb) {
           lb.innerHTML = md(slice);
@@ -2282,7 +2317,8 @@ Never explain. Output only the JSON.`;
             : e.message || String(e);
         const hasPendingToolPayload =
           DOC_FENCE_RE.test(acc) ||
-          (typeof PDF_FENCE_RE !== "undefined" && PDF_FENCE_RE.test(acc));
+          (typeof PDF_FENCE_RE !== "undefined" && PDF_FENCE_RE.test(acc)) ||
+          (typeof PPT_FENCE_RE !== "undefined" && PPT_FENCE_RE.test(acc));
         if (!hasPendingToolPayload) acc += (acc ? "\n\n" : "") + `⚠︎ ${msg}`;
         assistant.retryable = true;
         toast("Request failed");
@@ -2317,6 +2353,9 @@ Never explain. Output only the JSON.`;
             : { ops: [], clean: afterPdf };
           const { ops: docOps, clean: afterDoc, summary: documentSummary } = extractDocOps(afterPptx);
           let clean = afterDoc;
+
+          // a deck-only answer still shows what was built, never raw JSON
+          if (pptOps.length && !clean.trim()) clean = derivePptPlan(pptOps[0]);
 
           // Keep only a short plan from document turns; never expose internal
           // document-writing analysis or the payload as chat prose.
@@ -2381,7 +2420,7 @@ Never explain. Output only the JSON.`;
           // the PowerPoint deck: the chosen template is filled on this device
           let builtPptx = null;
           if (pptOps.length) {
-            if (typeof showDocCreating === "function") showDocCreating(assistant, null, chat);
+            if (typeof showPptxCreating === "function") showPptxCreating(assistant, null, chat);
             builtPptx = await runPptxOps(pptOps, chat, assistant, "");
           }
           if (!acc && (builtDoc || builtPdf || builtPptx)) acc = "";
@@ -2390,7 +2429,7 @@ Never explain. Output only the JSON.`;
         console.warn("[tool-ops]", (e && e.message) || e);
       }
 
-      if (!acc && reason && !(assistant.doc && assistant.doc.filename) && !(assistant.pdf && assistant.pdf.filename)) {
+      if (!acc && reason && !(assistant.doc && assistant.doc.filename) && !(assistant.pdf && assistant.pdf.filename) && !(assistant.pptx && assistant.pptx.filename)) {
         // Thinking output is never a substitute for the final answer. If an
         // Extended Thinking model stops without content, the turn reports that
         // instead of leaking its internal reasoning into the chat bubble.
@@ -2401,6 +2440,7 @@ Never explain. Output only the JSON.`;
       const lastKind = ((assistant.steps || []).slice(-1)[0] || {}).kind;
       const readyDoc = !failed && assistant.doc && assistant.doc.filename ? assistant.doc : null;
       const readyPdf = !failed && assistant.pdf && assistant.pdf.filename ? assistant.pdf : null;
+      const readyPptx = !failed && assistant.pptx && assistant.pptx.filename ? assistant.pptx : null;
       if (readyDoc) {
         setStatusFor(
           chat,
@@ -2413,7 +2453,13 @@ Never explain. Output only the JSON.`;
           "done",
           "Answer ready — " + readyPdf.filename + " was generated. Preview it on the card below, or press Download to save it."
         );
-      } else if (!failed && !readyDoc && !readyPdf && acc && lastKind !== "stopped" && lastKind !== "error" && lastKind !== "docerror" && lastKind !== "pdferror" && lastKind !== "docskip") {
+      } else if (readyPptx) {
+        setStatusFor(
+          chat,
+          "done",
+          "Answer ready — " + readyPptx.filename + " was generated. Preview it on the card below, or press Download to save it."
+        );
+      } else if (!failed && !readyDoc && !readyPdf && !readyPptx && acc && lastKind !== "stopped" && lastKind !== "error" && lastKind !== "docerror" && lastKind !== "pdferror" && lastKind !== "pptxerror" && lastKind !== "docskip") {
         const chars = acc.length;
         const words = acc.trim() ? acc.trim().split(/\s+/).length : 0;
         setStatusFor(chat, "done", "The reply is complete — " + chars + " characters, " + words + " word" + (words === 1 ? "" : "s") + ".");
@@ -3784,6 +3830,8 @@ Rules:
      --------------------------------------------------------- */
   const ARTIFACT_TOOL_DOC = `You can create interactive HTML artifacts (presentations, dashboards, calculators, games, documents, visualizations, etc.) that render directly in the chat.
 
+An artifact is an interactive page, never a file. When the user asks for a PowerPoint file — .pptx, PowerPoint, slides, a slide deck, a deck for a meeting — use the PowerPoint template tool instead, and never answer a request for a .pptx file with an HTML artifact, a Word document, a PDF, or hand-written instructions.
+
 To create an artifact, output a fenced code block with "html" as the language. The artifact will appear as an interactive card the user can open, expand, and use.
 
 \`\`\`html
@@ -4045,14 +4093,16 @@ __PPT_CATALOG__
 - Write finished, specific content — no placeholder text, no "lorem", no "content here", no repeated filler, no slide that restates the title.
 - Bullet lines are short: one idea each, under 14 words. Values on a stats slide are short numbers or amounts ("$4.2M", "31%", "2.1%").
 - Keep the deck's length to the template's own slide count. That is the design; do not ask for more slides.
-- filename ends in .pptx, contains no path, spaces become "-".
+- filename ends in .pptx, contains no path, spaces become "-". Omit it and the app names the file after the template.
+- "index" is optional: slides are read in the order you write them, so a deck with no indexes still lands on the right slides. Keep them in the template's own order.
 - Emit the block whenever a deck is the right answer, even for a short or casual request.
 
 === NEVER DO THIS ===
 - Never say you cannot create a PowerPoint file, and never send the user to PowerPoint, Keynote, Google Slides or another app to assemble it.
 - Never write "copy this into PowerPoint", "paste it into slides", "File > Save As", or any numbered steps to export by hand.
 - Never expose template-selection reasoning, chain-of-thought, or first-person debugging in chat; show only the short final plan.
-- Never answer with a Markdown table or a code block instead of the deck.`;
+- Never answer with a Markdown table or a code block instead of the deck.
+- Never answer a .pptx, PowerPoint, slide or deck request with an HTML artifact, a PDF, or a Word document — those are different tools for different requests.`;
 
   /* the catalog part of the instructions: every template with its slide map,
      rebuilt once templates/ppt_catalog.json has loaded */
@@ -4527,7 +4577,11 @@ __PPT_CATALOG__
   function visibleDocumentText(text) {
     // tool-call code is stripped first: it is shown as system status only
     const untooled = typeof stripToolCallCode === "function" ? stripToolCallCode(text) : String(text == null ? "" : text);
-    const extracted = extractDocOps(untooled);
+    /* a deck or PDF payload is machine data too — strip it before it can
+       reach the clipboard, speech, or an export */
+    const afterPpt = typeof extractPptOps === "function" ? extractPptOps(untooled) : { ops: [], clean: untooled };
+    const afterPdfOps = typeof extractPdfOps === "function" ? extractPdfOps(afterPpt.clean) : { ops: [], clean: afterPpt.clean };
+    const extracted = extractDocOps(afterPdfOps.clean);
     if (!extracted.ops.length) return extracted.clean || "";
     const plan = condenseDocumentPlan(extracted.clean);
     return plan || deriveDocumentPlan(extracted.ops[0]);
@@ -6614,6 +6668,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     while (/^\./.test(n)) n = n.slice(1);
     n = n.replace(/^[-]+/, "");
     if (!n) n = String(fallback || "presentation") + ".pptx";
+
     if (!/\.pptx$/i.test(n)) n += ".pptx";
     return n.slice(0, 80);
   }
@@ -6622,12 +6677,29 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     /(?:```[ \t]*(?:pptx|ppt|slides|deck|presentation)\b|(?:^|\n)[ \t]*(?:pptx|slides|deck)[ \t]*(?:\r?\n[ \t]*)?(?=[{\[]))/i;
 
   function isPptOpPayload(o) {
-    return !!(
-      o && typeof o === "object" && !Array.isArray(o) &&
-      (typeof o.template === "string" || typeof o.kind === "string") &&
-      Array.isArray(o.slides) && o.slides.length > 0 &&
-      o.slides.every((slide) => slide && typeof slide === "object" && Number.isInteger(Number(slide.index)))
-    );
+    if (!o || typeof o !== "object" || Array.isArray(o)) return false;
+    const named = typeof o.template === "string" || typeof o.kind === "string" || typeof o.deck === "string";
+    if (!named) return false;
+    const slides = pptSlidesArray(o.slides);
+    if (!slides.length) return false;
+    /* at least one slide has to carry real content, otherwise the block is
+       prose and must be left alone */
+    return slides.some((slide) => {
+      if (!slide || typeof slide !== "object") return false;
+      if (slide.fields && typeof slide.fields === "object") return Object.keys(slide.fields).length > 0;
+      return Object.keys(slide).filter((k) => k !== "index" && k !== "kind").length > 0;
+    });
+  }
+
+  /* slides may arrive as an array (normal), as an object keyed by number, or
+     as a single slide object — normalise all three before anything reads it */
+  function pptSlidesArray(raw) {
+    if (Array.isArray(raw)) return raw.filter((s) => s && typeof s === "object");
+    if (raw && typeof raw === "object") {
+      const values = Object.values(raw).filter((s) => s && typeof s === "object");
+      return values.length ? values : [raw];
+    }
+    return [];
   }
 
   function parsePptOpsBody(body) {
@@ -6776,6 +6848,21 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     return s.length > 650 ? s.slice(0, 647).replace(/\s+\S*$/, "") + "..." : s;
   }
 
+  /* the model answered with nothing but the pptx block: say what was built */
+  function derivePptPlan(op) {
+    if (!op || typeof op !== "object") return "";
+    const key = pptTemplateKey(op.template || op.kind || op.deck || "pitch-deck");
+    const entry = pptTemplateEntry(key);
+    const slides = pptSlidesArray(op.slides);
+    const first = slides[0] || null;
+    const source = first && first.fields && typeof first.fields === "object" ? first.fields : first || {};
+    const title = String(source.title || source.heading || source.section_title || "").trim();
+    const lines = [`Deck: ${entry && entry.name ? entry.name : key}`];
+    if (title) lines.push(`Opens with: ${title}`);
+    lines.push(`${slides.length} slide${slides.length === 1 ? "" : "s"}, filled from the ${entry && entry.name ? entry.name : key} template.`);
+    return lines.join("\n");
+  }
+
   function deriveDocumentPlan(op) {
     if (!op || typeof op !== "object") return "";
     const data = op.data && typeof op.data === "object" ? op.data : op;
@@ -6815,9 +6902,11 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     if (!m) return;
     const host = node || $("#threadInner").querySelector('[data-id="' + m.id + '"]');
     if (host) {
-      // Remove any accidental Word skeleton from the same live message.
+      // Remove any accidental Word or deck skeleton from the same live message.
       host.querySelectorAll("[data-doc-card]").forEach((el) => el.remove());
+      host.querySelectorAll("[data-pptx-card]").forEach((el) => el.remove());
       host.querySelectorAll("[data-doc-summary]").forEach((el) => el.remove());
+      host.querySelectorAll("[data-pptx-summary]").forEach((el) => el.remove());
       const body = host.querySelector(".body");
       if (body && !host.querySelector("[data-pdf-card]")) body.insertAdjacentHTML("afterend",
         `<figure class="doc-card is-skeleton" data-pdf-card="" aria-busy="true" aria-label="Creating your PDF">` +
@@ -6827,6 +6916,38 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       );
     }
     setStatusFor(chat || activeChat(), "pdf", "Authoring the PDF document and preparing its preview.");
+  }
+
+  /* show the skeleton (once) and move the system indicator to "creating" */
+  function showPptxCreating(m, node, chat) {
+    if (!m) return;
+    const host = node || $("#threadInner").querySelector('[data-id="' + m.id + '"]');
+    if (host) {
+      // remove any Word or PDF skeleton the same live message picked up
+      host.querySelectorAll("[data-doc-card]").forEach((el) => el.remove());
+      host.querySelectorAll("[data-pdf-card]").forEach((el) => el.remove());
+      host.querySelectorAll("[data-doc-summary]").forEach((el) => el.remove());
+      host.querySelectorAll("[data-pdf-summary]").forEach((el) => el.remove());
+      const body = host.querySelector(".body");
+      if (body && !host.querySelector("[data-pptx-card]")) {
+        body.insertAdjacentHTML(
+          "afterend",
+          `<figure class="doc-card pptx-card is-skeleton" data-pptx-card="" aria-busy="true" aria-label="Creating your presentation">` +
+          `<figcaption class="doc-head"><span class="doc-badge">${icon("i-file", "ic sm")}</span>` +
+          `<span class="doc-id"><b class="sk-line" style="width:170px"></b><small>Creating your presentation…</small></span><span class="grow"></span></figcaption>` +
+          `<div class="doc-sheet pptx-sheet-preview">` +
+          `<span class="sk-block" style="width:58%;height:16px"></span><span class="sk-block" style="width:34%;height:11px"></span>` +
+          `<span class="sk-block" style="width:100%;height:96px;margin-top:12px"></span>` +
+          `<span class="sk-block" style="width:100%;height:52px;margin-top:10px"></span>` +
+          `</div></figure>`
+        );
+      }
+    }
+    const steps = m.steps || [];
+    const last = steps[steps.length - 1];
+    if (!last || last.kind !== "pptx") {
+      setStatusFor(chat || activeChat(), "pptx", "Filling the slide deck template with your content.");
+    }
   }
 
   /* show the skeleton (once) and move the system indicator to "creating" */
@@ -6952,11 +7073,13 @@ Rules: only save personal, durable facts about the user — never secrets, crede
 
     /* accept {index, fields} and a flat {index, ...values} shape, so a model
        that forgets the "fields" wrapper still produces a deck */
-    const slides = raw
-      .map((entry) => {
+    const slides = pptSlidesArray(raw)
+      .map((entry, position) => {
         if (!entry || typeof entry !== "object") return null;
-        const index = Number(entry.index);
-        if (!Number.isInteger(index) || index < 0) return null;
+        /* a model that forgets "index" still gets a deck: slides in the order
+           they were written */
+        const given = Number(entry.index);
+        const index = Number.isInteger(given) && given >= 0 ? given : position;
         const source = entry.fields && typeof entry.fields === "object" && !Array.isArray(entry.fields)
           ? entry.fields
           : entry;
@@ -6979,7 +7102,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
 
     return {
       template: key,
-      filename: pptxFilename(op && op.filename, key + "-deck"),
+      filename: pptxFilename(op && op.filename, key),
       plan: { template: file, slides },
       slideCount: slides.length,
       size: result.blob.size,
@@ -7158,10 +7281,31 @@ Rules: only save personal, durable facts about the user — never secrets, crede
      file out of the answer it just wrote.
      --------------------------------------------------------- */
 
-  /* the last thing the user actually said */
+  /* ---------- what did the user actually ask for? ----------
+     One shared reader for "does this turn want a file, and which kind".
+     The deck test lives in pptRequestNote above and wins when it fires:
+     a request for slides is never a request for a Word document. */
 
-  function userWantsDocument() {
-    return false;
+  const DOC_FILE_HINT_RE =
+    /\.(docx?|pdf)\b|\b(word\s+document|word\s+file|docx?|pdf|invoice|receipt|quotation|estimate|resume|cv|cover\s+letter|report|memo|letter|contract|agreement|minutes|proposal\s+document)\b/i;
+  const DOC_CREATE_RE =
+    /\b(make|create|build|generate|prepare|draft|design|produce|need|want|turn|convert|export|write|put together|send)\b/i;
+
+  function lastUserText() {
+    const c = typeof activeChat === "function" ? activeChat() : null;
+    const messages = c && Array.isArray(c.msgs) ? c.msgs : [];
+    const last = [...messages].reverse().find((m) => m && m.role === "user" && !m.hidden);
+    const text = last && typeof last.content === "string" ? last.content : "";
+    return text && text.length <= 1200 && !/```/.test(text) ? text : "";
+  }
+
+  function userWantsDocument(text) {
+    const request = typeof text === "string" ? text : lastUserText();
+    if (!request) return false;
+    if (PPT_QUESTION_RE.test(request)) return false; // advice, not a file
+    if (userWantsDeck({ msgs: [{ role: "user", content: request }] })) return false; // it's a deck
+    if (!DOC_FILE_HINT_RE.test(request)) return false;
+    return DOC_CREATE_RE.test(request) || /\.(docx?|pdf)\b/i.test(request);
   }
 
   /* the file name the user asked for, if they named one */
@@ -7182,11 +7326,44 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     return /[A-Za-z0-9]/.test(cand) ? cand.slice(0, 60) + ".docx" : "";
   }
 
+  /* ---------- does this turn ask for a slide deck? ----------
+     The app decides, like the Word and PDF notes do: when the user's last
+     message asks for a deck file, the model is told so in one line, which
+     stops it answering with an HTML artifact or a Word document instead. */
+  const PPT_WORD_RE = /\b(pptx?|power\s?point|slide\s?deck|slides|deck|keynote|presentation)\b/i;
+  const PPT_HARD_RE = /\.(pptx?)\b|\bpower\s?point\b|\bslide\s?deck\b|\bpptx?\b/i;
+  const PPT_CREATE_RE =
+    /\b(make|create|build|generate|prepare|draft|design|produce|need|want|turn|convert|export|give me|write|put together)\b/i;
+  const PPT_QUESTION_RE =
+    /^\s*(how|why|what|when|who|which|where|is|are|do|does|can you explain|explain|advice|tips|best way)\b/i;
+
+  function userWantsDeck(chat) {
+    const messages = chat && Array.isArray(chat.msgs) ? chat.msgs : [];
+    const last = [...messages].reverse().find((m) => m && m.role === "user");
+    const text = last && typeof last.content === "string" ? last.content : "";
+    if (!text || text.length > 1200 || /```/.test(text)) return false;
+    if (PPT_QUESTION_RE.test(text)) return false; // advice, not a file request
+    if (!PPT_WORD_RE.test(text)) return false;
+    return PPT_HARD_RE.test(text) || PPT_CREATE_RE.test(text);
+  }
+
+  function pptRequestNote(chat) {
+    if (!userWantsDeck(chat)) return "";
+    return (
+      "The user is asking for a slide deck file right now. Answer with the PowerPoint tool: " +
+      "a short plan, then exactly one ```pptx block holding a template id from the PowerPoint catalog " +
+      "and the content for every slide of that template, in order. " +
+      "Do not substitute an HTML artifact, a Word document, a PDF, a Markdown outline, or steps to build it by hand — build the real .pptx in this reply."
+    );
+  }
+
   /* the extra line this turn's system prompt gets when a file was asked for */
   function documentRequestNote() {
     return (
-      "For each user message, choose the deliverable format from the user's explicit request and intent: .pdf means use the PDF tool and template catalog only; .docx or 'Word document' means use the Word document tool and Word catalog only; an unspecified file request lets you decide based on purpose. Never route a PDF request through the Word document tool. If the user asks for ordinary conversation, explanation, comparison, rewriting, or code without requesting a file, answer normally without a file tool block. " +
-      "Use this skill-level judgment every turn. When you decide that a document is appropriate, complete planning and creation in one reply with exactly one document tool block. Keep the brief plan visible and let the application render the preview and summary."
+      "For each user message, choose the deliverable format from the user's explicit request and intent: .pdf means use the PDF tool and PDF catalog only; .docx or 'Word document' means use the Word document tool and Word catalog only; .pptx, PowerPoint, slides, or a slide deck means use the PowerPoint tool and PowerPoint catalog only. " +
+      "Never route a PDF request through the Word document tool, never route a slide deck through the PDF or Word tool, and never answer a request for a .pptx file with an HTML artifact, a Markdown outline, or instructions to build it by hand. An unspecified file request lets you decide from the purpose. " +
+      "If the user asks for ordinary conversation, explanation, comparison, rewriting, or code without requesting a file, answer normally without a file tool block. " +
+      "Use this skill-level judgment every turn. When you decide that a file is appropriate, complete planning and creation in one reply with exactly one tool block for that format, covering every page or slide of the template you chose. Keep the brief plan visible and let the application render the preview and summary."
     );
   }
 
@@ -8448,9 +8625,19 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       pptTemplateKey,
       pptTemplateName,
       extractPptOps,
+      pptxCardHtml,
+      pptxPreviewHtml,
+      derivePptPlan,
+      buildPptx,
+      downloadPptx,
+      openPptxPreview,
+      userWantsDeck,
+      pptRequestNote,
+      showPptxCreating,
       extractFile,
       documentFromAnswer,
       userWantsDocument,
+      visibleDocumentText,
       DOC_TEMPLATES,
       DOCUMENT_TOOL_DOC,
       systemPrompt: (c) => systemPrompt(c || activeChat()),

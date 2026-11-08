@@ -1,7 +1,7 @@
 /* OpenChat service worker.
    Network-first for the app shell so a new build is picked up immediately;
    cache is only a fallback for offline use. Bump CACHE when the shell changes. */
-const CACHE = "openchat-v34";
+const CACHE = "openchat-v35";
 const ASSETS = [
   "./",
   "./index.html",
@@ -11,8 +11,11 @@ const ASSETS = [
   "./icon.svg",
   "./docx.js",
   "./pdf.js",
+  "./pptx.js",
+  "./js/ppt.js",
   "./templates/catalog.json",
   "./templates/pdf_catalog.json",
+  "./templates/ppt_catalog.json",
 ];
 /* Pinned third-party modules used by the document tools. Cache them one by
    one: one blocked CDN must not prevent the whole app shell from installing. */
@@ -20,6 +23,7 @@ const CDN_ASSETS = [
   "https://cdn.jsdelivr.net/npm/easy-template-x@7.0.1/+esm",
   "https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/+esm",
   "https://cdn.jsdelivr.net/npm/@bapunhansdah/pptxgenjs@1.1.3/dist/pptxgen.bundle.js",
+  "https://esm.sh/@office-open/pptx@0.15.1",
 ];
 const CDN_URLS = new Set(CDN_ASSETS);
 

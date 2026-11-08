@@ -14,8 +14,15 @@
 const PPTX_MIME = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
 
 /* Pinned on purpose: the `commands` patch API exists only in 0.15.x — 0.14.6
-   has no `commands` at all. Never drop this version. */
-const LIBRARY_URL = "https://esm.sh/@office-open/pptx@0.15.1";
+   has no `commands` at all. Never drop this version.
+   Two hosts serve the very same pinned build: if one is blocked or rate
+   limited, the other is tried before the deck is declared unbuildable. */
+const LIBRARY_VERSION = "0.15.1";
+const LIBRARY_URLS = [
+  "https://esm.sh/@office-open/pptx@0.15.1",
+  "https://cdn.jsdelivr.net/npm/@office-open/pptx@0.15.1/+esm",
+];
+const LIBRARY_URL = LIBRARY_URLS[0];
 
 /* Keys that hold embedded bytes or base64 payloads (images, media). Scanning
    them would walk megabytes and match binary noise as text. */
@@ -76,18 +83,22 @@ function placeholdersOnSlide(slide) {
   return names;
 }
 
-/** Import the pinned library once per module load. */
+/** Import the pinned library once per module load, trying each host in turn. */
 async function loadLibrary() {
-  try {
-    const mod = await import(LIBRARY_URL);
-    const api = mod && mod.default && mod.default.parsePresentation ? mod.default : mod;
-    if (typeof api.parsePresentation !== "function" || typeof api.patchPresentation !== "function") {
-      throw new Error("the library did not export parsePresentation / patchPresentation");
+  const failures = [];
+  for (const url of LIBRARY_URLS) {
+    try {
+      const mod = await import(url);
+      const api = mod && mod.default && mod.default.parsePresentation ? mod.default : mod;
+      if (typeof api.parsePresentation !== "function" || typeof api.patchPresentation !== "function") {
+        throw new Error("the library did not export parsePresentation / patchPresentation");
+      }
+      return api;
+    } catch (error) {
+      failures.push(`${url}: ${describe(error)}`);
     }
-    return api;
-  } catch (error) {
-    throw new Error(`Could not load the PowerPoint library from ${LIBRARY_URL}: ${describe(error)}`);
   }
+  throw new Error(`Could not load the PowerPoint library (${LIBRARY_VERSION}) from any host — ${failures.join(" | ")}`);
 }
 
 /**
@@ -190,10 +201,18 @@ export async function fillPptTemplate(plan) {
   }
 
   const commands = [];
-  for (const entry of entries) {
-    /* 5a — slide index */
-    const index = entry ? entry.index : undefined;
-    if (!Number.isInteger(index) || index < 0 || index >= parsed.slides.length) {
+  for (let position = 0; position < entries.length; position += 1) {
+    const entry = entries[position];
+    if (!entry || typeof entry !== "object") {
+      warn(warnings, `slide ${position} skipped: not an object`);
+      continue;
+    }
+
+    /* 5a — slide index. A model that forgets "index" still gets a deck: the
+       slides are taken in the order they were written. */
+    const givenIndex = entry.index;
+    const index = Number.isInteger(givenIndex) && givenIndex >= 0 ? givenIndex : position;
+    if (index < 0 || index >= parsed.slides.length) {
       warn(
         warnings,
         `slide skipped: index ${JSON.stringify(index)} is not a slide in ${rawName} (0 to ${parsed.slides.length - 1})`
@@ -201,13 +220,24 @@ export async function fillPptTemplate(plan) {
       continue;
     }
 
-    const fields = entry.fields;
+    /* 5b — fields. The documented shape is { index, fields } but a flat
+       { index, title, subtitle } is accepted too: every key except index and
+       kind is read as a placeholder name. */
+    let fields = entry.fields;
     if (!fields || typeof fields !== "object" || Array.isArray(fields)) {
-      warn(warnings, `slide ${index} skipped: "fields" is missing or is not an object`);
+      const flat = {};
+      for (const key of Object.keys(entry)) {
+        if (key === "index" || key === "kind") continue;
+        flat[key] = entry[key];
+      }
+      fields = Object.keys(flat).length ? flat : null;
+    }
+    if (!fields) {
+      warn(warnings, `slide ${index} skipped: no fields supplied`);
       continue;
     }
 
-    /* 5b — one command per field */
+    /* 5c — one command per field */
     for (const placeholder of Object.keys(fields)) {
       const value = fields[placeholder];
 
@@ -244,13 +274,28 @@ export async function fillPptTemplate(plan) {
     throw new Error("No valid placeholders to fill");
   }
 
-  /* 7 — one patch call with every surviving command */
+  /* 7 — patch every field. One call is the fast path; if the library refuses
+     the batch, the fields are applied one at a time so a single bad field
+     only costs that field and never the whole deck. */
   let result;
   try {
     result = await patchPresentation({ data: bytes, commands });
-  } catch (error) {
-    console.error("[ppt] patchPresentation threw. input:", { data: `${bytes.byteLength} bytes`, commands }, error);
-    throw new Error(`Patch failed: ${describe(error)}`);
+  } catch (batchError) {
+    console.error("[ppt] batch patch threw. input:", { data: `${bytes.byteLength} bytes`, commands }, batchError);
+    warn(warnings, `the batch patch was refused (${describe(batchError)}) — filling field by field`);
+    let current = bytes;
+    for (const command of commands) {
+      try {
+        const patched = await patchPresentation({ data: current, commands: [command] });
+        if (patched instanceof Uint8Array && patched.byteLength) current = patched;
+        else warn(warnings, `field "${command.at && command.at.text && command.at.text.placeholder}" skipped: no file came back`);
+      } catch (error) {
+        const placeholder = command.at && command.at.text && command.at.text.placeholder;
+        warn(warnings, `field "${placeholder}" skipped: ${describe(error)}`);
+      }
+    }
+    if (current === bytes) throw new Error(`Patch failed: ${describe(batchError)}`);
+    result = current;
   }
 
   /* 8 — validate, wrap, return */
