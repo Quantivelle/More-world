@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sanity 1 — @office-open/pptx 0.15.1 loads in the browser</title>
+  <style>
+    body { font-family: sans-serif; max-width: 760px; margin: 32px auto; padding: 0 16px; }
+    #result { border: 1px solid #ccc; border-radius: 4px; padding: 12px; white-space: pre-wrap; font-weight: 600; }
+    #log { margin-top: 12px; border: 1px solid #ccc; border-radius: 4px; padding: 12px; white-space: pre-wrap; font-family: monospace; font-size: 12.5px; }
+  </style>
+</head>
+<body>
+  <h1>Sanity 1 — library import</h1>
+  <p>
+    Proves only one thing: the pinned library downloads from esm.sh in a real
+    browser and exports <code>parsePresentation</code> and
+    <code>patchPresentation</code> as functions. It parses nothing and patches
+    nothing — that is the next step. No download is triggered.
+  </p>
+  <div id="result" role="status" aria-live="polite">Loading @office-open/pptx@0.15.1...</div>
+  <div id="log"></div>
+
+  <script type="module">
+    const resultEl = document.getElementById("result");
+    const logEl = document.getElementById("log");
+
+    /* Pinned on purpose: the `commands` patch API used by this module exists
+       only in 0.15.x. Do NOT drop the version — 0.14.6 has no `commands`. */
+    const SPECIFIER = "https://esm.sh/@office-open/pptx@0.15.1";
+
+    /* A hanging CDN must report FAIL, not sit on "Loading..." forever. */
+    const LOAD_TIMEOUT_MS = 20000;
+
+    async function run() {
+      let mod;
+      try {
+        mod = await Promise.race([
+          import(SPECIFIER),
+          new Promise((_resolve, reject) =>
+            setTimeout(
+              () => reject(new Error(`import timed out after ${LOAD_TIMEOUT_MS} ms`)),
+              LOAD_TIMEOUT_MS
+            )
+          ),
+        ]);
+      } catch (error) {
+        /* Print the full error and the exact input that produced it. Do not
+           retry with a guessed specifier — stop and report. */
+        throw new Error(
+          `Could not import the library.\n` +
+            `  input:    import("${SPECIFIER}")\n` +
+            `  error:    ${error && error.message ? error.message : String(error)}\n` +
+            `  cause:    offline, CDN blocked, or the version does not exist`
+        );
+      }
+
+      const api = (mod && mod.default && mod.default.parsePresentation) ? mod.default : mod;
+      const missing = ["parsePresentation", "patchPresentation"].filter(
+        (name) => typeof api[name] !== "function"
+      );
+
+      const names = Object.keys(api).filter((k) => /Presentation/.test(k)).sort();
+      logEl.textContent =
+        `specifier: ${SPECIFIER}\n` +
+        `exports (matching /Presentation/): ${names.length ? names.join(", ") : "(none)"}`;
+
+      if (missing.length) {
+        throw new Error(
+          `The library loaded but is missing: ${missing.join(", ")}.\n` +
+            `  input:    import("${SPECIFIER}")\n` +
+            `  exports:  ${names.join(", ") || "(none)"}`
+        );
+      }
+
+      resultEl.textContent =
+        `PASS: @office-open/pptx@0.15.1 loaded — ` +
+        `parsePresentation=function, patchPresentation=function`;
+    }
+
+    run().catch((error) => {
+      resultEl.textContent = "FAIL: " + (error && error.message ? error.message : String(error));
+      logEl.textContent = String((error && error.stack) || error || "");
+    });
+  </script>
+</body>
+</html>
