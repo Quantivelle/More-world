@@ -2440,7 +2440,10 @@ Never explain. Output only the JSON.`;
       const lastKind = ((assistant.steps || []).slice(-1)[0] || {}).kind;
       const readyDoc = !failed && assistant.doc && assistant.doc.filename ? assistant.doc : null;
       const readyPdf = !failed && assistant.pdf && assistant.pdf.filename ? assistant.pdf : null;
-      const readyPptx = !failed && assistant.pptx && assistant.pptx.filename ? assistant.pptx : null;
+      /* a preview-only card is not a finished file: the failure status stays */
+      const readyPptx = !failed && assistant.pptx && assistant.pptx.filename && !assistant.pptx.previewOnly
+        ? assistant.pptx
+        : null;
       if (readyDoc) {
         setStatusFor(
           chat,
@@ -6455,9 +6458,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     const pt = (size) => `font-size:max(6px,${((Number(size) || 14) * 100 / 960).toFixed(3)}cqw)`;
     const v = (x) => esc(x == null ? "" : String(x));
     const has = (x) => x != null && String(x).trim() !== "";
-    const shown = typeof limit === "number" && limit > 0 ? plan.slice(0, limit) : plan;
-
-    return shown
+    const rendered = plan
       .map((slide, i) => {
         const fields = (slide && slide.fields && typeof slide.fields === "object") ? slide.fields : {};
         const index = Number(slide && slide.index);
@@ -6559,8 +6560,20 @@ Rules: only save personal, durable facts about the user — never secrets, crede
           body +
           `</div>`
         );
-      })
-      .join("");
+      });
+
+    /* A sheet nothing was written on — or one whose fields do not match the
+       slide kind, so no text lands — would look like a broken preview. The
+       shortened card therefore leads with a slide that really shows text;
+       the full preview keeps every slide, blank ones included. */
+    const hasText = (html) =>
+      String(html).replace(/<[^>]*>/g, "").replace(/&[a-z#0-9]+;/gi, "").trim() !== "";
+    const withText = rendered.filter(hasText);
+    const shown = typeof limit === "number" && limit > 0
+      ? (withText.length ? withText : rendered).slice(0, limit)
+      : rendered;
+
+    return shown.join("");
   }
 
   function pptxPreviewHtml(pptx, limit) {
@@ -6642,10 +6655,12 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       `<figcaption class="doc-head">` +
       `<span class="doc-badge">${icon("i-file", "ic sm")}</span>` +
       `<span class="doc-id"><b>${esc(pptx.filename)}</b>` +
-      `<small>PowerPoint deck · ${count} slide${count === 1 ? "" : "s"}${kb ? " &middot; " + kb : ""}</small></span>` +
+      `<small>PowerPoint deck · ${count} slide${count === 1 ? "" : "s"}${kb ? " &middot; " + kb : ""}</small>` +
+      (pptx.previewOnly ? `<small>Preview only — no file could be built on this device</small>` : "") +
+      `</span>` +
       `<span class="grow"></span>` +
       `<button type="button" class="btn ghost" data-pptx-open>Preview</button>` +
-      `<button type="button" class="btn" data-pptx-dl>Download</button>` +
+      (pptx.previewOnly ? "" : `<button type="button" class="btn" data-pptx-dl>Download</button>`) +
       `</figcaption>` +
       `<div class="doc-sheet pptx-sheet-preview" data-pptx-open title="Click to see the whole deck">` +
       pptxPreviewHtml(pptx, 1) +
@@ -7134,12 +7149,13 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     };
   }
 
-  async function buildPptx(op) {
+  /* The block -> { key, file, slides } step, shared by the builder and by the
+     code that draws the deck when no file could be assembled, so both agree
+     on what the model asked for. */
+  function pptBuildPlan(op) {
     const raw = Array.isArray(op && op.slides) ? op.slides : [];
-
-    const key = pptTemplateKey((op && op.template) || (op && op.kind) || "pitch-deck");
+    const key = pptTemplateKey((op && op.template) || (op && op.kind) || (op && op.deck) || "pitch-deck");
     const file = PPT_TEMPLATES[key] || key + ".pptx";
-
     /* accept {index, fields} and a flat {index, ...values} shape, so a model
        that forgets the "fields" wrapper still produces a deck */
     const slides = pptSlidesArray(raw)
@@ -7162,7 +7178,11 @@ Rules: only save personal, durable facts about the user — never secrets, crede
         return Object.keys(fields).length ? { index, fields } : null;
       })
       .filter(Boolean);
+    return { key, file, slides };
+  }
 
+  async function buildPptx(op) {
+    const { key, file, slides } = pptBuildPlan(op);
     if (!slides.length) throw new Error("the deck carried no slide content to fill");
 
     const { fillPptTemplate, warning } = await loadPptFiller();
@@ -7217,8 +7237,32 @@ Rules: only save personal, durable facts about the user — never secrets, crede
         toast("Presentation ready — " + pptx.filename);
       } catch (e) {
         console.warn("[pptx-ops]", (e && e.message) || e);
-        setStatusFor(chat, "pptxerror", "The slide deck was not built: " + ((e && e.message) || e));
-        toast("Couldn't build the slide deck — " + ((e && e.message) || e));
+        const why = (e && e.message) || String(e);
+        setStatusFor(chat, "pptxerror", "The slide deck was not built: " + why);
+        toast("Couldn't build the slide deck — " + why);
+        /* No file, but the reply must not end blank: the deck the model
+           wrote is drawn from its plan anyway, marked as preview only so
+           the card never offers a download that would fail. */
+        if (assistant && !assistant.pptx) {
+          let plan = null;
+          try {
+            plan = pptBuildPlan(op);
+          } catch {}
+          if (plan && plan.slides.length) {
+            assistant.pptx = {
+              template: plan.key,
+              filename: pptxFilename(op && op.filename, plan.key),
+              plan: { template: plan.file, slides: plan.slides },
+              slideCount: plan.slides.length,
+              size: 0,
+              summary: "",
+              previewOnly: true,
+              error: why,
+            };
+            const live = $("#threadInner").querySelector('[data-id="' + assistant.id + '"]');
+            if (live) refreshDocCard(assistant, live);
+          }
+        }
       }
     }
     return built;
