@@ -775,7 +775,9 @@ async function chat(req, res) {
        scope set only remembers "once" answers for this one search;
        per-chat / site / always are remembered by webstate. */
     const approvedNow = new Set();
-    const readDeadline = Date.now() + 100000;
+    /* a pending permission sheet must never freeze the answer: if nobody
+       answers within half a minute the read is skipped, not waited on */
+    const readDeadline = Date.now() + 30000;
     const canRead = async (host) => {
       const key = webstate.normaliseDomain(host);
       if (!key) return false;
@@ -791,7 +793,7 @@ async function chat(req, res) {
         toolName: "web_search",
         toolUseId: call.id || "",
         header: webdecide.COPY.approvalHeader.replace("%1$s", "read").replace("%2$s", key),
-        timeoutMs: 120000,
+        timeoutMs: 30000,
       });
       if (!decision.approved) {
         autoReadRefused = true;
@@ -891,15 +893,35 @@ async function chat(req, res) {
       let round = 0;
       let current = first;
       const serverAdded = [];
+      /* a model that reaches for the web again and again would otherwise
+         search forever: a few searches are enough for one answer. The two
+         counters are separate so a web loop cannot spend the budget a long
+         document needs, and the other way round. */
+      const MAX_TOOL_ROUNDS = 4;
+      const MAX_CONTINUATIONS = 40;
+      let toolRounds = 0;
+      let continuations = 0;
+      /* the same query twice is never a second search - the results are
+         already in the conversation */
+      const seenQueries = new Set();
+      const queryKeyOf = (call) => {
+        let args = {};
+        try {
+          args = JSON.parse((call.function && call.function.arguments) || "{}");
+        } catch {}
+        return String(args.query || args.url || "").trim().toLowerCase().replace(/\s+/g, " ").slice(0, 200);
+      };
       for (;;) {
         reapTextToolCalls(current);
         const hasCalls = current.toolCalls && current.toolCalls.length;
         const cutOff = current.finishReason === "length" && !!current.assistantText;
-        /* a long task keeps going: 12 rounds cut a long document or a full
-           deck short, and the client continues past it anyway */
-        if ((!hasCalls && !cutOff) || round >= 40) break;
+        if (!hasCalls && !cutOff) break;
+        if (hasCalls && toolRounds >= MAX_TOOL_ROUNDS) break;
+        if (!hasCalls && continuations >= MAX_CONTINUATIONS) break;
+        if (round >= MAX_TOOL_ROUNDS + MAX_CONTINUATIONS + 2) break;
         round++;
         if (!hasCalls) {
+          continuations++;
           /* Continue a response that hit its output limit, streaming the rest
              into the same reply so the client can join the parts seamlessly. */
           const assistantTurn = { role: "assistant", content: current.assistantText };
@@ -944,6 +966,18 @@ async function chat(req, res) {
         const toolMessages = [];
         for (const call of webCalls) {
           if (webOn) {
+            const key = queryKeyOf(call);
+            if (key && seenQueries.has(key)) {
+              console.error("[tool] repeated search skipped:", key);
+              toolMessages.push({
+                role: "tool",
+                tool_call_id: call.id || "call_" + round,
+                content:
+                  'You already searched for "' + key + '" in this answer and the results are in the conversation above. Use them. Do not search for it again - write the answer now.',
+              });
+              continue;
+            }
+            if (key) seenQueries.add(key);
             await runWebToolCall(call, round, toolMessages);
           } else {
             // the tool is off the table: the model must still get an answer
@@ -982,8 +1016,27 @@ async function chat(req, res) {
           serverAdded.push(t);
         }
         body.messages = messages;
+        toolRounds++;
         // what streams next is the real answer again
         event({ type: "tool_round_end" });
+        if (toolRounds >= MAX_TOOL_ROUNDS) {
+          /* the tools are taken away for the last round: the model has to
+             answer with what it already holds instead of searching again,
+             which is what used to leave the answer hanging */
+          console.error("[tool] search cap reached - forcing a final answer with no tools");
+          delete body.tools;
+          if (body.tool_choice) delete body.tool_choice;
+          const close = {
+            role: "user",
+            content:
+              "You have used the web all this answer allows. Do not call any more tools. Write the complete final answer now, using the search results already in this conversation.",
+          };
+          messages.push(close);
+          serverAdded.push(close);
+          body.messages = messages;
+          current = await streamRound(body, false);
+          break;
+        }
         current = await streamRound(body, false);
         if (current.error) break;
       }
@@ -997,6 +1050,24 @@ async function chat(req, res) {
         delete body.reasoning;
         const retry = await streamRound(body, false);
         if (!retry.error && retry.assistantText) current = retry;
+      }
+      /* The model spent the whole turn reaching for tools and never wrote
+         anything. The tools are taken away so the answer cannot end in an
+         empty bubble or another round of searching. */
+      if (!current.assistantText && !current.error && toolRounds > 0) {
+        console.error("[answer] " + toolRounds + " tool round(s) wrote nothing - forcing a final answer with no tools");
+        delete body.tools;
+        if (body.tool_choice) delete body.tool_choice;
+        const close = {
+          role: "user",
+          content:
+            "Do not call any tools. Write the complete final answer now, using what you already know and any results already in this conversation.",
+        };
+        messages.push(close);
+        serverAdded.push(close);
+        body.messages = messages;
+        const forced = await streamRound(body, false);
+        if (!forced.error && forced.assistantText) current = forced;
       }
       console.error(
         "[answer] final:",

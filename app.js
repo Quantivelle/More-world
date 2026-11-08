@@ -2111,7 +2111,10 @@ Never explain. Output only the JSON.`;
             reasoning: S.settings.think ? "on" : "off",
             // the server gives the model the web_search tool and the model
             // decides by itself whether it needs it
-            web: !!S.settings.web,
+            /* a continuation already carries the search results in its
+               context: letting it reach for the web again is how a turn
+               turns into a search loop */
+            web: !!S.settings.web && continuationRound === 1,
             webQuery: lastUserQuery(chat),
             lastTurnSearched: chat.prevTurnSearched === true,
             chatId: chat.id || "",
