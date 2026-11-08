@@ -39,7 +39,7 @@ The app never builds slides from code. Design, layout, fonts, colours and spacin
 1. Write a short 2-5 line plan in normal chat prose: deck purpose, audience, slide flow, and filename when useful.
 2. Emit exactly one fenced block using the label `pptx`, containing the complete deck content for every slide of the chosen template.
 3. Do not ask for a second confirmation. Infer reasonable defaults for names, dates, tone and structure.
-4. The application builds the file and renders one preview card. Nothing downloads by itself.
+4. The application builds the file and renders one preview card. While that happens it shows a "Creating your presentation…" card and status. Nothing downloads by itself. Never claim the deck is ready before the card exists.
 5. After the card, write 1-3 concise sentences as one normal chat paragraph explaining the deck's content and practical value.
 
 ## The block payload
@@ -50,7 +50,8 @@ The app never builds slides from code. Design, layout, fonts, colours and spacin
 
 - `template` — one catalog id. The app resolves near-misses, but use a real id.
 - `filename` — ends in `.pptx`, no path separators; spaces become `-`. Omit it and the app derives one from the template.
-- `slides` — **one entry per slide of that template**, in catalog order, `index` starting at 0. The catalog line for the template lists its slide kinds in order; slide 0 is the first kind, slide 1 the second, and so on.
+- `slides` — **one entry per slide of that template**, in catalog order. The catalog line for the template lists its slide kinds in order; slide 0 is the first kind, slide 1 the second, and so on.
+- `index` is optional. Slides are read in the order written, so a deck with no indexes still fills the right slides as long as the order is the template's own. The app also accepts `deck` as a synonym for `template` and a flat `{ "index": 0, "title": "…" }` entry instead of a `fields` wrapper — write the documented shape anyway.
 
 ## Slide kinds and their field keys
 
