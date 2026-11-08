@@ -32,8 +32,10 @@ self.addEventListener("install", (e) => {
     caches
       .open(CACHE)
       .then((c) =>
-        c.addAll(ASSETS).then(() =>
-          Promise.all(CDN_ASSETS.map((url) => c.add(url).catch(() => {})))
+        /* one by one: a single file the server does not have yet must not
+           stop the rest of the shell from being cached for offline use */
+        Promise.all(
+          ASSETS.concat(CDN_ASSETS).map((url) => c.add(url).catch(() => {}))
         )
       )
       .catch(() => {})
@@ -78,6 +80,16 @@ self.addEventListener("fetch", (e) => {
         if (sameOrigin && e.request.mode === "navigate") {
           const shell = await caches.match("./index.html");
           if (shell) return shell;
+        }
+        // a script that never arrived must fail as a script, not as text:
+        // a text/plain body turns into a confusing "failed to fetch module"
+        const isScript = e.request.destination === "script" || /\.js(\?|$)/.test(url.pathname);
+        if (isScript) {
+          return new Response("/* offline */", {
+            status: 503,
+            statusText: "offline",
+            headers: { "content-type": "text/javascript; charset=utf-8" },
+          });
         }
         return new Response("offline", { status: 503, statusText: "offline" });
       })
