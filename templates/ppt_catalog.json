@@ -1,0 +1,16 @@
+{
+  "templates": [
+    {
+      "id": "sample",
+      "file": "sample.pptx",
+      "type": "pptx",
+      "fields": ["title", "subtitle"]
+    },
+    {
+      "id": "sample-brief",
+      "file": "sample-brief.pptx",
+      "type": "pptx",
+      "fields": ["title", "subtitle"]
+    }
+  ]
+}

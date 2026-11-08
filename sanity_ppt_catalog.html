@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sanity 5 — fill every PPTX template in the catalog</title>
+  <style>
+    body { font-family: sans-serif; max-width: 820px; margin: 32px auto; padding: 0 16px; }
+    #result { border: 1px solid #ccc; border-radius: 4px; padding: 12px; white-space: pre-wrap; font-family: monospace; font-size: 13px; }
+    #note { margin-top: 12px; border: 1px solid #ccc; border-radius: 4px; padding: 12px; white-space: pre-wrap; font-family: monospace; font-size: 12.5px; color: #555; }
+  </style>
+</head>
+<body>
+  <h1>Sanity 5 — catalog end to end</h1>
+  <p>
+    Reads the PPTX catalog, builds a test plan for every <code>type: "pptx"</code>
+    entry, calls <code>fillPptTemplate()</code> from <code>./js/ppt.js</code>, and
+    prints one line per template plus a summary. Nothing is downloaded — only
+    the returned Blob's size is checked. One broken template cannot stop the loop.
+  </p>
+  <div id="result" role="status" aria-live="polite">Reading the PPTX catalog...</div>
+  <div id="note"></div>
+
+  <script type="module">
+    import { fillPptTemplate } from "./js/ppt.js";
+
+    const resultEl = document.getElementById("result");
+    const noteEl = document.getElementById("note");
+
+    /* The PPTX catalog. It is a separate file on purpose: templates/catalog.json
+       is the Word catalog that app.js reads, and templates/pdf_catalog.json is
+       the PDF one — this repo keeps one catalog per file type. Point this at
+       "./templates/catalog.json" if you merge them. */
+    const CATALOG_URL = "./templates/ppt_catalog.json";
+
+    /** Deterministic dummy text for a placeholder name. */
+    function dummyValue(field) {
+      return "Test value for " + field;
+    }
+
+    function out(line) {
+      console.log(line);
+      return line;
+    }
+
+    async function run() {
+      const lines = [];
+
+      /* --- read the catalog ------------------------------------------- */
+      let response;
+      try {
+        response = await fetch(CATALOG_URL, { cache: "no-cache" });
+      } catch (error) {
+        resultEl.textContent = "FAIL: catalog fetch";
+        console.error("[catalog] fetch threw:", error);
+        return;
+      }
+      if (!response.ok) {
+        resultEl.textContent = out(`FAIL: catalog fetch (HTTP ${response.status} from ${CATALOG_URL})`);
+        return;
+      }
+
+      let catalog;
+      try {
+        catalog = await response.json();
+      } catch (error) {
+        resultEl.textContent = out(
+          `FAIL: catalog fetch (not valid JSON: ${error && error.message ? error.message : String(error)})`
+        );
+        return;
+      }
+
+      const entries = Array.isArray(catalog && catalog.templates) ? catalog.templates : [];
+      const pptx = entries.filter((entry) => entry && entry.type === "pptx");
+
+      noteEl.textContent =
+        `catalog:  ${CATALOG_URL}\n` +
+        `entries:  ${entries.length} total, ${pptx.length} with type "pptx"\n` +
+        `module:   ./js/ppt.js — fillPptTemplate(plan)\n` +
+        `plan:     one entry per template, index 0, dummy value per field`;
+
+      if (pptx.length === 0) {
+        lines.push("NOTE: no entries with type \"pptx\" were found in the catalog");
+      }
+
+      /* --- fill every pptx template ------------------------------------ */
+      let passCount = 0;
+      let failCount = 0;
+
+      for (const entry of pptx) {
+        const id = entry.id || entry.file || "(entry without id)";
+        const fields = {};
+        for (const field of Array.isArray(entry.fields) ? entry.fields : []) {
+          fields[field] = dummyValue(field);
+        }
+        const plan = { template: entry.file, slides: [{ index: 0, fields }] };
+
+        try {
+          const result = await fillPptTemplate(plan);
+          if (result && result.blob && result.blob.size > 0) {
+            lines.push(out(`PASS: ${id} (${result.blob.size} bytes)`));
+            passCount += 1;
+            for (const warning of result.warnings) {
+              lines.push(out(`      WARN ${warning}`));
+            }
+          } else {
+            lines.push(out(`FAIL: ${id} — empty blob (${result && result.blob ? result.blob.size : "no blob"})`));
+            failCount += 1;
+          }
+        } catch (error) {
+          const message = error && error.message ? error.message : String(error);
+          lines.push(out(`FAIL: ${id} — ${message}`));
+          failCount += 1;
+          console.error("[catalog] template", id, "threw:", error);
+        }
+      }
+
+      /* --- summary ------------------------------------------------------ */
+      lines.push(out(`SUMMARY: ${passCount} passed, ${failCount} failed`));
+      resultEl.textContent = lines.join("\n");
+    }
+
+    run().catch((error) => {
+      resultEl.textContent = "FAIL: " + (error && error.message ? error.message : String(error));
+      console.error(error);
+    });
+  </script>
+</body>
+</html>
