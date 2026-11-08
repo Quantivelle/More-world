@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sanity 3 — fill a .pptx template and download it</title>
+  <style>
+    body { font-family: sans-serif; max-width: 780px; margin: 32px auto; padding: 0 16px; }
+    #result { border: 1px solid #ccc; border-radius: 4px; padding: 12px; white-space: pre-wrap; font-weight: 600; }
+    #log { margin-top: 12px; border: 1px solid #ccc; border-radius: 4px; padding: 12px; white-space: pre-wrap; font-family: monospace; font-size: 12.5px; }
+    #again { margin-top: 12px; padding: 8px 14px; font-size: 14px; cursor: pointer; display: none; }
+  </style>
+</head>
+<body>
+  <h1>Sanity 3 — fill and download</h1>
+  <p>
+    Fetches <code>./templates/sample.pptx</code>, parses it, builds one
+    <code>replace</code> command per discovered placeholder, patches, and
+    downloads the result as <code>filled.pptx</code>. One
+    <code>patchPresentation</code> call per command, so a single bad
+    placeholder warns and is skipped instead of destroying the deck.
+  </p>
+  <p>
+    Add <code>?sabotage=1</code> to the URL to inject one deliberately unknown
+    placeholder and watch the WARN path work.
+  </p>
+  <div id="result" role="status" aria-live="polite">Filling ./templates/sample.pptx ...</div>
+  <div id="log"></div>
+  <button id="again" type="button">Download filled.pptx again</button>
+
+  <script type="module">
+    const resultEl = document.getElementById("result");
+    const logEl = document.getElementById("log");
+    const againBtn = document.getElementById("again");
+
+    const TEMPLATE_URL = "./templates/sample.pptx";
+    const OUTPUT_NAME = "filled.pptx";
+    const PPTX_MIME = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+
+    /* Pinned: the `commands` patch API exists only in 0.15.x. */
+    const SPECIFIER = "https://esm.sh/@office-open/pptx@0.15.1";
+
+    /* Keys holding embedded bytes / base64 — never scanned for text. */
+    const SKIP_KEYS = new Set(["data", "media", "binary", "blob"]);
+    const PLACEHOLDER_RE = /\{\{([^{}]+)\}\}/g;
+
+    /* Test values, one per placeholder in the fixture. */
+    const VALUES = {
+      title: "Quarterly Review",
+      subtitle: "Acme Corp — November 2026",
+      heading: "Highlights",
+      bullet_1: "Revenue up 18% quarter over quarter",
+      bullet_2: "Operating costs held flat against plan",
+      closing: "Thank You",
+      date: "2026-11-08",
+    };
+
+    const SABOTAGE = new URLSearchParams(location.search).has("sabotage");
+
+    /**
+     * Collect every string inside an unknown-shaped parse tree.
+     * Strings, arrays and plain objects; skips byte-holding keys;
+     * guards against reference cycles. Never throws on odd values.
+     */
+    function collectStrings(node, out, seen) {
+      if (typeof node === "string") { out.push(node); return out; }
+      if (Array.isArray(node)) { for (const item of node) collectStrings(item, out, seen); return out; }
+      if (node && typeof node === "object") {
+        if (seen.has(node)) return out;
+        seen.add(node);
+        for (const key of Object.keys(node)) {
+          if (SKIP_KEYS.has(key)) continue;
+          collectStrings(node[key], out, seen);
+        }
+      }
+      return out;
+    }
+
+    /** Save bytes on the user's device with a temporary anchor. */
+    function triggerDownload(blob, filename) {
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      link.rel = "noopener";
+      link.style.position = "fixed";
+      link.style.opacity = "0";
+      link.style.pointerEvents = "none";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      return url; // caller revokes it later
+    }
+
+    async function run() {
+      /* 1 — fetch the template */
+      let response;
+      try {
+        response = await fetch(TEMPLATE_URL);
+      } catch (error) {
+        throw new Error(
+          `template fetch failed: ${error && error.message ? error.message : String(error)}\n` +
+            `  input: fetch("${TEMPLATE_URL}")`
+        );
+      }
+      if (!response.ok) throw new Error(`template fetch ${response.status} from ${TEMPLATE_URL}`);
+
+      let parsePresentation, patchPresentation;
+      try {
+        ({ parsePresentation, patchPresentation } = await import(SPECIFIER));
+      } catch (error) {
+        throw new Error(
+          `could not import the library: ${error && error.message ? error.message : String(error)}\n` +
+            `  input: import("${SPECIFIER}")`
+        );
+      }
+
+      /* the raw bytes: patchPresentation parses `data` itself, so it must be
+         given bytes (or a Blob), never an already-parsed object */
+      let currentBytes;
+      try {
+        currentBytes = new Uint8Array(await response.arrayBuffer());
+      } catch (error) {
+        throw new Error(
+          `could not read the template bytes: ${error && error.message ? error.message : String(error)}`
+        );
+      }
+
+      /* 1 (cont.) — parse it for placeholder discovery */
+      let parsed;
+      try {
+        parsed = await parsePresentation(new Blob([currentBytes], { type: PPTX_MIME }));
+      } catch (error) {
+        throw new Error(
+          `parsePresentation threw: ${error && error.message ? error.message : String(error)}\n` +
+            `  input: Blob(${currentBytes.byteLength} bytes) from ${TEMPLATE_URL}`
+        );
+      }
+      if (!Array.isArray(parsed.slides)) {
+        throw new Error(
+          `parsed.slides is not an array\n  received: ${Object.prototype.toString.call(parsed.slides)}`
+        );
+      }
+
+      /* 2 — discover each placeholder and the slide index it lives on */
+      const discovered = [];
+      parsed.slides.forEach((slide, index) => {
+        const strings = collectStrings(slide, [], new WeakSet());
+        const onThisSlide = new Set();
+        for (const text of strings) {
+          PLACEHOLDER_RE.lastIndex = 0;
+          let match;
+          while ((match = PLACEHOLDER_RE.exec(text)) !== null) {
+            const name = match[1].trim();
+            if (name && !onThisSlide.has(name)) {
+              onThisSlide.add(name);
+              discovered.push({ name, index });
+            }
+          }
+        }
+      });
+
+      const commands = discovered.map(({ name, index }) => ({
+        type: "replace",
+        at: { field: "slides", route: [{ index }], text: { placeholder: name } },
+        value: VALUES[name] !== undefined ? VALUES[name] : "[" + name + "]",
+      }));
+
+      let sabotageName = "";
+      if (SABOTAGE) {
+        /* one unknown placeholder: proves the WARN-and-continue path */
+        sabotageName = "ghost_placeholder";
+        commands.push({
+          type: "replace",
+          at: { field: "slides", route: [{ index: 0 }], text: { placeholder: sabotageName } },
+          value: "this text must never appear in the output",
+        });
+      }
+
+      /* 3 — one patch call per command, output bytes chained into the next */
+      const warnings = [];
+      let applied = 0;
+      for (const command of commands) {
+        const name = command.at.text.placeholder;
+        try {
+          const out = await patchPresentation({ data: currentBytes, commands: [command] });
+          /* 4 — the return type is validated before it is used as the next input */
+          if (!(out instanceof Uint8Array)) {
+            throw new Error(`patch returned ${typeof out}`);
+          }
+          currentBytes = out;
+          applied += 1;
+        } catch (error) {
+          const message = error && error.message ? error.message : String(error);
+          if (message.startsWith("patch returned ")) throw error; // hard stop, per spec
+          const line = `WARN: placeholder ${name} failed: ${message}`;
+          warnings.push(line);
+          console.warn(line);
+        }
+      }
+
+      logEl.textContent =
+        `template:   ${TEMPLATE_URL} (${currentBytes.byteLength} bytes in, chained)\n` +
+        `discovered: ${discovered.map((d) => `${d.name}@${d.index}`).join(", ") || "(none)"}\n` +
+        `commands:   ${commands.length}${SABOTAGE ? ` (including 1 deliberate bad command: ${sabotageName})` : ""}\n` +
+        `applied:    ${applied}\n` +
+        `skipped:    ${warnings.length}\n` +
+        (warnings.length ? `\n${warnings.join("\n")}\n` : "");
+
+      if (applied === 0) {
+        throw new Error(`no commands applied — every placeholder failed. See the WARN lines above.`);
+      }
+
+      /* 5 — wrap the bytes ourselves; no outputType option is guessed */
+      const blob = new Blob([currentBytes], { type: PPTX_MIME });
+      const url = triggerDownload(blob, OUTPUT_NAME);
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+
+      /* the browser may block a download without a user gesture — offer a button */
+      againBtn.style.display = "inline-block";
+      againBtn.onclick = () => triggerDownload(blob, OUTPUT_NAME);
+
+      /* 6 — the one result line */
+      resultEl.textContent =
+        `PASS: patched ${applied} placeholders, downloaded ${OUTPUT_NAME} (${blob.size} bytes)`;
+    }
+
+    run().catch((error) => {
+      resultEl.textContent = "FAIL: " + (error && error.message ? error.message : String(error));
+      logEl.textContent = logEl.textContent + "\n" + String((error && error.stack) || error || "");
+    });
+  </script>
+</body>
+</html>
