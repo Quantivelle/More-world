@@ -6,7 +6,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "check": "node --check app.js && node --check server.js && node --check sw.js && node --check docx.js && node --check pdf.js && node --check pptx.js && node --check webdecide.js && node --check websearch.js && node --check webstate.js && node --check tools/build-templates.js && node --check tools/generate_pdf_templates.js && node --check tools/verify-templates.js",
+    "check": "node --check app.js && node --check server.js && node --check sw.js && node --check docx.js && node --check pdf.js && node --check pptx.js && node --check webdecide.js && node --check websearch.js && node --check webstate.js && node --check tools/build-templates.js && node --check tools/generate_pdf_templates.js && node --check tools/verify-templates.js && node --check tools/make-pptx-sample.mjs",
     "build:templates": "node tools/build-templates.js",
     "verify:templates": "node tools/verify-templates.js",
     "generate:pdf-templates": "node tools/generate_pdf_templates.js"
@@ -16,6 +16,7 @@
   },
   "license": "MIT",
   "devDependencies": {
+    "@office-open/pptx": "0.15.1",
     "easy-template-x": "7.0.1",
     "pdf-lib": "^1.17.1",
     "pdfkit": "^0.20.2"
