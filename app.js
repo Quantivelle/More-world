@@ -281,17 +281,25 @@
                   const op = pptxStored.ops[0];
                   const key = typeof pptTemplateKey === "function" ? pptTemplateKey(op.template || op.kind || op.deck || "pitch-deck") : "pitch-deck";
                   const restoredProse = String(storedContent || "").trim();
+                  /* A deck that was already built keeps the file it was built
+                     with: rebuilding it here would drop the stored bytes and
+                     leave a card whose Download has to build the deck again,
+                     which fails whenever the template tool cannot be reached. */
+                  const already = message.pptx && message.pptx.filename
+                    ? message.pptx
+                    : null;
                   return {
                     ...message,
                     /* a deck-only message still says what it built after a reload */
                     content: restoredProse || (typeof derivePptPlan === "function" ? derivePptPlan(op) : ""),
-                    pptx: {
+                    pptx: already || {
                       template: key,
                       filename: pptxFilename(op.filename, key),
                       plan: { template: PPT_TEMPLATES[key] || key + ".pptx", slides: op.slides },
                       slideCount: Array.isArray(op.slides) ? op.slides.length : 0,
                       size: 0,
                       summary: "",
+                      fileKey: "",
                     },
                   };
                 }
@@ -545,6 +553,25 @@
     return l === "files" || /^(?:doc|docx|docu|document|word|worddoc|worddocument)$/.test(l);
   };
   const isPdfFenceLang = (lang) => /^(?:pdf|pdf-form|pdfform)$/.test(String(lang || "").toLowerCase().trim());
+  /* every label a model may put on the deck block — exactly like the
+     document and PDF blocks above, its payload is machine data and is
+     never something the user should read in the chat */
+  const isPptFenceLang = (lang) =>
+    /^(?:pptx|ppt|pptm|powerpoint|slides?|slide-deck|deck|decks|presentation)$/.test(String(lang || "").toLowerCase().trim());
+  /* Is this fenced block really a deck? The label alone is not enough: a
+     model may write an ordinary code block under a word like "slides", and
+     hiding it would lose the answer. A block that is a deck — or a deck the
+     parser could not quite read — is machine data and stays hidden, so a
+     malformed payload is never printed as JSON either. */
+  function looksLikeDeckPayload(code) {
+    const s = String(code == null ? "" : code).trim();
+    if (!s) return true; // a fence that has only just been opened
+    if (!/[\[{]/.test(s)) return false; // prose or commands: leave it visible
+    try {
+      if (extractPptOps("```pptx\n" + s + "\n```").ops.length) return true;
+    } catch {}
+    return /"(?:slides|template|kind|deck|index|fields)"\s*:/.test(s);
+  }
   /* the task tool block — tool data, never rendered */
   const isTaskToolFenceLang = (lang) => /^(?:task|tasks|reminder|reminders|todo|todos|remind)$/.test(String(lang || "").toLowerCase().trim());
   /* true when some code or text is a tool call (web_search / web_fetch and
@@ -606,7 +633,7 @@
     const s = String(text == null ? "" : text);
     const kept = [];
     s.replace(/```[ \t]*([\w+-]*)[ \t]*\r?\n?([\s\S]*?)```/g, (m, lang, body) => {
-      if (isDocFenceLang(lang) || isPdfFenceLang(lang)) {
+      if (isDocFenceLang(lang) || isPdfFenceLang(lang) || isPptFenceLang(lang)) {
         kept.push(m);
       }
       return m;
@@ -639,6 +666,8 @@
         // the document tool block: raw JSON, never rendered — not even while it streams
         if (isDocFenceLang(lang)) continue;
         if (isPdfFenceLang(lang)) continue;
+        // the deck block is machine data too — never shown as code
+        if (isPptFenceLang(lang) && looksLikeDeckPayload(code)) continue;
         // task / reminder tool blocks are tool data, never rendered
         if (isTaskToolFenceLang(lang)) continue;
         // tool calls are shown as system status only — never as code
@@ -1452,6 +1481,49 @@
   /* ---------------------------------------------------------
      5. dom build helpers
      --------------------------------------------------------- */
+
+  /* the row of buttons under a message. It is built again whenever the
+     message gains a file, so a document, PDF or deck finished after the
+     reply was painted still gets its Download button here. */
+  function buildActionRow(m) {
+    const acts = document.createElement("div");
+    acts.className = "acts";
+    const b = (id, label, fn, cls) => {
+      const btn = document.createElement("button");
+      btn.title = label;
+      btn.setAttribute("aria-label", label);
+      if (cls) btn.className = cls;
+      btn.innerHTML = icon(id, "ic sm");
+      on(btn, "click", fn);
+      return btn;
+    };
+    acts.appendChild(b("i-copy", "Copy", () => copyText(m.content)));
+    if (m.role === "user") acts.appendChild(b("i-edit", "Edit and resend", () => editMessage(m)));
+    else {
+      acts.appendChild(b("i-refresh", m.error ? "Retry" : "Regenerate", () => regenerate(m)));
+      acts.appendChild(b("i-volume", "Read aloud", () => speak(m.content)));
+      // a document built for this answer stays downloadable forever
+      if (m.doc && m.doc.filename)
+        acts.appendChild(b("i-download", "Download " + m.doc.filename, () => downloadDocx(m.doc)));
+      if (m.pdf && m.pdf.filename)
+        acts.appendChild(b("i-download", "Download " + m.pdf.filename, () => downloadPdf(m.pdf)));
+      // a deck built for this answer stays downloadable forever, exactly
+      // like the Word file and the PDF
+      if (m.pptx && m.pptx.filename && !m.pptx.previewOnly)
+        acts.appendChild(b("i-download", "Download " + m.pptx.filename, () => downloadPptx(m.pptx)));
+    }
+    return acts;
+  }
+
+  /* put a fresh action row into a message that is already on screen */
+  function refreshActionRow(m, host) {
+    if (!host) return;
+    const node = host.querySelector(".acts");
+    if (!node) return;
+    const fresh = buildActionRow(m);
+    node.replaceWith(fresh);
+  }
+
   function msgNode(m, opts = {}) {
     const wrap = document.createElement("div");
     wrap.className = "msg " + m.role;
@@ -1485,28 +1557,7 @@
       `<span>·</span><span>${t.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>` +
       (m.steps && m.steps.length ? `<span>·</span><span>${m.steps.length} steps</span>` : "") +
       (m.error ? `<span>·</span><span style="color:var(--err)">failed</span>` : "");
-    const acts = document.createElement("div");
-    acts.className = "acts";
-    const b = (id, label, fn, cls) => {
-      const btn = document.createElement("button");
-      btn.title = label;
-      btn.setAttribute("aria-label", label);
-      if (cls) btn.className = cls;
-      btn.innerHTML = icon(id, "ic sm");
-      on(btn, "click", fn);
-      return btn;
-    };
-    acts.appendChild(b("i-copy", "Copy", () => copyText(m.content)));
-    if (m.role === "user") acts.appendChild(b("i-edit", "Edit and resend", () => editMessage(m)));
-    else {
-      acts.appendChild(b("i-refresh", m.error ? "Retry" : "Regenerate", () => regenerate(m)));
-      acts.appendChild(b("i-volume", "Read aloud", () => speak(m.content)));
-      // a document built for this answer stays downloadable forever
-      if (m.doc && m.doc.filename)
-        acts.appendChild(b("i-download", "Download " + m.doc.filename, () => downloadDocx(m.doc)));
-      if (m.pdf && m.pdf.filename)
-        acts.appendChild(b("i-download", "Download " + m.pdf.filename, () => downloadPdf(m.pdf)));
-    }
+    const acts = buildActionRow(m);
     const col = document.createElement("div");
     if (m.role === "assistant") {
       // the per-message status row lives where the thinking block used to be,
@@ -2469,14 +2520,23 @@ Never explain. Output only the JSON.`;
           const { ops: pdfOps, clean: afterPdf, summary: pdfSummary } = typeof extractPdfOps === "function"
             ? extractPdfOps(stripped)
             : { ops: [], clean: stripped, summary: "" };
-          const { ops: pptOps, clean: afterPptx } = typeof extractPptOps === "function"
+          const { ops: pptOps, clean: afterPptx, summary: pptSummary } = typeof extractPptOps === "function"
             ? extractPptOps(afterPdf)
-            : { ops: [], clean: afterPdf };
+            : { ops: [], clean: afterPdf, summary: "" };
           const { ops: docOps, clean: afterDoc, summary: documentSummary } = extractDocOps(afterPptx);
           let clean = afterDoc;
 
           // a deck-only answer still shows what was built, never raw JSON
           if (pptOps.length && !clean.trim()) clean = derivePptPlan(pptOps[0]);
+          /* A deck reads the way a document does: the reply states what the
+             deck holds, and whatever the model wrote after the block is kept
+             as the note under the card — so the same words never appear
+             twice in a row. A reply with real substance in it is left as the
+             model wrote it; only the short plan-plus-note shape is restated. */
+          if (pptOps.length && !docOps.length && !pdfOps.length && clean.trim().length <= 600) {
+            const deckPlan = derivePptPlan(pptOps[0]);
+            if (String(deckPlan || "").trim()) clean = deckPlan;
+          }
 
           // Keep only a short plan from document turns; never expose internal
           // document-writing analysis or the payload as chat prose.
@@ -2542,7 +2602,7 @@ Never explain. Output only the JSON.`;
           let builtPptx = null;
           if (pptOps.length) {
             if (typeof showPptxCreating === "function") showPptxCreating(assistant, null, chat);
-            builtPptx = await runPptxOps(pptOps, chat, assistant, "");
+            builtPptx = await runPptxOps(pptOps, chat, assistant, pptSummary);
           }
           if (!acc && (builtDoc || builtPdf || builtPptx)) acc = "";
         }
@@ -3381,6 +3441,7 @@ Never explain. Output only the JSON.`;
   let currentArtifact = null;
   let currentDoc = null; // the Word file open in the side pane
   let currentPdf = null; // the PDF file open in the side pane
+  let currentPptx = null; // the slide deck open in the side pane
 
   async function openArtifact(id) {
     const a = S.artifacts.find((x) => x.id === id);
@@ -3431,7 +3492,7 @@ Never explain. Output only the JSON.`;
   }
 
   function stepArtifact(dir) {
-    if (currentDoc) return;
+    if (currentDoc || currentPptx) return;
     const a = S.artifacts.find((x) => x.id === currentArtifact);
     if (!a) return;
     const list = S.artifacts.filter((x) => x.chatId === a.chatId);
@@ -3450,6 +3511,7 @@ Never explain. Output only the JSON.`;
       try { URL.revokeObjectURL(currentPdf.url); } catch {}
     }
     currentPdf = null;
+    currentPptx = null;
   }
 
   /* ---------------------------------------------------------
@@ -6790,8 +6852,19 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       (count > 1 ? `<div class="ps-more">+ ${count - 1} more slide${count === 2 ? "" : "s"}</div>` : "") +
       `</div>` +
       `</figure>` +
-      `<p class="body doc-after-summary" data-pptx-summary>${esc(pptxReadySummary(m))}</p>`
+      pptxNoteHtml(m)
     );
+  }
+
+  /* The note under the card repeats what the deck holds, or what the model
+     wrote after the block. When the reply above already ends with those very
+     words, printing them again is just noise — so it is left out. */
+  function pptxNoteHtml(m) {
+    const note = String(pptxReadySummary(m) || "").trim();
+    if (!note) return "";
+    const said = String((m && m.content) || "").replace(/\s+/g, " ").trim();
+    if (said === note || (said.length > note.length && said.slice(-note.length) === note)) return "";
+    return `<p class="body doc-after-summary" data-pptx-summary>${esc(note)}</p>`;
   }
 
   /* ---------------------------------------------------------
@@ -6927,7 +7000,8 @@ Rules: only save personal, durable facts about the user — never secrets, crede
 
   function extractPptOps(text) {
     const out = [];
-    let s = String(text == null ? "" : text);
+    const original = String(text == null ? "" : text);
+    let s = original;
 
     /* the documented form: ```pptx ... ``` — inside a deck fence the slides
        themselves are enough, a model that leaves out the template name still
@@ -6969,8 +7043,14 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       /* only what belongs to that block: a second fence means it ended there */
       let body = openFence[1];
       const nextFence = body.indexOf("```");
-      if (nextFence >= 0) body = body.slice(0, nextFence);
+      const closed = nextFence >= 0;
+      if (closed) body = body.slice(0, nextFence);
       const ops = parsePptOpsBody(pptSalvageTruncated(body)).filter((o) => isPptOpPayload(o, "deck"));
+      /* A closed block that holds no deck is ordinary writing that happens
+         to carry a deck-ish label: it belongs to the reply and must stay.
+         An open one that is not a deck either is left alone as well - only
+         a block that really is a deck, finished or cut off, is taken out. */
+      if (!ops.length && closed) break;
       ops.forEach((o) => out.push(o));
       /* a half-written deck is not shown to the user either way: the words
          before it stay, the JSON goes */
@@ -6978,7 +7058,23 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       s = (s.slice(0, openFence.index) + s.slice(openFence.index + consumed)).replace(/\s+$/, "");
     }
 
-    return { ops: out, clean: s, summary: "" };
+    /* what the model wrote after the block is the note on the card, the same
+       way the document and PDF tools read theirs */
+    let summary = "";
+    const fenceRe = /```[ \t]*(?:pptx|ppt|powerpoint|slides?|deck|presentation)[ \t]*\r?\n?[\s\S]*?```/gi;
+    let hit = null;
+    let found;
+    while ((found = fenceRe.exec(original)) !== null) hit = found;
+    if (hit) summary = original.slice(hit.index + hit[0].length).replace(/```[\s\S]*$/g, " ").replace(/\s+/g, " ").trim();
+    /* A model that was nudged to continue can leave a second block behind
+       the first one: what follows is then machine data again, not the note
+       it meant to write. Only real prose is kept as the card's note. */
+    if (summary && (/"(?:slides|template|kind|deck|fields)"\s*:/.test(summary) ||
+        /^\s*(?:pptx|ppt|powerpoint|slides?|deck|presentation)\b[\s\S]*$/i.test(summary))) {
+      summary = "";
+    }
+
+    return { ops: out, clean: s, summary };
   }
 
   /* the message node is never rebuilt after the answer finishes, so the
@@ -6995,10 +7091,17 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     host.querySelectorAll("[data-doc-summary]").forEach((el) => el.remove());
     host.querySelectorAll("[data-pdf-summary]").forEach((el) => el.remove());
     host.querySelectorAll("[data-pptx-summary]").forEach((el) => el.remove());
-    const html = docCardHtml(m) || pdfCardHtml(m) || pptxCardHtml(m);
-    if (!html) return;
-    const body = host.querySelector(".body");
-    if (body) body.insertAdjacentHTML("afterend", html);
+    /* every file this answer carries gets its card, in the same order the
+       thread renders them: a reply that built a document and a deck shows
+       both, not just the first one */
+    const html = [docCardHtml(m), pdfCardHtml(m), pptxCardHtml(m)].filter(Boolean).join("");
+    if (html) {
+      const body = host.querySelector(".body");
+      if (body) body.insertAdjacentHTML("afterend", html);
+    }
+    /* the row under the message was built before the file existed: give it
+       the Download button now, so all three kinds behave the same */
+    refreshActionRow(m, host);
   }
 
   /* the model is writing its document block: the JSON never renders (md
@@ -7153,6 +7256,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       host.querySelectorAll("[data-pdf-card]").forEach((el) => el.remove());
       host.querySelectorAll("[data-doc-summary]").forEach((el) => el.remove());
       host.querySelectorAll("[data-pdf-summary]").forEach((el) => el.remove());
+      host.querySelectorAll("[data-pptx-summary]").forEach((el) => el.remove());
       const body = host.querySelector(".body");
       if (body && !host.querySelector("[data-pptx-card]")) {
         body.insertAdjacentHTML(
@@ -7179,6 +7283,14 @@ Rules: only save personal, durable facts about the user — never secrets, crede
   function showDocCreating(m, node, chat) {
     if (!m) return;
     const host = node || $("#threadInner").querySelector('[data-id="' + m.id + '"]');
+    if (host) {
+      // remove a PDF or deck skeleton the same live message picked up first
+      host.querySelectorAll("[data-pdf-card]").forEach((el) => el.remove());
+      host.querySelectorAll("[data-pptx-card]").forEach((el) => el.remove());
+      host.querySelectorAll("[data-pdf-summary]").forEach((el) => el.remove());
+      host.querySelectorAll("[data-pptx-summary]").forEach((el) => el.remove());
+      host.querySelectorAll("[data-doc-summary]").forEach((el) => el.remove());
+    }
     if (host && !host.querySelector("[data-doc-card]")) {
       const body = host.querySelector(".body");
       if (body) body.insertAdjacentHTML("afterend", docSkeletonHtml());
@@ -7363,7 +7475,10 @@ Rules: only save personal, durable facts about the user — never secrets, crede
      code that draws the deck when no file could be assembled, so both agree
      on what the model asked for. */
   function pptBuildPlan(op) {
-    const raw = Array.isArray(op && op.slides) ? op.slides : [];
+    /* slides may arrive as an array, or as an object keyed by number;
+       pptSlidesArray accepts both, and the deck builder must accept what
+       the detector already recognised */
+    const raw = pptSlidesArray(op && op.slides);
     const key = pptTemplateKey((op && op.template) || (op && op.kind) || (op && op.deck) || "pitch-deck");
     const file = PPT_TEMPLATES[key] || key + ".pptx";
     /* accept {index, fields} and a flat {index, ...values} shape, so a model
@@ -7441,7 +7556,9 @@ Rules: only save personal, durable facts about the user — never secrets, crede
             slideCount: pptx.slideCount || (Array.isArray(pptx.slides) ? pptx.slides.length : 0),
             slides: Array.isArray(pptx.slides) ? pptx.slides : [],
             size: pptx.size,
-            summary: String(modelSummary || "").trim(),
+            summary: typeof normalizeDocumentSummary === "function"
+              ? normalizeDocumentSummary(modelSummary)
+              : String(modelSummary || "").trim(),
           };
           if (pptx.blob) keepFile("pptx:" + assistant.id, pptx.blob);
           const live = $("#threadInner").querySelector('[data-id="' + assistant.id + '"]');
@@ -8777,6 +8894,11 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     on($("#btnApDownload"), "click", () => {
       if (currentDoc) return downloadDocx(currentDoc);
       if (currentPdf) return downloadPdf(currentPdf);
+      /* a deck open in the pane downloads from here too, the same way the
+         Word file and the PDF do */
+      if (currentPptx && currentPptx.previewOnly)
+        return toast("That presentation has no file — it could not be built on this device");
+      if (currentPptx) return downloadPptx(currentPptx);
       const a = S.artifacts.find((x) => x.id === currentArtifact);
       if (!a) return toast("No artifact open");
       const ext = a.lang === "html" || a.lang === "htm" ? "html" : a.lang === "svg" || a.lang === "xml" ? "svg" : a.lang === "markdown" || a.lang === "md" ? "md" : "txt";
