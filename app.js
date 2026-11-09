@@ -381,12 +381,39 @@
           activeChatId: S.activeChatId,
         };
         let json = JSON.stringify(payload);
-        while (json.length > CFG.storageBudget && chats.length > 1) {
-          chats.shift();
+        /* Shrink in one step: dropping a single chat at a time re-serialised
+           the whole history on every pass, which froze the app for as long as
+           it took to fit. The old loop stays underneath as a safety net. */
+        if (json.length > CFG.storageBudget && chats.length > 1) {
+          const avg = json.length / chats.length;
+          let drop = avg > 0 ? Math.ceil((json.length - CFG.storageBudget) / avg) : 1;
+          drop = Math.max(1, Math.min(drop, chats.length - 1));
+          chats.splice(0, drop);
           payload.chats = chats;
           json = JSON.stringify(payload);
+          while (json.length > CFG.storageBudget && chats.length > 1) {
+            chats.shift();
+            payload.chats = chats;
+            json = JSON.stringify(payload);
+          }
         }
-        localStorage.setItem(CFG.storeKey, json);
+        try {
+          localStorage.setItem(CFG.storeKey, json);
+        } catch (e) {
+          /* the browser's own quota is full: keep the newest half of the
+             history and try again, so a full disk never costs the whole
+             conversation - it costs the oldest part of it */
+          for (let attempt = 0; attempt < 5 && chats.length > 1; attempt += 1) {
+            chats.splice(0, Math.ceil(chats.length / 2));
+            payload.chats = chats;
+            json = JSON.stringify(payload);
+            try {
+              localStorage.setItem(CFG.storeKey, json);
+              break;
+            } catch {}
+          }
+          console.warn("state save: the browser storage is full — kept the newest " + chats.length + " chats");
+        }
       } catch (e) {
         console.warn("state save failed", e);
       }
@@ -1967,7 +1994,7 @@ Never explain. Output only the JSON.`;
     // The app activates this turn only after it actually sees a document block.
     let docTurn = false;
     currentReason = "";
-    const paint = () => {
+    const paintFrame = () => {
       raf = 0;
       const now = performance.now();
       if (now - lastPaint < 70) {
@@ -2026,6 +2053,15 @@ Never explain. Output only the JSON.`;
         touchStep(assistant, "writing", "Composing the reply — " + acc.length + " characters so far.");
       } else if (last && last.kind === "thinking") {
         touchStep(assistant, "thinking", "Working out the answer — " + reason.length + " characters of reasoning so far.");
+      }
+    };
+    /* One frame that fails must never cost the user their answer: the stream
+       keeps running and the next frame paints what it can. */
+    const paint = () => {
+      try {
+        paintFrame();
+      } catch (e) {
+        console.warn("[paint]", (e && e.message) || e);
       }
     };
 

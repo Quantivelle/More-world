@@ -1244,6 +1244,21 @@ const server = http.createServer(async (req, res) => {
   return serveStatic(req, res, p);
 });
 
+/* A port already in use is the one failure that stops the app before it ever
+   serves a page: without this the error surfaces as a bare stack trace and a
+   process that answers nothing, which looks exactly like a crashed app. */
+server.on("error", (e) => {
+  if (e && e.code === "EADDRINUSE") {
+    console.error(
+      `Port ${PORT} is already in use — OpenChat is very likely already running in another window or tab.\n` +
+        `Close that one and start again, or run it on another port: PORT=5174 node server.js`
+    );
+  } else {
+    console.error("[server]", (e && e.message) || e);
+  }
+  process.exit(1);
+});
+
 /* Listen once tracing has either started or been skipped, so no model call is
    made before Respan is ready. Without a key this resolves immediately. */
 respanReady.then(() => {
