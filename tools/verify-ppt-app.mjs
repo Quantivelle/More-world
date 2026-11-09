@@ -141,9 +141,38 @@ result = api.extractPptOps(prose);
 check("prose: no ops", result.ops.length, 0);
 check("prose: other fences intact", /```js/.test(result.clean), true);
 check("malformed json: no ops", api.extractPptOps("```pptx\n{not json at all\n```\n").ops.length, 0);
-check("no template: no ops", api.extractPptOps(block({ slides: [{ index: 0, fields: { title: "Acme" } }] })).ops.length, 0);
+/* A deck fence says what the block is: slides alone are enough, otherwise a
+   model that leaves out the template gets its JSON printed on the screen. */
+check("no template, deck fence: accepted", api.extractPptOps(block({ slides: [{ index: 0, fields: { title: "Acme" } }] })).ops.length, 1);
+check("no template, deck fence: block stripped", /```pptx/.test(api.extractPptOps(block({ slides: [{ index: 0, fields: { title: "Acme" } }] })).clean), false);
+check("a title instead of a template: accepted", api.extractPptOps(block({ title: "Acme pitch", slides: [{ index: 0, fields: { title: "Acme" } }] })).ops.length, 1);
+check("a filename instead of a template: accepted", api.extractPptOps(block({ filename: "acme.pptx", slides: [{ index: 0, fields: { title: "Acme" } }] })).ops.length, 1);
+/* inside any other fence the block has to name a file as well before it is
+   taken, so ordinary JSON in the answer is left alone */
+check("no template, json fence: no ops", api.extractPptOps(block({ slides: [{ index: 0, fields: { title: "Acme" } }] }, "json")).ops.length, 0);
+check("no template but a filename, json fence: accepted", api.extractPptOps(block({ filename: "acme.pptx", slides: [{ index: 0, fields: { title: "Acme" } }] }, "json")).ops.length, 1);
+check("powerpoint fence: accepted", api.extractPptOps(block({ template: "pitch-deck", slides: [{ index: 0, fields: { title: "Acme" } }] }, "powerpoint")).ops.length, 1);
 check("empty slides: no ops", api.extractPptOps(block({ template: "pitch-deck", slides: [] })).ops.length, 0);
 check("slide with no content: no ops", api.extractPptOps(block({ template: "pitch-deck", slides: [{ index: 0 }] })).ops.length, 0);
+
+/* ---------- a deck the stream cut in half ---------- */
+const wholeDeck = JSON.stringify({
+  template: "pitch-deck",
+  filename: "acme.pptx",
+  slides: [
+    { index: 0, fields: { title: "Acme", subtitle: "Seed round", date: "Nov 2026" } },
+    { index: 1, fields: { heading: "Problem", b1: "One", b2: "Two" } },
+    { index: 2, fields: { heading: "Solution", b1: "One", b2: "Two" } },
+    { index: 3, fields: { heading: "Market", b1: "One", b2: "Two" } },
+  ],
+});
+const cutOff = "Here is the deck.\n\n```pptx\n" + wholeDeck.slice(0, Math.floor(wholeDeck.length * 0.7));
+const salvaged = api.extractPptOps(cutOff);
+check("cut off mid-JSON: the deck is kept", salvaged.ops.length, 1);
+check("cut off mid-JSON: whole slides survive", (salvaged.ops[0] && salvaged.ops[0].slides.length) > 0, true);
+check("cut off mid-JSON: the last half-written slide is dropped", (salvaged.ops[0] && salvaged.ops[0].slides.length) < 4, true);
+check("cut off mid-JSON: no JSON left on the screen", /```|"slides"/.test(salvaged.clean), false);
+check("cut off mid-JSON: the words before it stay", /Here is the deck/.test(salvaged.clean), true);
 
 /* ---------- template resolution ---------- */
 check("key: exact", api.pptTemplateKey("pitch-deck"), "pitch-deck");
