@@ -7310,6 +7310,9 @@ Rules: only save personal, durable facts about the user — never secrets, crede
             /* the finished file is kept so Download works even when the
                template or the tool module is gone by then */
             blob: pptx.blob || null,
+            /* and it is written to the device, so it is still there after
+               a reload, when the file can no longer be rebuilt */
+            fileKey: pptx.blob ? "pptx:" + assistant.id : "",
             fromTemplate: pptx.fromTemplate !== false,
             plan: pptx.plan || null,
             slideCount: pptx.slideCount || (Array.isArray(pptx.slides) ? pptx.slides.length : 0),
@@ -7317,6 +7320,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
             size: pptx.size,
             summary: String(modelSummary || "").trim(),
           };
+          if (pptx.blob) keepFile("pptx:" + assistant.id, pptx.blob);
           const live = $("#threadInner").querySelector('[data-id="' + assistant.id + '"]');
           if (live) refreshDocCard(assistant, live);
         }
@@ -7355,6 +7359,77 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     return built;
   }
 
+  /* ---------------------------------------------------------
+     the finished file: kept on the device so Download keeps
+     working after a reload, without rebuilding the deck
+     ---------------------------------------------------------
+     A built deck only lives in memory, and localStorage cannot hold file
+     bytes — so after a reload Download had to rebuild the deck from its
+     plan, which needs the PowerPoint tool again. The finished file is
+     therefore stored here, and Download takes it back from here. */
+  const FILE_DB = "openchat-files";
+  const FILE_STORE = "files";
+  let filesDbPromise = null;
+  /* IndexedDB keeps the bytes out of localStorage, whose budget is shared
+     with the whole conversation. Where it is unavailable (private
+     browsing) the deck is rebuilt from its plan, exactly as before. */
+  function filesDb() {
+    if (filesDbPromise) return filesDbPromise;
+    filesDbPromise = new Promise((resolve) => {
+      let done = false;
+      const finish = (value) => { if (!done) { done = true; resolve(value); } };
+      try {
+        if (typeof indexedDB === "undefined") return finish(null);
+        const req = indexedDB.open(FILE_DB, 1);
+        req.onupgradeneeded = () => { try { req.result.createObjectStore(FILE_STORE); } catch {} };
+        req.onsuccess = () => finish(req.result);
+        req.onerror = () => finish(null);
+        req.onblocked = () => finish(null);
+        setTimeout(() => finish(null), 4000);
+      } catch {
+        finish(null);
+      }
+    });
+    return filesDbPromise;
+  }
+
+  async function keepFile(key, blob) {
+    if (!key || !blob || !blob.size) return;
+    const db = await filesDb();
+    if (!db) return;
+    try {
+      /* bytes and type travel together: both survive being stored */
+      const bytes = await blob.arrayBuffer();
+      await new Promise((resolve) => {
+        let tx;
+        try { tx = db.transaction(FILE_STORE, "readwrite"); } catch { return resolve(); }
+        try { tx.objectStore(FILE_STORE).put({ type: blob.type || "", bytes }, key); } catch { return resolve(); }
+        tx.oncomplete = resolve;
+        tx.onerror = resolve;
+        tx.onabort = resolve;
+      });
+    } catch {}
+  }
+
+  async function storedFile(key) {
+    if (!key) return null;
+    const db = await filesDb();
+    if (!db) return null;
+    try {
+      const rec = await new Promise((resolve) => {
+        let tx;
+        try { tx = db.transaction(FILE_STORE, "readonly"); } catch { return resolve(null); }
+        const req = tx.objectStore(FILE_STORE).get(key);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => resolve(null);
+      });
+      if (!rec || !rec.bytes || !rec.bytes.byteLength) return null;
+      return new Blob([rec.bytes], { type: rec.type || "application/octet-stream" });
+    } catch {
+      return null;
+    }
+  }
+
   /* One click saves one file. A repeated event for the same deck — the
      browser firing the click twice, a card re-rendered under the pointer —
      must never reach the disk twice, so a deck that is already being saved
@@ -7372,6 +7447,12 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     try {
       const { downloadBlob } = await import("./docx.js");
       let blob = saved.blob && saved.blob.size ? saved.blob : null;
+      /* the file this page built is still in memory; after a reload it is
+         taken back from the device instead of being built again */
+      if (!blob && saved.fileKey) {
+        blob = await storedFile(saved.fileKey);
+        if (blob) saved.blob = blob;
+      }
       if (!blob) {
         if (!saved.plan) throw new Error("that deck no longer carries its content");
         const { fillPptTemplate, warning } = await loadPptFiller();
@@ -7455,6 +7536,8 @@ Rules: only save personal, durable facts about the user — never secrets, crede
         console.warn("[pptx-preview]", (e && e.message) || e);
       }
       if (!String(html).trim()) html = pptSlidesFallbackHtml(saved);
+      /* a deck with nothing in it says so, instead of opening a blank pane */
+      if (!String(html).trim()) html = `<div class="card body">This deck carries no slides to show.</div>`;
       const body = $("#apBody");
       if (body) body.innerHTML = `<div class="doc-sheet doc-full pptx-full-preview">${html}</div>`;
       ["#btnApPrev", "#btnApNext", "#btnApCopy"].forEach((sel) => { const el = $(sel); if (el) el.hidden = true; });
