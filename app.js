@@ -6631,6 +6631,55 @@ Rules: only save personal, durable facts about the user — never secrets, crede
 
   /* A filled template: the preview is drawn from the plan and the template's
      own palette, so the card matches the deck the user downloads. */
+  /* One slide drawn from whatever it holds: the most title-like value leads,
+     every other value follows as its own line. Used whenever a slide's own
+     field names do not match the template's kind, so content the model did
+     write is never lost to a blank rectangle. */
+  function pptSlideFromFields(fields, bar, style) {
+    const v = (x) => esc(x == null ? "" : String(x));
+    const has = (x) => x != null && String(x).trim() !== "";
+    const pt = style.pt || ((size) => `font-size:max(6px,${((Number(size) || 14) * 100 / 960).toFixed(3)}cqw)`);
+    const source = fields && typeof fields === "object" ? fields : {};
+    const keys = Object.keys(source).filter((k) => has(source[k]));
+    if (!keys.length) return "";
+    const titleKeys = ["title", "heading", "section_title", "quote", "caption", "left_head", "subtitle", "name", "label"];
+    const lead = titleKeys.find((k) => keys.includes(k)) || keys[0];
+    const rest = keys.filter((k) => k !== lead);
+    const lines = rest
+      .map((k) => String(source[k]).split(/\r?\n/).filter((line) => line.trim()))
+      .reduce((all, part) => all.concat(part), []);
+    return (
+      `<div class="ps-title" style="color:#${style.ink};font-family:${v(style.heading)};${pt(24)};font-weight:700">${v(source[lead])}</div>` +
+      bar +
+      (lines.length
+        ? `<div class="ps-body" style="color:#${style.soft};font-family:${v(style.body)};${pt(13)}">` +
+          lines.map((line) => `<div class="ps-line">${v(line)}</div>`).join("") +
+          `</div>`
+        : "")
+    );
+  }
+
+  /* the words a piece of html actually puts on the screen */
+  function pptRenderedText(html) {
+    return String(html == null ? "" : html)
+      .replace(/<[^>]*>/g, " ")
+      .replace(/&[a-z#0-9]+;/gi, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  /* Models number slides both ways: the catalog starts at 0, plenty of
+     models start at 1. Which base this deck uses is read from the deck
+     itself, so a slide lands on the kind it was written for. */
+  function pptDeckIndexBase(plan) {
+    const indexes = plan
+      .map((slide) => Number(slide && slide.index))
+      .filter((n) => Number.isFinite(n));
+    if (!indexes.length) return 0;
+    if (indexes.includes(0)) return 0;
+    return Math.min.apply(null, indexes) === 1 ? 1 : 0;
+  }
+
   function pptDeckPreviewHtml(pptx, limit) {
     const entry = typeof pptTemplateEntry === "function" ? pptTemplateEntry(pptx && pptx.template) : null;
     const c = (entry && entry.colors) ||
@@ -6643,10 +6692,16 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     const pt = (size) => `font-size:max(6px,${((Number(size) || 14) * 100 / 960).toFixed(3)}cqw)`;
     const v = (x) => esc(x == null ? "" : String(x));
     const has = (x) => x != null && String(x).trim() !== "";
+    const base = pptDeckIndexBase(plan);
     const rendered = plan
       .map((slide, i) => {
         const fields = (slide && slide.fields && typeof slide.fields === "object") ? slide.fields : {};
-        const index = Number(slide && slide.index);
+        const given = Number(slide && slide.index);
+        /* the kind comes from where the slide sits in the template, with the
+           deck's own numbering taken into account; a slide numbered past the
+           end of the template falls back to its position in the deck */
+        let index = Number.isFinite(given) ? given - base : i;
+        if (!(index >= 0 && index < kinds.length)) index = i < kinds.length ? i : kinds.length - 1;
         const kind = (kinds[index] && kinds[index].kind) || (index === 0 ? "title" : "bullets");
         const dark = kind === "title" || kind === "section" || kind === "quote" || kind === "closing";
         const bg = dark ? (kind === "section" || kind === "closing" ? c.ink : c.accent) : c.bg;
@@ -6740,6 +6795,14 @@ Rules: only save personal, durable facts about the user — never secrets, crede
             (has(fields.contact) ? `<div class="ps-foot" style="color:#${ink};opacity:.75">${v(fields.contact)}</div>` : "");
         }
 
+        /* The kind says how to lay a slide out; the words are whatever the
+           model wrote. When the kind's own keys are not the ones the model
+           used, the layout above comes out empty - so the slide is drawn
+           from the content it really carries instead of showing nothing. */
+        if (!pptRenderedText(body)) body = pptSlideFromFields(fields, bar, {
+          ink, soft, heading: f.heading, body: f.body, pt,
+        });
+
         return (
           `<div class="ps-slide" data-ps="${i + 1}" style="background:#${bg};font-family:${v(f.body)}">` +
           body +
@@ -6751,8 +6814,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
        slide kind, so no text lands — would look like a broken preview. The
        shortened card therefore leads with a slide that really shows text;
        the full preview keeps every slide, blank ones included. */
-    const hasText = (html) =>
-      String(html).replace(/<[^>]*>/g, "").replace(/&[a-z#0-9]+;/gi, "").trim() !== "";
+    const hasText = (html) => pptRenderedText(html) !== "";
     const withText = rendered.filter(hasText);
     const shown = typeof limit === "number" && limit > 0
       ? (withText.length ? withText : rendered).slice(0, limit)
@@ -7554,7 +7616,12 @@ Rules: only save personal, durable facts about the user — never secrets, crede
             fromTemplate: pptx.fromTemplate !== false,
             plan: pptx.plan || null,
             slideCount: pptx.slideCount || (Array.isArray(pptx.slides) ? pptx.slides.length : 0),
-            slides: Array.isArray(pptx.slides) ? pptx.slides : [],
+            /* the built deck is described by its plan; keeping the same
+               slides here means anything that reads them — the preview
+               above all — always has the content to draw */
+            slides: pptx.plan && Array.isArray(pptx.plan.slides)
+              ? pptx.plan.slides
+              : Array.isArray(pptx.slides) ? pptx.slides : [],
             size: pptx.size,
             summary: typeof normalizeDocumentSummary === "function"
               ? normalizeDocumentSummary(modelSummary)
