@@ -6776,21 +6776,41 @@ Rules: only save personal, durable facts about the user — never secrets, crede
   }
 
   const PPT_FENCE_RE =
-    /(?:```[ \t]*(?:pptx|ppt|slides|deck|presentation)\b|(?:^|\n)[ \t]*(?:pptx|slides|deck)[ \t]*(?:\r?\n[ \t]*)?(?=[{\[]))/i;
+    /(?:```[ \t]*(?:pptx|ppt|powerpoint|slides?|deck|presentation)\b|(?:^|\n)[ \t]*(?:pptx|powerpoint|slides?|deck)[ \t]*(?:\r?\n[ \t]*)?(?=[{\[]))/i;
 
-  function isPptOpPayload(o) {
+  /* field names that only ever belong to a slide: a block whose slides carry
+     them is a deck, even when the model forgot to name a template */
+  const PPT_SLIDE_FIELD_RE =
+    /^(title|heading|subtitle|body|quote|caption|section_title|section_note|left_head|left_body|right_head|right_body|col[1-3]|b\d+|s\d+_(?:label|value)|t\d+(?:_detail)?|r\d+c\d+|layout|notes|image|bullets?|points?|content|text)$/i;
+
+  function pptLooksLikeSlide(slide) {
+    if (!slide || typeof slide !== "object") return false;
+    if (slide.fields && typeof slide.fields === "object") return Object.keys(slide.fields).length > 0;
+    return Object.keys(slide).some((k) => PPT_SLIDE_FIELD_RE.test(k));
+  }
+
+  /* Is this JSON a deck? `mode` is "deck" when the block was written inside a
+     deck fence (```pptx and friends): there, slides alone are enough, because
+     the model has already said what it is writing. Inside any other fence the
+     block has to look unmistakably like a file before it is taken. */
+  function isPptOpPayload(o, mode) {
     if (!o || typeof o !== "object" || Array.isArray(o)) return false;
     const named = typeof o.template === "string" || typeof o.kind === "string" || typeof o.deck === "string";
-    if (!named) return false;
     const slides = pptSlidesArray(o.slides);
     if (!slides.length) return false;
     /* at least one slide has to carry real content, otherwise the block is
        prose and must be left alone */
-    return slides.some((slide) => {
+    if (!slides.some((slide) => {
       if (!slide || typeof slide !== "object") return false;
       if (slide.fields && typeof slide.fields === "object") return Object.keys(slide.fields).length > 0;
       return Object.keys(slide).filter((k) => k !== "index" && k !== "kind").length > 0;
-    });
+    })) return false;
+    if (named) return true;
+    const fileish = typeof o.filename === "string" || typeof o.file === "string" ||
+      typeof o.name === "string" || typeof o.title === "string";
+    const slideish = slides.some(pptLooksLikeSlide);
+    if (mode === "deck") return fileish || slideish;
+    return fileish && slideish;
   }
 
   /* slides may arrive as an array (normal), as an object keyed by number, or
@@ -6822,13 +6842,62 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     return (Array.isArray(value) ? value : [value]).filter((o) => o && typeof o === "object");
   }
 
+  /* A deck the model never finished writing: keep every slide that is whole
+     and drop the half-written line at the end, so a cut-off stream still
+     produces the deck instead of a wall of JSON. */
+  function pptSalvageTruncated(body) {
+    const raw = String(body == null ? "" : body);
+    if (!raw.trim()) return raw;
+    try {
+      JSON.parse(raw);
+      return raw;
+    } catch {}
+    const start = raw.search(/[{[]/);
+    if (start < 0) return raw;
+    /* walk the JSON and remember where the last complete value ended; quotes
+       are skipped so braces inside text do not confuse the walk */
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    let lastWhole = -1;
+    for (let i = start; i < raw.length; i += 1) {
+      const ch = raw[i];
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (ch === "\\") escaped = true;
+        else if (ch === '"') inString = false;
+        continue;
+      }
+      if (ch === '"') { inString = true; continue; }
+      if (ch === "{" || ch === "[") depth += 1;
+      else if (ch === "}" || ch === "]") {
+        depth -= 1;
+        lastWhole = i;
+        if (depth <= 0) break;
+      }
+    }
+    if (lastWhole < 0) return raw;
+    const cut = raw.slice(0, lastWhole + 1);
+    /* close what is still open — the slides array, the deck object, maybe a
+       half-written string — and keep the first closing that parses */
+    for (const tail of ["", "]", "]}", '"]}', "}", '"}', "\"]}"]) {
+      try {
+        JSON.parse(cut + tail);
+        return cut + tail;
+      } catch {}
+    }
+    return raw;
+  }
+
   function extractPptOps(text) {
     const out = [];
     let s = String(text == null ? "" : text);
 
-    /* the documented form: ```pptx ... ``` */
-    s = s.replace(/```[ \t]*(?:pptx|ppt|slides|deck|presentation)[ \t]*\r?\n?([\s\S]*?)```/gi, (m, body) => {
-      const ops = parsePptOpsBody(body).filter(isPptOpPayload);
+    /* the documented form: ```pptx ... ``` — inside a deck fence the slides
+       themselves are enough, a model that leaves out the template name still
+       gets its deck instead of its JSON printed on the screen */
+    s = s.replace(/```[ \t]*(?:pptx|ppt|powerpoint|slides?|deck|presentation)[ \t]*\r?\n?([\s\S]*?)```/gi, (m, body) => {
+      const ops = parsePptOpsBody(body).filter((o) => isPptOpPayload(o, "deck"));
       if (!ops.length) return m; // prose, not a tool call -> leave the block alone
       ops.forEach((o) => out.push(o));
       return "";
@@ -6836,7 +6905,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
 
     /* a model that labels the fence ```json by accident */
     s = s.replace(/```[^\r\n]*\r?\n([\s\S]*?)```/gi, (m, body) => {
-      const ops = parsePptOpsBody(body).filter(isPptOpPayload);
+      const ops = parsePptOpsBody(body).filter((o) => isPptOpPayload(o));
       if (!ops.length) return m;
       ops.forEach((o) => out.push(o));
       return "";
@@ -6849,10 +6918,28 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       const start = plain.index + plain[0].length;
       let end = typeof findJsonValueEnd === "function" ? findJsonValueEnd(s, start) : -1;
       if (end < 0) end = s.length;
-      const ops = parsePptOpsBody(s.slice(start, end)).filter(isPptOpPayload);
+      const ops = parsePptOpsBody(s.slice(start, end)).filter((o) => isPptOpPayload(o, "deck"));
       if (!ops.length) break;
       ops.forEach((o) => out.push(o));
       s = s.slice(0, plain.index) + "\n" + s.slice(end);
+    }
+
+    /* A deck fence that never got closed: the reply was cut off, or the model
+       simply never wrote the last line. The slides that did arrive become the
+       deck, and the block is never printed as JSON on the screen. */
+    for (let guard = 0; guard < 20; guard += 1) {
+      const openFence = /```[ \t]*(?:pptx|ppt|powerpoint|slides?|deck|presentation)[ \t]*\r?\n?([\s\S]*)$/i.exec(s);
+      if (!openFence) break;
+      /* only what belongs to that block: a second fence means it ended there */
+      let body = openFence[1];
+      const nextFence = body.indexOf("```");
+      if (nextFence >= 0) body = body.slice(0, nextFence);
+      const ops = parsePptOpsBody(pptSalvageTruncated(body)).filter((o) => isPptOpPayload(o, "deck"));
+      ops.forEach((o) => out.push(o));
+      /* a half-written deck is not shown to the user either way: the words
+         before it stay, the JSON goes */
+      const consumed = openFence[0].length - (openFence[1].length - body.length);
+      s = (s.slice(0, openFence.index) + s.slice(openFence.index + consumed)).replace(/\s+$/, "");
     }
 
     return { ops: out, clean: s, summary: "" };
