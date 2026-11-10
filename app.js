@@ -4248,7 +4248,7 @@ This is a single-turn workflow. In the same reply:
 3. Emit exactly ONE fenced pptx block containing the whole deck:
 
 \`\`\`pptx
-{"template":"pitch-deck","filename":"acme-pitch.pptx","slides":[{"index":0,"fields":{"title":"Acme Robotics","subtitle":"Seed round","date":"November 2026"}},{"index":1,"fields":{"heading":"The problem","b1":"Warehouses lose 12% of inventory to miscounts","b2":"Audits are manual and quarterly","b3":"Scanners cost $40k per site","b4":"Teams cannot trust the numbers"}}]}
+{"template":"pitch-deck","filename":"acme-pitch.pptx","slides":[{"index":0,"fields":{"title":"Acme Robotics","subtitle":"Seed round","date":"November 2026"}},{"index":1,"fields":{"text":"Inventory errors undermine every warehouse decision","attribution":"Quarterly inventory review","eyebrow":"THE PROBLEM"}}]}
 \`\`\`
 
 The plan stays visible; the block is stripped from chat and the deck appears on a card. After the card, add 1-3 concise sentences about the deck's content and value. Never repeat the JSON, never paste slide text into chat, never ask the user to confirm, and never explain how the file was built.
@@ -4258,7 +4258,7 @@ A template is a fixed sequence of slide kinds, listed in the catalog line for th
 
 - title    -> title, subtitle, date
 - section  -> section_title, section_note
-- bullets  -> heading, b1, b2, ... (the catalog shows the count, e.g. bullets(4) means b1 to b4)
+- bullets  -> heading, b1, b2, b3 (maximum three short supports; never send b4 or higher)
 - stats    -> heading, s1_label, s1_value, s2_label, s2_value, s3_label, s3_value
 - twoCol   -> heading, left_head, left_body, right_head, right_body
 - compare  -> heading, left_head, left_body, right_head, right_body
@@ -4266,10 +4266,25 @@ A template is a fixed sequence of slide kinds, listed in the catalog line for th
 - table    -> heading, col1, col2, col3, then r1c1, r1c2, r1c3, r2c1, ... (the catalog shows the row count)
 - quote    -> quote, author
 - closing  -> title, subtitle, contact
+- splitCallout -> heading, b1, b2, b3, callout_label (short bullets; callout_label at most four words)
+- gallery -> heading, cap1, cap2, cap3, cap4, cap5, cap6 (short captions; use only when documentation is explicitly requested)
+HONEST LIMIT — splitCallout and gallery: The filler replaces text only. These two kinds use colored placeholder blocks where a real image would go in a premium deck. A user who wants real photos must edit the downloaded .pptx in PowerPoint/Keynote/Google Slides. Do not describe these as photo-bearing layouts. Gallery: (visual placeholder — user edits pptx to add photos).
+- barChart -> heading, chart_title, c1, v1, c2, v2, c3, v3, c4, v4, c5, v5
+HONEST LIMIT: barChart is a designed mockup, NOT a live chart. Its bar heights and 0–100 ticks are fixed placeholder geometry; numeric strings are filled raw and do not scale bars. Fill all five category/value pairs. Keep categories short. Pair it with a table or a factual results slide when numeric accuracy matters. For real data-scaled bars the user must edit the PPTX or use the table kind. There is no barChart-fact kind.
+- pyramid -> heading, tier1, tier2, tier3, tier4 (top smallest, bottom widest; use short labels)
+- flow -> heading, s1, s1_detail, s2, s2_detail, s3, s3_detail, s4, s4_detail, s5, s5_detail
+Flow v1 displays s1 through s4 only. Omit all flow details and s5/s5_detail from payloads: these are reserved, not rendered.
+- statement -> text, attribution, eyebrow
+- heroNumber -> heading, value, label, s1_label, s1_value, s2_label, s2_value
+- agenda -> heading, a1, a1_detail, a2, a2_detail, a3, a3_detail, a4, a4_detail, a5, a5_detail, a6, a6_detail
+- qa -> question, note, contact
+- matrix2x2 -> heading, axis_x_left, axis_x_right, axis_y_top, axis_y_bottom, tl_head, tl_body, tr_head, tr_body, bl_head, bl_body, br_head, br_body
+Agenda detail fields are reserved and not displayed in v1; omit them from slide payloads to avoid unknown-token warnings. Use short axis labels, short hero values (e.g. 42%), and question="Q&A" for the Q&A headline. These kinds are available only when listed in the chosen template.
 
 The same key name appears on several slides (many slides have a "heading"). That is correct: every field belongs to the slide whose index you wrote.
 
 === TEMPLATE CATALOG — choose ONE id ===
+Prefer a template whose archetype fits the deck type; do not default to bullets — use agenda for enumerable, statement for thesis, flow for process, pyramid for architecture, barChart for one chart, matrix2x2 for frameworks. Thesis templates have 11 slides, researchProject 9, and minimal 7. Treat barChart as a static mockup, not a live chart. Follow each catalog entry’s limitations.
 Each line is: id — name (what it is for) · its slide kinds in order.
 
 __PPT_CATALOG__
@@ -4278,7 +4293,7 @@ __PPT_CATALOG__
 - Fill EVERY slide of the template, in order, from index 0 to the last kind in its list. Never leave a kind out and never add an index the template does not have.
 - Use only the keys the kind documents. Unknown keys are ignored, and a field left out is simply not replaced.
 - Write finished, specific content — no placeholder text, no "lorem", no "content here", no repeated filler, no slide that restates the title.
-- Bullet lines are short: one idea each, under 14 words. Values on a stats slide are short numbers or amounts ("$4.2M", "31%", "2.1%").
+- Bullet slides contain at most three short supports. Bullet lines are short: one idea each, under 14 words. Values on a stats slide are short numbers or amounts ("$4.2M", "31%", "2.1%").
 - Keep the deck's length to the template's own slide count. That is the design; do not ask for more slides.
 - filename ends in .pptx, contains no path, spaces become "-". Omit it and the app names the file after the template.
 - "index" is optional: slides are read in the order you write them, so a deck with no indexes still lands on the right slides. Keep them in the template's own order.
@@ -4294,7 +4309,7 @@ __PPT_CATALOG__
   /* the catalog part of the instructions: every template with its slide map,
      rebuilt once templates/ppt_catalog.json has loaded */
   let PPT_CATALOG_TEXT =
-    "- pitch-deck — Pitch Deck (investor and stakeholder pitches) · title, bullets(4), bullets(4), stats, twoCol, stats, twoCol, compare, timeline, closing";
+    "- pitch-deck — Pitch Deck (investor and stakeholder pitches) · title, statement, statement, stats, twoCol, stats, twoCol, compare, timeline, closing";
   let PPT_CATALOG = null;
   let PPT_TEMPLATES = { "pitch-deck": "pitch-deck.pptx" };
 
@@ -6680,6 +6695,417 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     return Math.min.apply(null, indexes) === 1 ? 1 : 0;
   }
 
+  /* Geometry mirror of the new generator builders. Units are cm/pt,
+     converted to slide-relative CSS; no dependency on legacy flex layouts. */
+  function pptNewKindPreviewHtml(kind, fields, p, f, slideFields) {
+    const W = 33.867, H = 19.05, M = 2.2, CW = W - M * 2;
+    const GUTTER = 1.2, COL = (CW - 11 * GUTTER) / 12;
+    const span = (n) => n * COL + (n - 1) * GUTTER;
+    const colX = (i) => M + i * (COL + GUTTER);
+    const token = (name) => fields[name] == null ? "" : String(fields[name]);
+    const pos = (x, y, w, h) => `position:absolute;left:${x/W*100}%;top:${y/H*100}%;width:${w/W*100}%;height:${h/H*100}%;box-sizing:border-box;`;
+    const box = ({x,y,w,h,fill,geometry="rect"}) => `<div style="${pos(x,y,w,h)}background:#${fill};${geometry === "roundRect" ? `border-radius:${Math.min(w,h)*0.16667/W*100}cqw` : ""}"></div>`;
+    const text = ({x,y,w,h,value,size,font,color,bold=false,italic=false,align="left"}) =>
+      `<div style="${pos(x,y,w,h)}padding:${0.127/W*100}% ${0.254/W*100}%;color:#${color};font-family:${esc(font)};font-size:${size*100/960}cqw;font-weight:${bold?700:400};font-style:${italic?"italic":"normal"};text-align:${align};line-height:1.2;white-space:pre-wrap;overflow-wrap:break-word">${esc(value)}</div>`;
+function statementSlide([statement, attribution, eyebrow], p, f) {
+  return { background: { fill: p.ink }, children: [
+    text({ x: colX(1), y: 4, w: span(10), h: 1, value: token(eyebrow), size: 12, font: f.body, color: p.bg, align: "center" }),
+    text({ x: colX(1), y: 6, w: span(10), h: 6, value: token(statement), size: 54, font: f.heading, color: p.bg, bold: true, align: "center" }),
+    text({ x: colX(1), y: 13.5, w: span(10), h: 1.5, value: token(attribution), size: 18, font: f.body, color: p.bg, align: "center" }),
+  ] };
+}
+
+function heroNumberSlide([heading, value, label, l1, v1, l2, v2], p, f) {
+  const children = [
+    text({ x: colX(0), y: 2.7, w: span(12), h: 2.1, value: token(heading), size: 26, font: f.heading, color: p.ink, bold: true }),
+    text({ x: colX(0), y: 6, w: span(5), h: 6.5, value: token(value), size: 128, font: f.heading, color: p.ink, bold: true }),
+    text({ x: colX(0), y: 13, w: span(5), h: 2, value: token(label), size: 13, font: f.body, color: p.ink }),
+  ];
+  // Three sizes only: support values share the 26 pt heading scale.
+  [[l1, v1], [l2, v2]].forEach(([labelName, valueName], i) => {
+    const x = colX(5), y = 5.5 + i * 5.8;
+    children.push(
+      box({ x, y, w: span(6), h: 5.5, fill: p.surface }),
+      text({ x: x + 0.7, y: y + 0.7, w: span(6) - 1.4, h: 1.8, value: token(valueName), size: 26, font: f.heading, color: p.ink, bold: true }),
+      text({ x: x + 0.7, y: y + 3, w: span(6) - 1.4, h: 1.6, value: token(labelName), size: 13, font: f.body, color: p.ink }),
+    );
+  });
+  return { background: { fill: p.bg }, children };
+}
+
+function agendaSlide([heading, ...items], p, f) {
+  const children = [text({ x: colX(0), y: 2.7, w: span(12), h: 2.1, value: token(heading), size: 32, font: f.heading, color: p.ink, bold: true })];
+  // Detail vocabulary is reserved; v1 deliberately renders titles only.
+  items.filter((_, i) => i % 2 === 0).slice(0, 6).forEach((name, i) => {
+    const y = 5.5 + i * 2.1;
+    children.push(
+      text({ x: colX(0), y, w: span(1), h: 1.8, value: String(i + 1), size: 26, font: f.heading, color: p.ink, bold: true }),
+      text({ x: colX(1), y, w: span(11), h: 1.8, value: token(name), size: 14, font: f.body, color: p.ink }),
+    );
+  });
+  return { background: { fill: p.bg }, children };
+}
+
+function qaSlide([question, note, contact], p, f) {
+  return { background: { fill: p.accent }, children: [
+    text({ x: colX(1), y: 6, w: span(10), h: 3, value: token(question), size: 72, font: f.heading, color: p.bg, bold: true, align: "center" }),
+    text({ x: colX(1), y: 9, w: span(10), h: 2, value: token(note), size: 18, font: f.body, color: p.bg, align: "center" }),
+    text({ x: colX(1), y: 15, w: span(10), h: 1.2, value: token(contact), size: 12, font: f.body, color: p.bg, align: "center" }),
+  ] };
+}
+
+function matrix2x2Slide([heading, xl, xr, yt, yb, ...cells], p, f) {
+  const children = [text({ x: colX(0), y: 2.7, w: span(12), h: 1.3, value: token(heading), size: 30, font: f.heading, color: p.ink, bold: true })];
+  // Axis labels use ink rather than low-contrast palette muted colors.
+  [xl, xr].forEach((name, i) => children.push(text({ x: colX(1 + i * 5), y: 4.3, w: span(5), h: 1, value: token(name), size: 13, font: f.body, color: p.ink, align: "center" })));
+  [yt, yb].forEach((name, i) => children.push(text({ x: colX(0), y: 7 + i * 5.8, w: span(1), h: 2.5, value: token(name), size: 13, font: f.body, color: p.ink })));
+  for (let i = 0; i < 4; i += 1) {
+    const x = colX(1 + (i % 2) * 5), y = 5.5 + Math.floor(i / 2) * 5.8;
+    children.push(
+      box({ x, y, w: span(5), h: 5.5, fill: p.surface }),
+      text({ x: x + 0.7, y: y + 0.5, w: span(5) - 1.4, h: 1.2, value: token(cells[i * 2]), size: 17, font: f.heading, color: p.ink, bold: true }),
+      text({ x: x + 0.7, y: y + 2, w: span(5) - 1.4, h: 3, value: token(cells[i * 2 + 1]), size: 13, font: f.body, color: p.ink }),
+    );
+  }
+  return { background: { fill: p.bg }, children };
+}
+
+function pyramidSlide([heading, ...tiers], p, f) {
+  const children = [text({ x: colX(0), y: 2.7, w: span(12), h: 2.1, value: token(heading), size: 32, font: f.heading, color: p.ink, bold: true })];
+  // Four tiers only; tier1 is the narrow surface layer, tier4 the foundation.
+  tiers.slice(0, 4).forEach((name, i) => {
+    const w = span(5 + 2 * i), x = M + (CW - w) / 2, y = 5.5 + i * 2.4;
+    const fill = i % 2 === 0 ? p.accent : p.surface;
+    children.push(
+      box({ x, y, w, h: 2.2, fill, geometry: "roundRect" }),
+      text({ x: x + 0.4, y: y + 0.5, w: w - 0.8, h: 1.2, value: token(name), size: 14, font: f.body, color: i % 2 === 0 ? p.bg : p.ink, align: "center" }),
+    );
+  });
+  return { background: { fill: p.bg }, children };
+}
+
+function flowSlide([heading, ...steps], p, f) {
+  const children = [text({ x: colX(0), y: 2.7, w: span(12), h: 2.1, value: token(heading), size: 32, font: f.heading, color: p.ink, bold: true })];
+  // Approved v1: four span(3) tracks, 1.2 cm gutters. Details and step5
+  // remain vocabulary-only; no fourth size or fractional grid tracks.
+  steps.filter((_, i) => i % 2 === 0).slice(0, 4).forEach((name, i) => {
+    const x = colX(i * 3), w = span(3);
+    children.push(
+      box({ x, y: 6.5, w, h: 2, fill: p.accent }),
+      text({ x: x + 0.4, y: 6.7, w: w - 0.8, h: 1.5, value: String(i + 1).padStart(2, "0"), size: 28, font: f.heading, color: p.bg, bold: true, align: "center" }),
+      text({ x, y: 9, w, h: 3, value: token(name), size: 14, font: f.body, color: p.ink, align: "center" }),
+    );
+    // Separate short bars, not a continuous timeline rule or connectors.
+    if (i < 3) children.push(box({ x: x + w + (GUTTER - 0.4) / 2, y: 7.425, w: 0.4, h: 0.15, fill: p.accent }));
+  });
+  return { background: { fill: p.bg }, children };
+}
+
+function barChartSlide([heading, chartTitle, ...pairs], p, f) {
+  // Designed mockup, NOT a live chart. Never parse the v1..v5 tokens: content
+  // arrives after build, and the filler must not alter this fixed geometry.
+  const heights = [4.4, 6.2, 8, 5.1, 3.3];
+  const plotX = colX(2), plotW = span(9), baseline = 15.5;
+  // Approved local exception: equal slots inside the grid-aligned plot.
+  const gap = 0.25, barW = (plotW - 4 * gap) / 5;
+  const children = [
+    text({ x: colX(0), y: 2.7, w: span(12), h: 2.1, value: token(heading), size: 30, font: f.heading, color: p.ink, bold: true }),
+    // Ink is used instead of low-contrast muted colors in some palettes.
+    text({ x: plotX, y: 5, w: plotW, h: 1, value: token(chartTitle), size: 13, font: f.body, color: p.ink }),
+    box({ x: plotX - 0.04, y: 7.5, w: 0.04, h: 8.04, fill: p.ink }),
+    box({ x: plotX, y: baseline, w: plotW, h: 0.04, fill: p.ink }),
+  ];
+  [0, 25, 50, 75, 100].forEach((tick, i) => {
+    const y = baseline - i * 2;
+    children.push(
+      text({ x: colX(0), y: y - 0.35, w: span(2), h: 0.7, value: String(tick), size: 10, font: f.body, color: p.ink, align: "right" }),
+      box({ x: plotX - 0.15, y, w: 0.15, h: 0.04, fill: p.ink }),
+    );
+  });
+  heights.forEach((h, i) => {
+    const x = plotX + i * (barW + gap), y = baseline - h;
+    // Ink backing gives even low-contrast accent2 a visible boundary.
+    children.push(
+      box({ x, y, w: barW, h, fill: p.ink }),
+      box({ x: x + 0.04, y: y + 0.04, w: barW - 0.08, h: h - 0.08, fill: i === 2 ? p.accent2 : p.accent }),
+      text({ x, y: y - 1, w: barW, h: 0.9, value: token(pairs[i * 2 + 1]), size: 13, font: f.body, color: p.ink, align: "center" }),
+      text({ x, y: baseline + 0.35, w: barW, h: 1.1, value: token(pairs[i * 2]), size: 10, font: f.body, color: p.ink, align: "center" }),
+    );
+  });
+  children.push(text({ x: plotX, y: 17.2, w: plotW, h: 0.9, value: "Illustrative bar heights — not scaled to values", size: 10, font: f.body, color: p.ink }));
+  return { background: { fill: p.bg }, children };
+}
+
+function splitCalloutSlide([heading, b1, b2, b3, calloutLabel], p, f) {
+  // Colored block only: the filler replaces text, never inserts photos.
+  const children = [
+    text({ x: colX(0), y: 2.7, w: span(7), h: 2.1, value: token(heading), size: 32, font: f.heading, color: p.ink, bold: true }),
+    box({ x: colX(7), y: 5.5, w: span(5), h: 10, fill: p.accent2, geometry: "roundRect" }),
+    text({ x: colX(7) + 0.7, y: 9.7, w: span(5) - 1.4, h: 1.6, value: token(calloutLabel), size: 14, font: f.heading, color: p.ink, align: "center" }),
+  ];
+  [b1, b2, b3].forEach((name, i) => {
+    const y = 5.5 + i * 3;
+    children.push(
+      text({ x: colX(0), y, w: 0.8, h: 2.2, value: "•", size: 14, font: f.body, color: p.ink }),
+      text({ x: colX(0) + 0.8, y, w: span(7) - 0.8, h: 2.2, value: token(name), size: 14, font: f.body, color: p.ink }),
+    );
+  });
+  return { background: { fill: p.bg }, children };
+}
+
+function gallerySlide([heading, ...captions], p, f) {
+  const children = [text({ x: colX(0), y: 2.7, w: span(12), h: 2.1, value: token(heading), size: 28, font: f.heading, color: p.ink, bold: true })];
+  // Approved grid positions take precedence over the conflicting 0.3 cm gap.
+  // These decorative blocks are not pictures or picture placeholders.
+  captions.slice(0, 6).forEach((name, i) => {
+    const x = colX((i % 3) * 4), y = i < 3 ? 5.5 : 11.5;
+    children.push(
+      box({ x, y, w: span(3), h: 4, fill: i % 2 === 0 ? p.surface : p.accent2, geometry: "roundRect" }),
+      // Ink keeps small captions readable across every palette.
+      text({ x, y: y + 4.8, w: span(3), h: 1.1, value: token(name), size: 12, font: f.body, color: p.ink }),
+    );
+  });
+  return { background: { fill: p.bg }, children };
+}
+
+    const kinds = { splitCallout: splitCalloutSlide, gallery: gallerySlide, barChart: barChartSlide, pyramid: pyramidSlide, flow: flowSlide, statement: statementSlide, heroNumber: heroNumberSlide, agenda: agendaSlide, qa: qaSlide, matrix2x2: matrix2x2Slide };
+    const names = {"statement": ["text", "attribution", "eyebrow"], "heroNumber": ["heading", "value", "label", "s1_label", "s1_value", "s2_label", "s2_value"], "agenda": ["heading", "a1", "a1_detail", "a2", "a2_detail", "a3", "a3_detail", "a4", "a4_detail", "a5", "a5_detail", "a6", "a6_detail"], "qa": ["question", "note", "contact"], "matrix2x2": ["heading", "axis_x_left", "axis_x_right", "axis_y_top", "axis_y_bottom", "tl_head", "tl_body", "tr_head", "tr_body", "bl_head", "bl_body", "br_head", "br_body"], "pyramid": ["heading", "tier1", "tier2", "tier3", "tier4"], "flow": ["heading", "s1", "s1_detail", "s2", "s2_detail", "s3", "s3_detail", "s4", "s4_detail", "s5", "s5_detail"], "barChart": ["heading", "chart_title", "c1", "v1", "c2", "v2", "c3", "v3", "c4", "v4", "c5", "v5"], "splitCallout": ["heading", "b1", "b2", "b3", "callout_label"], "gallery": ["heading", "cap1", "cap2", "cap3", "cap4", "cap5", "cap6"]};
+    if (kind === "agenda") {
+      const active = Array.isArray(slideFields) ? slideFields : Object.keys(fields);
+      const rows = Math.min(6, Math.max(4, ...active.filter((name) => /^a\d+$/.test(name)).map((name) => Number(name.slice(1)))));
+      names.agenda = names.agenda.slice(0, 1 + rows * 2);
+    }
+    return kinds[kind](names[kind], p, f).children.join("");
+  }
+
+  /* Existing content kinds: geometry and font sizes mirror the generator. */
+  function pptContentKindPreviewHtml(kind, fields, p, f) {
+    const W = 33.867, H = 19.05, M = 2.2, CW = W - M * 2;
+    const GUTTER = 1.2, COL = (CW - 11 * GUTTER) / 12;
+    const span = (n) => n * COL + (n - 1) * GUTTER;
+    const colX = (i) => M + i * (COL + GUTTER);
+    const corrected13 = {"7B8794":"1F2933", "5E8073":"062C22", "5A7F85":"062A2E", "5C7A99":"0B2545"};
+    const token = (name) => fields[name] == null ? "" : String(fields[name]);
+    const pos = (x,y,w,h) => `position:absolute;left:${x/W*100}%;top:${y/H*100}%;width:${w/W*100}%;height:${h/H*100}%;box-sizing:border-box;`;
+    const box = ({x,y,w,h,fill}) => `<div style="${pos(x,y,w,h)}background:#${fill}"></div>`;
+    const text = ({x,y,w,h,value,size,font,color,bold=false,italic=false,align="left"}) =>
+      `<div style="${pos(x,y,w,h)}padding:${0.127/W*100}% ${0.254/W*100}%;color:#${size===13 ? corrected13[color] || color : color};font-family:${esc(font)};font-size:${size*100/960}cqw;font-weight:${bold?700:400};font-style:${italic?"italic":"normal"};text-align:${align};line-height:1.2;white-space:pre-wrap;overflow-wrap:break-word">${esc(value)}</div>`;
+    const footer = (p) => box({x:0,y:H-.75,w:W,h:.75,fill:p.accent});
+function bulletsSlide([heading, ...bullets], p, f) {
+  const children = [
+    box({ x: M, y: 2.0, w: 5.4, h: 0.24, fill: p.accent2 }),
+    text({ x: M, y: 2.7, w: CW, h: 2.1, value: token(heading), size: 32, font: f.heading, color: p.ink, bold: true }),
+  ];
+  // Three short supports span y=5..17. The boxes are 2.4cm tall, separated
+  // by 2.4cm gaps; this avoids both a full-width oversized body box and the
+  // legacy bottom dead band. Step 7 handles warnings for extra payload keys.
+  bullets.slice(0, 3).forEach((name, i) => {
+    const y = 5 + i * 4.8;
+    children.push(
+      text({ x: M, y, w: 0.7, h: 2.4, value: "•", size: 14, font: f.body, color: p.ink }),
+      text({ x: M + 0.7, y, w: CW - 0.7, h: 2.4, value: token(name), size: 14, font: f.body, color: p.ink }),
+    );
+  });
+  children.push(footer(p));
+  return { background: { fill: p.bg }, children };
+}
+
+function twoColSlide([heading, lh, lb, rh, rb], p, f) {
+  const cardW = span(6);
+  const leftX = colX(0);
+  const rightX = colX(6);
+  return {
+    background: { fill: p.bg },
+    children: [
+      box({ x: M, y: 2.0, w: 5.4, h: 0.24, fill: p.accent2 }),
+      text({ x: M, y: 2.7, w: CW, h: 2.1, value: token(heading), size: 30, font: f.heading, color: p.ink, bold: true }),
+      box({ x: leftX, y: 5.6, w: cardW, h: 9.6, fill: p.surface }),
+      box({ x: rightX, y: 5.6, w: cardW, h: 9.6, fill: p.surface }),
+      text({ x: leftX + 0.7, y: 6.2, w: cardW - 1.4, h: 1.6, value: token(lh), size: 17, font: f.heading, color: p.accent, bold: true }),
+      text({ x: leftX + 0.7, y: 8.0, w: cardW - 1.4, h: 6.4, value: token(lb), size: 13, font: f.body, color: p.ink }),
+      text({ x: rightX + 0.7, y: 6.2, w: cardW - 1.4, h: 1.6, value: token(rh), size: 17, font: f.heading, color: p.accent, bold: true }),
+      text({ x: rightX + 0.7, y: 8.0, w: cardW - 1.4, h: 6.4, value: token(rb), size: 13, font: f.body, color: p.ink }),
+      footer(p),
+    ],
+  };
+}
+
+function statsSlide([heading, l1, v1, l2, v2, l3, v3], p, f) {
+  const cardW = span(4);
+  const rows = [
+    [l1, v1],
+    [l2, v2],
+    [l3, v3],
+  ];
+  const children = [
+    box({ x: M, y: 2.0, w: 5.4, h: 0.24, fill: p.accent2 }),
+    text({ x: M, y: 2.7, w: CW, h: 2.1, value: token(heading), size: 26, font: f.heading, color: p.ink, bold: true }),
+  ];
+  rows.forEach(([label, value], i) => {
+    const x = colX(i * 4);
+    children.push(
+      box({ x, y: 6.0, w: cardW, h: 7.4, fill: p.surface }),
+      box({ x, y: 6.0, w: cardW, h: 0.22, fill: p.accent }),
+      text({ x: x + 0.8, y: 7.2, w: cardW - 1.6, h: 3.2, value: token(value), size: 34, font: f.heading, color: p.accent, bold: true }),
+      text({ x: x + 0.8, y: 10.6, w: cardW - 1.6, h: 2.2, value: token(label), size: 13, font: f.body, color: p.muted })
+    );
+  });
+  children.push(footer(p));
+  return { background: { fill: p.bg }, children };
+}
+
+function compareSlide([heading, lh, lb, rh, rb], p, f) {
+  const cardW = span(6);
+  const leftX = colX(0);
+  const rightX = colX(6);
+  return {
+    background: { fill: p.bg },
+    children: [
+      box({ x: M, y: 2.0, w: 5.4, h: 0.24, fill: p.accent2 }),
+      text({ x: M, y: 2.7, w: CW, h: 2.1, value: token(heading), size: 30, font: f.heading, color: p.ink, bold: true }),
+      box({ x: leftX, y: 5.6, w: cardW, h: 9.6, fill: p.accent }),
+      box({ x: rightX, y: 5.6, w: cardW, h: 9.6, fill: p.surface }),
+      text({ x: leftX + 0.7, y: 6.2, w: cardW - 1.4, h: 1.8, value: token(lh), size: 18, font: f.heading, color: p.bg, bold: true }),
+      text({ x: leftX + 0.7, y: 8.2, w: cardW - 1.4, h: 6.2, value: token(lb), size: 13, font: f.body, color: p.bg }),
+      text({ x: rightX + 0.7, y: 6.2, w: cardW - 1.4, h: 1.8, value: token(rh), size: 18, font: f.heading, color: p.accent, bold: true }),
+      text({ x: rightX + 0.7, y: 8.2, w: cardW - 1.4, h: 6.2, value: token(rb), size: 13, font: f.body, color: p.ink }),
+      footer(p),
+    ],
+  };
+}
+
+function timelineSlide([heading, t1, d1, t2, d2, t3, d3, t4, d4], p, f) {
+  /* Legacy 4-card row: gap 1.0, card width 6.617. This row is NOT on the
+     uniform grid (span(3) would be 6.467 with the 1.2 gutter), so its track
+     values are kept verbatim for pixel identity; snapping to the grid would
+     change card widths and positions. */
+  const cardW = (CW - 3.0) / 4;
+  const rows = [
+    [t1, d1],
+    [t2, d2],
+    [t3, d3],
+    [t4, d4],
+  ];
+  const children = [
+    box({ x: M, y: 2.0, w: 5.4, h: 0.24, fill: p.accent2 }),
+    text({ x: M, y: 2.7, w: CW, h: 2.1, value: token(heading), size: 30, font: f.heading, color: p.ink, bold: true }),
+    box({ x: M, y: 7.4, w: CW, h: 0.18, fill: p.accent2 }),
+  ];
+  rows.forEach(([title, detail], i) => {
+    const x = M + i * (cardW + 1.0);
+    children.push(
+      box({ x, y: 6.2, w: cardW, h: 7.2, fill: p.surface }),
+      box({ x: x + 0.6, y: 6.9, w: 1.6, h: 1.6, fill: p.accent }),
+      text({ x: x + 0.7, y: 8.9, w: cardW - 1.4, h: 1.6, value: token(title), size: 15, font: f.heading, color: p.accent, bold: true }),
+      text({ x: x + 0.7, y: 10.6, w: cardW - 1.4, h: 2.4, value: token(detail), size: 12, font: f.body, color: p.ink })
+    );
+  });
+  children.push(footer(p));
+  return { background: { fill: p.bg }, children };
+}
+
+function tableSlide([heading, c1, c2, c3, ...cells], p, f) {
+  const rows = Math.max(1, Math.floor(cells.length / 3));
+  /* Legacy table columns: unequal widths (9.4/9.4/8.4) on 0.5 gaps — not
+     expressible on the uniform grid (span(4) would be 9.022 at colX(4i)),
+     so the track values are kept verbatim for pixel identity. The local is
+     named cellX so it cannot shadow the grid's colX(). */
+  const cellX = [M, M + 9.9, M + 19.8];
+  const colW = [9.4, 9.4, 8.4];
+  const top = 5.6;
+  const rowH = Math.min(1.9, (H - top - 1.6) / rows);
+  const children = [
+    box({ x: M, y: 2.0, w: 5.4, h: 0.24, fill: p.accent2 }),
+    text({ x: M, y: 2.7, w: CW, h: 2.1, value: token(heading), size: 30, font: f.heading, color: p.ink, bold: true }),
+    box({ x: M, y: top, w: CW, h: rowH, fill: p.accent }),
+  ];
+  [c1, c2, c3].forEach((name, i) => {
+    children.push(
+      text({ x: cellX[i] + 0.5, y: top + 0.35, w: colW[i] - 1, h: rowH - 0.6, value: token(name), size: 13, font: f.heading, color: p.bg, bold: true })
+    );
+  });
+  for (let r = 0; r < rows; r += 1) {
+    const y = top + rowH * (r + 1);
+    if (r % 2 === 0) children.push(box({ x: M, y, w: CW, h: rowH, fill: p.surface }));
+    for (let c = 0; c < 3; c += 1) {
+      const name = cells[r * 3 + c];
+      if (!name) continue;
+      children.push(
+        text({ x: cellX[c] + 0.5, y: y + 0.3, w: colW[c] - 1, h: rowH - 0.5, value: token(name), size: 12, font: f.body, color: p.ink })
+      );
+    }
+  }
+  children.push(footer(p));
+  return { background: { fill: p.bg }, children };
+}
+
+function quoteSlide([quote, author], p, f) {
+  return {
+    // off-grid: full-bleed panel — slide background, not grid-tracked.
+    background: { fill: p.accent },
+    children: [
+      box({ x: colX(0), y: 5.4, w: 0.32, h: 8.2, fill: p.accent2 }),
+      text({ x: colX(0) + 1.2, y: 5.4, w: span(12) - 2.4, h: 6.4, value: "“" + token(quote) + "”", size: 32, font: f.heading, color: p.bg, italic: true }),
+      text({ x: colX(0) + 1.2, y: 12.2, w: span(12) - 2.4, h: 1.6, value: token(author), size: 14, font: f.body, color: p.bg }),
+      box({ x: 0, y: H - 0.75, w: W, h: 0.75, fill: p.accent2 }),
+    ],
+  };
+}
+
+function titleSlide([title, subtitle, date], p, f) {
+  return {
+    background: { fill: p.accent },
+    children: [
+      box({ x: M, y: 5.9, w: 0.32, h: 5.6, fill: p.accent2 }),
+      text({ x: M + 1.1, y: 5.7, w: CW - 1.1, h: 4.6, value: token(title), size: 40, font: f.heading, color: p.bg, bold: true }),
+      text({ x: M + 1.1, y: 10.6, w: CW - 1.1, h: 1.8, value: token(subtitle), size: 18, font: f.body, color: p.bg }),
+      text({ x: M + 1.1, y: 12.9, w: CW - 1.1, h: 1.2, value: token(date), size: 12, font: f.body, color: p.bg }),
+      box({ x: 0, y: H - 0.75, w: W, h: 0.75, fill: p.accent2 }),
+    ],
+  };
+}
+
+function sectionSlide([title, subtitle], p, f) {
+  return {
+    background: { fill: p.ink },
+    children: [
+      box({ x: M, y: 8.4, w: 3.2, h: 0.22, fill: p.accent2 }),
+      text({ x: M, y: 9.0, w: CW, h: 3.4, value: token(title), size: 34, font: f.heading, color: p.bg, bold: true }),
+      text({ x: M, y: 12.4, w: CW, h: 1.6, value: token(subtitle), size: 15, font: f.body, color: p.bg }),
+      box({ x: 0, y: H - 0.75, w: W, h: 0.75, fill: p.accent2 }),
+    ],
+  };
+}
+
+function closingSlide([title, subtitle, contact], p, f) {
+  return {
+    background: { fill: p.ink },
+    children: [
+      box({ x: M, y: 6.2, w: 3.2, h: 0.22, fill: p.accent2 }),
+      text({ x: M, y: 6.9, w: CW, h: 3.6, value: token(title), size: 36, font: f.heading, color: p.bg, bold: true }),
+      text({ x: M, y: 10.8, w: CW, h: 1.8, value: token(subtitle), size: 16, font: f.body, color: p.bg }),
+      text({ x: M, y: 13.0, w: CW, h: 1.4, value: token(contact), size: 12, font: f.body, color: p.bg }),
+      box({ x: 0, y: H - 0.75, w: W, h: 0.75, fill: p.accent2 }),
+    ],
+  };
+}
+
+    const names = {
+      quote:["quote","author"], title:["title","subtitle","date"], section:["section_title","section_note"], closing:["title","subtitle","contact"],
+      bullets: ["heading", "b1", "b2", "b3"],
+      twoCol: ["heading", "left_head", "left_body", "right_head", "right_body"],
+      compare: ["heading", "left_head", "left_body", "right_head", "right_body"],
+      stats: ["heading", "s1_label", "s1_value", "s2_label", "s2_value", "s3_label", "s3_value"],
+      timeline: ["heading", "t1", "t1_detail", "t2", "t2_detail", "t3", "t3_detail", "t4", "t4_detail"],
+    };
+    if (kind === "table") {
+      const rows = Math.max(1, ...Object.keys(fields).filter((k)=>/^r\d+c[123]$/.test(k)).map((k)=>Number(k.match(/^r(\d+)/)[1])));
+      names.table = ["heading", "col1", "col2", "col3", ...Array.from({length:rows},(_,r)=>[1,2,3].map((c)=>`r${r+1}c${c}`)).flat()];
+    }
+    const kinds = { quote:quoteSlide, title:titleSlide, section:sectionSlide, closing:closingSlide, bullets:bulletsSlide, twoCol:twoColSlide, stats:statsSlide, compare:compareSlide, timeline:timelineSlide, table:tableSlide };
+    return kinds[kind](names[kind],p,f).children.join("");
+  }
+
   function pptDeckPreviewHtml(pptx, limit) {
     const entry = typeof pptTemplateEntry === "function" ? pptTemplateEntry(pptx && pptx.template) : null;
     const c = (entry && entry.colors) ||
@@ -6703,96 +7129,18 @@ Rules: only save personal, durable facts about the user — never secrets, crede
         let index = Number.isFinite(given) ? given - base : i;
         if (!(index >= 0 && index < kinds.length)) index = i < kinds.length ? i : kinds.length - 1;
         const kind = (kinds[index] && kinds[index].kind) || (index === 0 ? "title" : "bullets");
-        const dark = kind === "title" || kind === "section" || kind === "quote" || kind === "closing";
-        const bg = dark ? (kind === "section" || kind === "closing" ? c.ink : c.accent) : c.bg;
+        const dark = kind === "statement" || kind === "qa" || kind === "title" || kind === "section" || kind === "quote" || kind === "closing";
+        const bg = dark ? (kind === "statement" || kind === "section" || kind === "closing" ? c.ink : c.accent) : c.bg;
         const ink = dark ? c.bg : c.ink;
         const soft = dark ? c.bg : c.muted;
         const bar = `<div class="ps-accent" style="background:#${c.accent2}"></div>`;
         let body = "";
 
-        if (kind === "title") {
-          body =
-            `<div class="ps-title" style="color:#${ink};font-family:${v(f.heading)};${pt(34)};font-weight:700">${v(fields.title)}</div>` +
-            (has(fields.subtitle) ? `<div class="ps-body" style="color:#${ink};font-family:${v(f.body)};${pt(16)};opacity:.9"><div class="ps-line">${v(fields.subtitle)}</div></div>` : "") +
-            (has(fields.date) ? `<div class="ps-foot" style="color:#${ink};opacity:.75">${v(fields.date)}</div>` : "");
-        } else if (kind === "section") {
-          body =
-            `<div class="ps-title" style="color:#${ink};font-family:${v(f.heading)};${pt(30)};font-weight:700">${v(fields.section_title)}</div>` +
-            (has(fields.section_note) ? `<div class="ps-body" style="color:#${ink};font-family:${v(f.body)};${pt(14)};opacity:.85"><div class="ps-line">${v(fields.section_note)}</div></div>` : "");
-        } else if (kind === "bullets") {
-          const items = Object.keys(fields).filter((k) => /^b\d+$/.test(k)).sort().filter((k) => has(fields[k]));
-          body =
-            `<div class="ps-title" style="color:#${ink};font-family:${v(f.heading)};${pt(22)};font-weight:700">${v(fields.heading)}</div>` +
-            bar +
-            `<div class="ps-body" style="color:#${c.ink};font-family:${v(f.body)};${pt(13)}">` +
-            items.map((k) => `<div class="ps-line">• ${v(fields[k])}</div>`).join("") +
-            `</div>`;
-        } else if (kind === "stats") {
-          const tiles = [1, 2, 3].map((n) => ({ label: fields["s" + n + "_label"], value: fields["s" + n + "_value"] }));
-          body =
-            `<div class="ps-title" style="color:#${ink};font-family:${v(f.heading)};${pt(22)};font-weight:700">${v(fields.heading)}</div>` +
-            bar +
-            `<div class="ps-cols">` +
-            tiles.map((t) => (
-              `<div class="ps-col" style="background:#${c.surface}">` +
-              `<div class="ps-value" style="color:#${c.accent};font-family:${v(f.heading)};${pt(26)};font-weight:700">${v(t.value)}</div>` +
-              `<div class="ps-label" style="color:#${c.muted};font-family:${v(f.body)};${pt(11)}">${v(t.label)}</div>` +
-              `</div>`
-            )).join("") +
-            `</div>`;
-        } else if (kind === "twoCol" || kind === "compare") {
-          body =
-            `<div class="ps-title" style="color:#${ink};font-family:${v(f.heading)};${pt(22)};font-weight:700">${v(fields.heading)}</div>` +
-            bar +
-            `<div class="ps-cols">` +
-            [["left", kind === "compare" ? c.accent : c.surface, kind === "compare" ? c.bg : c.accent],
-             ["right", c.surface, c.accent]].map(([side, fill, head]) => (
-              `<div class="ps-col" style="background:#${fill}">` +
-              `<div class="ps-label" style="color:#${head};font-family:${v(f.heading)};${pt(14)};font-weight:700">${v(fields[side + "_head"])}</div>` +
-              `<div class="ps-line" style="color:#${fill === c.accent ? c.bg : c.ink};font-family:${v(f.body)};font-size:max(6px,1.15cqw)">${v(fields[side + "_body"])}</div>` +
-              `</div>`
-            )).join("") +
-            `</div>`;
-        } else if (kind === "timeline") {
-          const steps = [1, 2, 3, 4].map((n) => ({ label: fields["t" + n], detail: fields["t" + n + "_detail"] }));
-          body =
-            `<div class="ps-title" style="color:#${ink};font-family:${v(f.heading)};${pt(22)};font-weight:700">${v(fields.heading)}</div>` +
-            bar +
-            `<div class="ps-cols">` +
-            steps.map((t) => (
-              `<div class="ps-col" style="background:#${c.surface}">` +
-              `<div class="ps-label" style="color:#${c.accent};font-family:${v(f.heading)};${pt(12)};font-weight:700">${v(t.label)}</div>` +
-              `<div class="ps-line" style="color:#${c.ink};font-family:${v(f.body)};font-size:max(6px,1.05cqw)">${v(t.detail)}</div>` +
-              `</div>`
-            )).join("") +
-            `</div>`;
-        } else if (kind === "table") {
-          const rows = Object.keys(fields).filter((k) => /^r\d+c\d+$/.test(k))
-            .map((k) => Number(k.slice(1, k.indexOf("c"))))
-            .reduce((max, n) => Math.max(max, n), 0);
-          body =
-            `<div class="ps-title" style="color:#${ink};font-family:${v(f.heading)};${pt(22)};font-weight:700">${v(fields.heading)}</div>` +
-            bar +
-            `<div class="ps-table" style="font-family:${v(f.body)}">` +
-            `<div class="ps-tr" style="background:#${c.accent};color:#${c.bg}">` +
-            [fields.col1, fields.col2, fields.col3].map((h) => `<div class="ps-td" style="font-size:max(6px,1.05cqw);font-weight:700">${v(h)}</div>`).join("") +
-            `</div>` +
-            Array.from({ length: rows }, (_, r) => (
-              `<div class="ps-tr" style="${r % 2 === 0 ? "background:#" + c.surface + ";" : ""}color:#${c.ink}">` +
-              [1, 2, 3].map((col) => `<div class="ps-td" style="font-size:max(6px,1cqw)">${v(fields["r" + (r + 1) + "c" + col])}</div>`).join("") +
-              `</div>`
-            )).join("") +
-            `</div>`;
-        } else if (kind === "quote") {
-          body =
-            `<div class="ps-title" style="color:#${ink};font-family:${v(f.heading)};${pt(20)};font-style:italic">“${v(fields.quote)}”</div>` +
-            bar +
-            (has(fields.author) ? `<div class="ps-body" style="color:#${soft};font-family:${v(f.body)};${pt(13)}"><div class="ps-line">${v(fields.author)}</div></div>` : "");
-        } else if (kind === "closing") {
-          body =
-            `<div class="ps-title" style="color:#${ink};font-family:${v(f.heading)};${pt(28)};font-weight:700">${v(fields.title)}</div>` +
-            (has(fields.subtitle) ? `<div class="ps-body" style="color:#${ink};font-family:${v(f.body)};${pt(14)};opacity:.9"><div class="ps-line">${v(fields.subtitle)}</div></div>` : "") +
-            (has(fields.contact) ? `<div class="ps-foot" style="color:#${ink};opacity:.75">${v(fields.contact)}</div>` : "");
+        if (["title", "section", "quote", "closing", "bullets", "twoCol", "stats", "compare", "timeline", "table"].includes(kind)) {
+          body = pptContentKindPreviewHtml(kind, fields, c, f);
+        } else if (["statement", "heroNumber", "agenda", "qa", "matrix2x2", "pyramid", "flow", "barChart", "splitCallout", "gallery"].includes(kind)) {
+          body = pptNewKindPreviewHtml(kind, fields, c, f, kinds[index] && kinds[index].fields);
+
         }
 
         /* The kind says how to lay a slide out; the words are whatever the
@@ -6804,7 +7152,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
         });
 
         return (
-          `<div class="ps-slide" data-ps="${i + 1}" style="background:#${bg};font-family:${v(f.body)}">` +
+          `<div class="ps-slide" data-ps="${i + 1}" style="background:#${bg};font-family:${v(f.body)};${["statement", "heroNumber", "agenda", "qa", "matrix2x2", "pyramid", "flow", "barChart", "splitCallout", "gallery", "title", "section", "closing", "bullets", "twoCol", "stats", "compare", "timeline", "table"].includes(kind) ? "padding:0;display:block" : ""}">` +
           body +
           `</div>`
         );

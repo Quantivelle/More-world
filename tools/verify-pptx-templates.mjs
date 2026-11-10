@@ -54,6 +54,7 @@ globalThis.fetch = async (url) => {
     return {
       ok: true,
       status: 200,
+      json: async () => JSON.parse(buf.toString("utf8")),
       arrayBuffer: async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength),
     };
   } catch {
@@ -101,7 +102,7 @@ for (const entry of catalog.templates) {
     template: entry.file,
     slides: entry.slides.map((slide) => ({
       index: slide.index,
-      fields: Object.fromEntries(slide.fields.map((name) => [name, "Sample " + name.replace(/_/g, " ")])),
+      fields: Object.fromEntries(slide.fields.map((name) => [name, /_value$/.test(name) ? "42" : "Sample " + name.replace(/_/g, " ")])),
     })),
   };
   try {

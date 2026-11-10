@@ -33,7 +33,7 @@
     const CATALOG_URL = "./templates/ppt_catalog.json";
 
     /** Deterministic dummy text for a placeholder name. */
-    const dummyValue = (field) => "Test value for " + field;
+    const dummyValue = (field) => /_value$/.test(field) ? "42" : "Test value for " + field;
 
     async function run() {
       const lines = [];

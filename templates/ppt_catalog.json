@@ -1,7 +1,7 @@
 {
   "version": 1,
   "type": "pptx",
-  "count": 74,
+  "count": 90,
   "templates": [
     {
       "id": "pitch-deck",
@@ -28,8 +28,8 @@
       "slideCount": 10,
       "kinds": [
         "title",
-        "bullets",
-        "bullets",
+        "statement",
+        "statement",
         "stats",
         "twoCol",
         "stats",
@@ -50,24 +50,20 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "statement",
           "fields": [
-            "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "text",
+            "attribution",
+            "eyebrow"
           ]
         },
         {
           "index": 2,
-          "kind": "bullets",
+          "kind": "statement",
           "fields": [
-            "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "text",
+            "attribution",
+            "eyebrow"
           ]
         },
         {
@@ -180,8 +176,8 @@
       "slideCount": 10,
       "kinds": [
         "title",
-        "bullets",
-        "bullets",
+        "statement",
+        "statement",
         "stats",
         "twoCol",
         "stats",
@@ -202,24 +198,20 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "statement",
           "fields": [
-            "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "text",
+            "attribution",
+            "eyebrow"
           ]
         },
         {
           "index": 2,
-          "kind": "bullets",
+          "kind": "statement",
           "fields": [
-            "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "text",
+            "attribution",
+            "eyebrow"
           ]
         },
         {
@@ -332,8 +324,8 @@
       "slideCount": 10,
       "kinds": [
         "title",
-        "bullets",
-        "bullets",
+        "statement",
+        "statement",
         "stats",
         "twoCol",
         "stats",
@@ -354,24 +346,20 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "statement",
           "fields": [
-            "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "text",
+            "attribution",
+            "eyebrow"
           ]
         },
         {
           "index": 2,
-          "kind": "bullets",
+          "kind": "statement",
           "fields": [
-            "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "text",
+            "attribution",
+            "eyebrow"
           ]
         },
         {
@@ -484,8 +472,8 @@
       "slideCount": 10,
       "kinds": [
         "title",
-        "bullets",
-        "bullets",
+        "statement",
+        "statement",
         "stats",
         "twoCol",
         "stats",
@@ -506,24 +494,20 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "statement",
           "fields": [
-            "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "text",
+            "attribution",
+            "eyebrow"
           ]
         },
         {
           "index": 2,
-          "kind": "bullets",
+          "kind": "statement",
           "fields": [
-            "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "text",
+            "attribution",
+            "eyebrow"
           ]
         },
         {
@@ -636,8 +620,8 @@
       "slideCount": 10,
       "kinds": [
         "title",
-        "bullets",
-        "bullets",
+        "statement",
+        "statement",
         "stats",
         "twoCol",
         "stats",
@@ -658,24 +642,20 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "statement",
           "fields": [
-            "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "text",
+            "attribution",
+            "eyebrow"
           ]
         },
         {
           "index": 2,
-          "kind": "bullets",
+          "kind": "statement",
           "fields": [
-            "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "text",
+            "attribution",
+            "eyebrow"
           ]
         },
         {
@@ -788,8 +768,8 @@
       "slideCount": 10,
       "kinds": [
         "title",
-        "bullets",
-        "bullets",
+        "statement",
+        "statement",
         "stats",
         "twoCol",
         "stats",
@@ -810,24 +790,20 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "statement",
           "fields": [
-            "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "text",
+            "attribution",
+            "eyebrow"
           ]
         },
         {
           "index": 2,
-          "kind": "bullets",
+          "kind": "statement",
           "fields": [
-            "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "text",
+            "attribution",
+            "eyebrow"
           ]
         },
         {
@@ -940,7 +916,7 @@
       "slideCount": 9,
       "kinds": [
         "title",
-        "bullets",
+        "agenda",
         "twoCol",
         "stats",
         "compare",
@@ -961,13 +937,13 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "agenda",
           "fields": [
             "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "a1",
+            "a2",
+            "a3",
+            "a4"
           ]
         },
         {
@@ -1087,7 +1063,7 @@
       "kinds": [
         "title",
         "section",
-        "bullets",
+        "statement",
         "twoCol",
         "compare",
         "stats",
@@ -1115,13 +1091,11 @@
         },
         {
           "index": 2,
-          "kind": "bullets",
+          "kind": "statement",
           "fields": [
-            "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "text",
+            "attribution",
+            "eyebrow"
           ]
         },
         {
@@ -1181,8 +1155,7 @@
             "heading",
             "b1",
             "b2",
-            "b3",
-            "b4"
+            "b3"
           ]
         },
         {
@@ -1221,7 +1194,7 @@
       "slideCount": 9,
       "kinds": [
         "title",
-        "bullets",
+        "agenda",
         "stats",
         "table",
         "twoCol",
@@ -1242,13 +1215,13 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "agenda",
           "fields": [
             "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "a1",
+            "a2",
+            "a3",
+            "a4"
           ]
         },
         {
@@ -1304,8 +1277,7 @@
             "heading",
             "b1",
             "b2",
-            "b3",
-            "b4"
+            "b3"
           ]
         },
         {
@@ -1370,7 +1342,7 @@
       "slideCount": 9,
       "kinds": [
         "title",
-        "bullets",
+        "agenda",
         "stats",
         "table",
         "twoCol",
@@ -1391,13 +1363,13 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "agenda",
           "fields": [
             "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "a1",
+            "a2",
+            "a3",
+            "a4"
           ]
         },
         {
@@ -1453,8 +1425,7 @@
             "heading",
             "b1",
             "b2",
-            "b3",
-            "b4"
+            "b3"
           ]
         },
         {
@@ -1519,7 +1490,7 @@
       "slideCount": 9,
       "kinds": [
         "title",
-        "bullets",
+        "agenda",
         "stats",
         "table",
         "twoCol",
@@ -1540,13 +1511,13 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "agenda",
           "fields": [
             "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "a1",
+            "a2",
+            "a3",
+            "a4"
           ]
         },
         {
@@ -1602,8 +1573,7 @@
             "heading",
             "b1",
             "b2",
-            "b3",
-            "b4"
+            "b3"
           ]
         },
         {
@@ -1668,7 +1638,7 @@
       "slideCount": 9,
       "kinds": [
         "title",
-        "bullets",
+        "agenda",
         "stats",
         "table",
         "twoCol",
@@ -1689,13 +1659,13 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "agenda",
           "fields": [
             "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "a1",
+            "a2",
+            "a3",
+            "a4"
           ]
         },
         {
@@ -1751,8 +1721,7 @@
             "heading",
             "b1",
             "b2",
-            "b3",
-            "b4"
+            "b3"
           ]
         },
         {
@@ -1817,8 +1786,8 @@
       "slideCount": 10,
       "kinds": [
         "title",
-        "bullets",
-        "bullets",
+        "statement",
+        "statement",
         "stats",
         "twoCol",
         "stats",
@@ -1839,24 +1808,20 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "statement",
           "fields": [
-            "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "text",
+            "attribution",
+            "eyebrow"
           ]
         },
         {
           "index": 2,
-          "kind": "bullets",
+          "kind": "statement",
           "fields": [
-            "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "text",
+            "attribution",
+            "eyebrow"
           ]
         },
         {
@@ -1970,7 +1935,7 @@
       "kinds": [
         "title",
         "section",
-        "bullets",
+        "statement",
         "twoCol",
         "compare",
         "stats",
@@ -1998,13 +1963,11 @@
         },
         {
           "index": 2,
-          "kind": "bullets",
+          "kind": "statement",
           "fields": [
-            "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "text",
+            "attribution",
+            "eyebrow"
           ]
         },
         {
@@ -2064,8 +2027,7 @@
             "heading",
             "b1",
             "b2",
-            "b3",
-            "b4"
+            "b3"
           ]
         },
         {
@@ -2105,7 +2067,7 @@
       "kinds": [
         "title",
         "section",
-        "bullets",
+        "statement",
         "twoCol",
         "compare",
         "stats",
@@ -2133,13 +2095,11 @@
         },
         {
           "index": 2,
-          "kind": "bullets",
+          "kind": "statement",
           "fields": [
-            "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "text",
+            "attribution",
+            "eyebrow"
           ]
         },
         {
@@ -2199,8 +2159,7 @@
             "heading",
             "b1",
             "b2",
-            "b3",
-            "b4"
+            "b3"
           ]
         },
         {
@@ -2240,7 +2199,7 @@
       "kinds": [
         "title",
         "section",
-        "bullets",
+        "statement",
         "twoCol",
         "compare",
         "stats",
@@ -2268,13 +2227,11 @@
         },
         {
           "index": 2,
-          "kind": "bullets",
+          "kind": "statement",
           "fields": [
-            "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "text",
+            "attribution",
+            "eyebrow"
           ]
         },
         {
@@ -2334,8 +2291,7 @@
             "heading",
             "b1",
             "b2",
-            "b3",
-            "b4"
+            "b3"
           ]
         },
         {
@@ -2374,7 +2330,7 @@
       "slideCount": 9,
       "kinds": [
         "title",
-        "bullets",
+        "agenda",
         "stats",
         "table",
         "twoCol",
@@ -2395,13 +2351,13 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "agenda",
           "fields": [
             "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "a1",
+            "a2",
+            "a3",
+            "a4"
           ]
         },
         {
@@ -2457,8 +2413,7 @@
             "heading",
             "b1",
             "b2",
-            "b3",
-            "b4"
+            "b3"
           ]
         },
         {
@@ -2523,7 +2478,7 @@
       "slideCount": 9,
       "kinds": [
         "title",
-        "bullets",
+        "agenda",
         "stats",
         "table",
         "twoCol",
@@ -2544,13 +2499,13 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "agenda",
           "fields": [
             "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "a1",
+            "a2",
+            "a3",
+            "a4"
           ]
         },
         {
@@ -2606,8 +2561,7 @@
             "heading",
             "b1",
             "b2",
-            "b3",
-            "b4"
+            "b3"
           ]
         },
         {
@@ -2672,7 +2626,7 @@
       "slideCount": 9,
       "kinds": [
         "title",
-        "bullets",
+        "agenda",
         "stats",
         "table",
         "twoCol",
@@ -2693,13 +2647,13 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "agenda",
           "fields": [
             "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "a1",
+            "a2",
+            "a3",
+            "a4"
           ]
         },
         {
@@ -2755,8 +2709,7 @@
             "heading",
             "b1",
             "b2",
-            "b3",
-            "b4"
+            "b3"
           ]
         },
         {
@@ -2821,7 +2774,7 @@
       "slideCount": 9,
       "kinds": [
         "title",
-        "bullets",
+        "agenda",
         "stats",
         "table",
         "twoCol",
@@ -2842,13 +2795,13 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "agenda",
           "fields": [
             "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "a1",
+            "a2",
+            "a3",
+            "a4"
           ]
         },
         {
@@ -2904,8 +2857,7 @@
             "heading",
             "b1",
             "b2",
-            "b3",
-            "b4"
+            "b3"
           ]
         },
         {
@@ -2970,7 +2922,7 @@
       "slideCount": 9,
       "kinds": [
         "title",
-        "bullets",
+        "agenda",
         "twoCol",
         "stats",
         "timeline",
@@ -2991,12 +2943,13 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "agenda",
           "fields": [
             "heading",
-            "b1",
-            "b2",
-            "b3"
+            "a1",
+            "a2",
+            "a3",
+            "a4"
           ]
         },
         {
@@ -3067,8 +3020,7 @@
             "heading",
             "b1",
             "b2",
-            "b3",
-            "b4"
+            "b3"
           ]
         },
         {
@@ -3115,7 +3067,7 @@
       "slideCount": 9,
       "kinds": [
         "title",
-        "bullets",
+        "agenda",
         "twoCol",
         "stats",
         "timeline",
@@ -3136,12 +3088,13 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "agenda",
           "fields": [
             "heading",
-            "b1",
-            "b2",
-            "b3"
+            "a1",
+            "a2",
+            "a3",
+            "a4"
           ]
         },
         {
@@ -3212,8 +3165,7 @@
             "heading",
             "b1",
             "b2",
-            "b3",
-            "b4"
+            "b3"
           ]
         },
         {
@@ -3260,7 +3212,7 @@
       "slideCount": 9,
       "kinds": [
         "title",
-        "bullets",
+        "agenda",
         "twoCol",
         "stats",
         "timeline",
@@ -3281,12 +3233,13 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "agenda",
           "fields": [
             "heading",
-            "b1",
-            "b2",
-            "b3"
+            "a1",
+            "a2",
+            "a3",
+            "a4"
           ]
         },
         {
@@ -3357,8 +3310,7 @@
             "heading",
             "b1",
             "b2",
-            "b3",
-            "b4"
+            "b3"
           ]
         },
         {
@@ -3405,7 +3357,7 @@
       "slideCount": 9,
       "kinds": [
         "title",
-        "bullets",
+        "agenda",
         "twoCol",
         "stats",
         "timeline",
@@ -3426,12 +3378,13 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "agenda",
           "fields": [
             "heading",
-            "b1",
-            "b2",
-            "b3"
+            "a1",
+            "a2",
+            "a3",
+            "a4"
           ]
         },
         {
@@ -3502,8 +3455,7 @@
             "heading",
             "b1",
             "b2",
-            "b3",
-            "b4"
+            "b3"
           ]
         },
         {
@@ -3550,7 +3502,7 @@
       "slideCount": 9,
       "kinds": [
         "title",
-        "bullets",
+        "agenda",
         "twoCol",
         "stats",
         "timeline",
@@ -3571,12 +3523,13 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "agenda",
           "fields": [
             "heading",
-            "b1",
-            "b2",
-            "b3"
+            "a1",
+            "a2",
+            "a3",
+            "a4"
           ]
         },
         {
@@ -3647,8 +3600,7 @@
             "heading",
             "b1",
             "b2",
-            "b3",
-            "b4"
+            "b3"
           ]
         },
         {
@@ -3695,7 +3647,7 @@
       "slideCount": 7,
       "kinds": [
         "title",
-        "bullets",
+        "statement",
         "table",
         "twoCol",
         "stats",
@@ -3714,12 +3666,11 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "statement",
           "fields": [
-            "heading",
-            "b1",
-            "b2",
-            "b3"
+            "text",
+            "attribution",
+            "eyebrow"
           ]
         },
         {
@@ -3812,7 +3763,7 @@
       "slideCount": 8,
       "kinds": [
         "title",
-        "bullets",
+        "statement",
         "stats",
         "twoCol",
         "timeline",
@@ -3832,13 +3783,11 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "statement",
           "fields": [
-            "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "text",
+            "attribution",
+            "eyebrow"
           ]
         },
         {
@@ -3948,7 +3897,7 @@
       "slideCount": 8,
       "kinds": [
         "title",
-        "bullets",
+        "statement",
         "stats",
         "twoCol",
         "timeline",
@@ -3968,13 +3917,11 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "statement",
           "fields": [
-            "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "text",
+            "attribution",
+            "eyebrow"
           ]
         },
         {
@@ -4084,7 +4031,7 @@
       "slideCount": 8,
       "kinds": [
         "title",
-        "bullets",
+        "statement",
         "stats",
         "twoCol",
         "timeline",
@@ -4104,13 +4051,11 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "statement",
           "fields": [
-            "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "text",
+            "attribution",
+            "eyebrow"
           ]
         },
         {
@@ -4202,7 +4147,7 @@
       "type": "pptx",
       "category": "Product",
       "style": "slate, structured",
-      "useFor": "roadmap reviews with stakeholders",
+      "useFor": "roadmap reviews with stakeholders HONEST LIMIT: barChart is a designed mockup, not a live chart. Bar heights and ticks are static placeholder geometry; filled values do not rescale bars. Pair with a table or a factual results slide when numeric accuracy matters; users must edit the PPTX for real data-scaled bars.",
       "palette": "slate",
       "colors": {
         "bg": "FFFFFF",
@@ -4217,15 +4162,17 @@
         "body": "Trebuchet MS"
       },
       "archetype": "project",
-      "slideCount": 8,
+      "slideCount": 10,
       "kinds": [
         "title",
-        "bullets",
+        "agenda",
         "timeline",
         "table",
         "twoCol",
         "stats",
         "bullets",
+        "barChart",
+        "flow",
         "closing"
       ],
       "slides": [
@@ -4240,13 +4187,13 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "agenda",
           "fields": [
             "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "a1",
+            "a2",
+            "a3",
+            "a4"
           ]
         },
         {
@@ -4322,6 +4269,35 @@
         },
         {
           "index": 7,
+          "kind": "barChart",
+          "fields": [
+            "heading",
+            "chart_title",
+            "c1",
+            "v1",
+            "c2",
+            "v2",
+            "c3",
+            "v3",
+            "c4",
+            "v4",
+            "c5",
+            "v5"
+          ]
+        },
+        {
+          "index": 8,
+          "kind": "flow",
+          "fields": [
+            "heading",
+            "s1",
+            "s2",
+            "s3",
+            "s4"
+          ]
+        },
+        {
+          "index": 9,
           "kind": "closing",
           "fields": [
             "title",
@@ -4356,7 +4332,7 @@
       "slideCount": 9,
       "kinds": [
         "title",
-        "bullets",
+        "agenda",
         "twoCol",
         "stats",
         "compare",
@@ -4377,13 +4353,13 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "agenda",
           "fields": [
             "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "a1",
+            "a2",
+            "a3",
+            "a4"
           ]
         },
         {
@@ -4502,7 +4478,7 @@
       "slideCount": 9,
       "kinds": [
         "title",
-        "bullets",
+        "agenda",
         "twoCol",
         "stats",
         "compare",
@@ -4523,13 +4499,13 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "agenda",
           "fields": [
             "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "a1",
+            "a2",
+            "a3",
+            "a4"
           ]
         },
         {
@@ -4648,7 +4624,7 @@
       "slideCount": 9,
       "kinds": [
         "title",
-        "bullets",
+        "agenda",
         "twoCol",
         "stats",
         "compare",
@@ -4669,13 +4645,13 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "agenda",
           "fields": [
             "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "a1",
+            "a2",
+            "a3",
+            "a4"
           ]
         },
         {
@@ -4794,7 +4770,7 @@
       "slideCount": 9,
       "kinds": [
         "title",
-        "bullets",
+        "agenda",
         "twoCol",
         "stats",
         "compare",
@@ -4815,13 +4791,13 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "agenda",
           "fields": [
             "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "a1",
+            "a2",
+            "a3",
+            "a4"
           ]
         },
         {
@@ -4940,7 +4916,7 @@
       "slideCount": 9,
       "kinds": [
         "title",
-        "bullets",
+        "agenda",
         "twoCol",
         "stats",
         "compare",
@@ -4961,13 +4937,13 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "agenda",
           "fields": [
             "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "a1",
+            "a2",
+            "a3",
+            "a4"
           ]
         },
         {
@@ -5086,7 +5062,7 @@
       "slideCount": 9,
       "kinds": [
         "title",
-        "bullets",
+        "agenda",
         "twoCol",
         "stats",
         "compare",
@@ -5107,13 +5083,13 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "agenda",
           "fields": [
             "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "a1",
+            "a2",
+            "a3",
+            "a4"
           ]
         },
         {
@@ -5229,14 +5205,16 @@
         "body": "Arial"
       },
       "archetype": "lesson",
-      "slideCount": 7,
+      "slideCount": 9,
       "kinds": [
         "title",
-        "bullets",
+        "agenda",
         "twoCol",
         "timeline",
         "bullets",
         "table",
+        "flow",
+        "qa",
         "closing"
       ],
       "slides": [
@@ -5251,13 +5229,13 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "agenda",
           "fields": [
             "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "a1",
+            "a2",
+            "a3",
+            "a4"
           ]
         },
         {
@@ -5293,8 +5271,7 @@
             "heading",
             "b1",
             "b2",
-            "b3",
-            "b4"
+            "b3"
           ]
         },
         {
@@ -5321,6 +5298,26 @@
         },
         {
           "index": 6,
+          "kind": "flow",
+          "fields": [
+            "heading",
+            "s1",
+            "s2",
+            "s3",
+            "s4"
+          ]
+        },
+        {
+          "index": 7,
+          "kind": "qa",
+          "fields": [
+            "question",
+            "note",
+            "contact"
+          ]
+        },
+        {
+          "index": 8,
           "kind": "closing",
           "fields": [
             "title",
@@ -5352,14 +5349,16 @@
         "body": "Calibri"
       },
       "archetype": "lesson",
-      "slideCount": 7,
+      "slideCount": 9,
       "kinds": [
         "title",
-        "bullets",
+        "agenda",
         "twoCol",
         "timeline",
         "bullets",
         "table",
+        "flow",
+        "qa",
         "closing"
       ],
       "slides": [
@@ -5374,13 +5373,13 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "agenda",
           "fields": [
             "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "a1",
+            "a2",
+            "a3",
+            "a4"
           ]
         },
         {
@@ -5416,8 +5415,7 @@
             "heading",
             "b1",
             "b2",
-            "b3",
-            "b4"
+            "b3"
           ]
         },
         {
@@ -5444,6 +5442,26 @@
         },
         {
           "index": 6,
+          "kind": "flow",
+          "fields": [
+            "heading",
+            "s1",
+            "s2",
+            "s3",
+            "s4"
+          ]
+        },
+        {
+          "index": 7,
+          "kind": "qa",
+          "fields": [
+            "question",
+            "note",
+            "contact"
+          ]
+        },
+        {
+          "index": 8,
           "kind": "closing",
           "fields": [
             "title",
@@ -5475,14 +5493,16 @@
         "body": "Arial"
       },
       "archetype": "lesson",
-      "slideCount": 7,
+      "slideCount": 9,
       "kinds": [
         "title",
-        "bullets",
+        "agenda",
         "twoCol",
         "timeline",
         "bullets",
         "table",
+        "flow",
+        "qa",
         "closing"
       ],
       "slides": [
@@ -5497,13 +5517,13 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "agenda",
           "fields": [
             "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "a1",
+            "a2",
+            "a3",
+            "a4"
           ]
         },
         {
@@ -5539,8 +5559,7 @@
             "heading",
             "b1",
             "b2",
-            "b3",
-            "b4"
+            "b3"
           ]
         },
         {
@@ -5567,6 +5586,26 @@
         },
         {
           "index": 6,
+          "kind": "flow",
+          "fields": [
+            "heading",
+            "s1",
+            "s2",
+            "s3",
+            "s4"
+          ]
+        },
+        {
+          "index": 7,
+          "kind": "qa",
+          "fields": [
+            "question",
+            "note",
+            "contact"
+          ]
+        },
+        {
+          "index": 8,
           "kind": "closing",
           "fields": [
             "title",
@@ -5598,14 +5637,16 @@
         "body": "Calibri"
       },
       "archetype": "lesson",
-      "slideCount": 7,
+      "slideCount": 9,
       "kinds": [
         "title",
-        "bullets",
+        "agenda",
         "twoCol",
         "timeline",
         "bullets",
         "table",
+        "flow",
+        "qa",
         "closing"
       ],
       "slides": [
@@ -5620,13 +5661,13 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "agenda",
           "fields": [
             "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "a1",
+            "a2",
+            "a3",
+            "a4"
           ]
         },
         {
@@ -5662,8 +5703,7 @@
             "heading",
             "b1",
             "b2",
-            "b3",
-            "b4"
+            "b3"
           ]
         },
         {
@@ -5690,6 +5730,26 @@
         },
         {
           "index": 6,
+          "kind": "flow",
+          "fields": [
+            "heading",
+            "s1",
+            "s2",
+            "s3",
+            "s4"
+          ]
+        },
+        {
+          "index": 7,
+          "kind": "qa",
+          "fields": [
+            "question",
+            "note",
+            "contact"
+          ]
+        },
+        {
+          "index": 8,
           "kind": "closing",
           "fields": [
             "title",
@@ -5725,7 +5785,7 @@
       "kinds": [
         "title",
         "section",
-        "bullets",
+        "agenda",
         "twoCol",
         "timeline",
         "table",
@@ -5752,13 +5812,13 @@
         },
         {
           "index": 2,
-          "kind": "bullets",
+          "kind": "agenda",
           "fields": [
             "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "a1",
+            "a2",
+            "a3",
+            "a4"
           ]
         },
         {
@@ -5856,7 +5916,7 @@
       "kinds": [
         "title",
         "section",
-        "bullets",
+        "agenda",
         "twoCol",
         "timeline",
         "table",
@@ -5883,13 +5943,13 @@
         },
         {
           "index": 2,
-          "kind": "bullets",
+          "kind": "agenda",
           "fields": [
             "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "a1",
+            "a2",
+            "a3",
+            "a4"
           ]
         },
         {
@@ -5987,7 +6047,7 @@
       "kinds": [
         "title",
         "section",
-        "bullets",
+        "agenda",
         "twoCol",
         "timeline",
         "table",
@@ -6014,13 +6074,13 @@
         },
         {
           "index": 2,
-          "kind": "bullets",
+          "kind": "agenda",
           "fields": [
             "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "a1",
+            "a2",
+            "a3",
+            "a4"
           ]
         },
         {
@@ -6118,7 +6178,7 @@
       "kinds": [
         "title",
         "section",
-        "bullets",
+        "agenda",
         "twoCol",
         "timeline",
         "table",
@@ -6145,13 +6205,13 @@
         },
         {
           "index": 2,
-          "kind": "bullets",
+          "kind": "agenda",
           "fields": [
             "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "a1",
+            "a2",
+            "a3",
+            "a4"
           ]
         },
         {
@@ -6245,11 +6305,13 @@
         "body": "Calibri"
       },
       "archetype": "research",
-      "slideCount": 8,
+      "slideCount": 10,
       "kinds": [
         "title",
+        "statement",
+        "matrix2x2",
         "section",
-        "bullets",
+        "agenda",
         "twoCol",
         "table",
         "stats",
@@ -6268,6 +6330,34 @@
         },
         {
           "index": 1,
+          "kind": "statement",
+          "fields": [
+            "text",
+            "attribution",
+            "eyebrow"
+          ]
+        },
+        {
+          "index": 2,
+          "kind": "matrix2x2",
+          "fields": [
+            "heading",
+            "axis_x_left",
+            "axis_x_right",
+            "axis_y_top",
+            "axis_y_bottom",
+            "tl_head",
+            "tl_body",
+            "tr_head",
+            "tr_body",
+            "bl_head",
+            "bl_body",
+            "br_head",
+            "br_body"
+          ]
+        },
+        {
+          "index": 3,
           "kind": "section",
           "fields": [
             "section_title",
@@ -6275,17 +6365,18 @@
           ]
         },
         {
-          "index": 2,
-          "kind": "bullets",
+          "index": 4,
+          "kind": "agenda",
           "fields": [
             "heading",
-            "b1",
-            "b2",
-            "b3"
+            "a1",
+            "a2",
+            "a3",
+            "a4"
           ]
         },
         {
-          "index": 3,
+          "index": 5,
           "kind": "twoCol",
           "fields": [
             "heading",
@@ -6296,7 +6387,7 @@
           ]
         },
         {
-          "index": 4,
+          "index": 6,
           "kind": "table",
           "fields": [
             "heading",
@@ -6318,7 +6409,7 @@
           ]
         },
         {
-          "index": 5,
+          "index": 7,
           "kind": "stats",
           "fields": [
             "heading",
@@ -6331,18 +6422,17 @@
           ]
         },
         {
-          "index": 6,
+          "index": 8,
           "kind": "bullets",
           "fields": [
             "heading",
             "b1",
             "b2",
-            "b3",
-            "b4"
+            "b3"
           ]
         },
         {
-          "index": 7,
+          "index": 9,
           "kind": "closing",
           "fields": [
             "title",
@@ -6374,11 +6464,13 @@
         "body": "Calibri"
       },
       "archetype": "research",
-      "slideCount": 8,
+      "slideCount": 10,
       "kinds": [
         "title",
+        "statement",
+        "matrix2x2",
         "section",
-        "bullets",
+        "agenda",
         "twoCol",
         "table",
         "stats",
@@ -6397,6 +6489,34 @@
         },
         {
           "index": 1,
+          "kind": "statement",
+          "fields": [
+            "text",
+            "attribution",
+            "eyebrow"
+          ]
+        },
+        {
+          "index": 2,
+          "kind": "matrix2x2",
+          "fields": [
+            "heading",
+            "axis_x_left",
+            "axis_x_right",
+            "axis_y_top",
+            "axis_y_bottom",
+            "tl_head",
+            "tl_body",
+            "tr_head",
+            "tr_body",
+            "bl_head",
+            "bl_body",
+            "br_head",
+            "br_body"
+          ]
+        },
+        {
+          "index": 3,
           "kind": "section",
           "fields": [
             "section_title",
@@ -6404,17 +6524,18 @@
           ]
         },
         {
-          "index": 2,
-          "kind": "bullets",
+          "index": 4,
+          "kind": "agenda",
           "fields": [
             "heading",
-            "b1",
-            "b2",
-            "b3"
+            "a1",
+            "a2",
+            "a3",
+            "a4"
           ]
         },
         {
-          "index": 3,
+          "index": 5,
           "kind": "twoCol",
           "fields": [
             "heading",
@@ -6425,7 +6546,7 @@
           ]
         },
         {
-          "index": 4,
+          "index": 6,
           "kind": "table",
           "fields": [
             "heading",
@@ -6447,7 +6568,7 @@
           ]
         },
         {
-          "index": 5,
+          "index": 7,
           "kind": "stats",
           "fields": [
             "heading",
@@ -6460,18 +6581,17 @@
           ]
         },
         {
-          "index": 6,
+          "index": 8,
           "kind": "bullets",
           "fields": [
             "heading",
             "b1",
             "b2",
-            "b3",
-            "b4"
+            "b3"
           ]
         },
         {
-          "index": 7,
+          "index": 9,
           "kind": "closing",
           "fields": [
             "title",
@@ -6503,11 +6623,13 @@
         "body": "Calibri"
       },
       "archetype": "research",
-      "slideCount": 8,
+      "slideCount": 10,
       "kinds": [
         "title",
+        "statement",
+        "matrix2x2",
         "section",
-        "bullets",
+        "agenda",
         "twoCol",
         "table",
         "stats",
@@ -6526,6 +6648,34 @@
         },
         {
           "index": 1,
+          "kind": "statement",
+          "fields": [
+            "text",
+            "attribution",
+            "eyebrow"
+          ]
+        },
+        {
+          "index": 2,
+          "kind": "matrix2x2",
+          "fields": [
+            "heading",
+            "axis_x_left",
+            "axis_x_right",
+            "axis_y_top",
+            "axis_y_bottom",
+            "tl_head",
+            "tl_body",
+            "tr_head",
+            "tr_body",
+            "bl_head",
+            "bl_body",
+            "br_head",
+            "br_body"
+          ]
+        },
+        {
+          "index": 3,
           "kind": "section",
           "fields": [
             "section_title",
@@ -6533,17 +6683,18 @@
           ]
         },
         {
-          "index": 2,
-          "kind": "bullets",
+          "index": 4,
+          "kind": "agenda",
           "fields": [
             "heading",
-            "b1",
-            "b2",
-            "b3"
+            "a1",
+            "a2",
+            "a3",
+            "a4"
           ]
         },
         {
-          "index": 3,
+          "index": 5,
           "kind": "twoCol",
           "fields": [
             "heading",
@@ -6554,7 +6705,7 @@
           ]
         },
         {
-          "index": 4,
+          "index": 6,
           "kind": "table",
           "fields": [
             "heading",
@@ -6576,7 +6727,7 @@
           ]
         },
         {
-          "index": 5,
+          "index": 7,
           "kind": "stats",
           "fields": [
             "heading",
@@ -6589,18 +6740,17 @@
           ]
         },
         {
-          "index": 6,
+          "index": 8,
           "kind": "bullets",
           "fields": [
             "heading",
             "b1",
             "b2",
-            "b3",
-            "b4"
+            "b3"
           ]
         },
         {
-          "index": 7,
+          "index": 9,
           "kind": "closing",
           "fields": [
             "title",
@@ -6632,11 +6782,13 @@
         "body": "Arial"
       },
       "archetype": "research",
-      "slideCount": 8,
+      "slideCount": 10,
       "kinds": [
         "title",
+        "statement",
+        "matrix2x2",
         "section",
-        "bullets",
+        "agenda",
         "twoCol",
         "table",
         "stats",
@@ -6655,6 +6807,34 @@
         },
         {
           "index": 1,
+          "kind": "statement",
+          "fields": [
+            "text",
+            "attribution",
+            "eyebrow"
+          ]
+        },
+        {
+          "index": 2,
+          "kind": "matrix2x2",
+          "fields": [
+            "heading",
+            "axis_x_left",
+            "axis_x_right",
+            "axis_y_top",
+            "axis_y_bottom",
+            "tl_head",
+            "tl_body",
+            "tr_head",
+            "tr_body",
+            "bl_head",
+            "bl_body",
+            "br_head",
+            "br_body"
+          ]
+        },
+        {
+          "index": 3,
           "kind": "section",
           "fields": [
             "section_title",
@@ -6662,17 +6842,18 @@
           ]
         },
         {
-          "index": 2,
-          "kind": "bullets",
+          "index": 4,
+          "kind": "agenda",
           "fields": [
             "heading",
-            "b1",
-            "b2",
-            "b3"
+            "a1",
+            "a2",
+            "a3",
+            "a4"
           ]
         },
         {
-          "index": 3,
+          "index": 5,
           "kind": "twoCol",
           "fields": [
             "heading",
@@ -6683,7 +6864,7 @@
           ]
         },
         {
-          "index": 4,
+          "index": 6,
           "kind": "table",
           "fields": [
             "heading",
@@ -6705,7 +6886,7 @@
           ]
         },
         {
-          "index": 5,
+          "index": 7,
           "kind": "stats",
           "fields": [
             "heading",
@@ -6718,18 +6899,17 @@
           ]
         },
         {
-          "index": 6,
+          "index": 8,
           "kind": "bullets",
           "fields": [
             "heading",
             "b1",
             "b2",
-            "b3",
-            "b4"
+            "b3"
           ]
         },
         {
-          "index": 7,
+          "index": 9,
           "kind": "closing",
           "fields": [
             "title",
@@ -6761,11 +6941,13 @@
         "body": "Trebuchet MS"
       },
       "archetype": "research",
-      "slideCount": 8,
+      "slideCount": 10,
       "kinds": [
         "title",
+        "statement",
+        "matrix2x2",
         "section",
-        "bullets",
+        "agenda",
         "twoCol",
         "table",
         "stats",
@@ -6784,6 +6966,34 @@
         },
         {
           "index": 1,
+          "kind": "statement",
+          "fields": [
+            "text",
+            "attribution",
+            "eyebrow"
+          ]
+        },
+        {
+          "index": 2,
+          "kind": "matrix2x2",
+          "fields": [
+            "heading",
+            "axis_x_left",
+            "axis_x_right",
+            "axis_y_top",
+            "axis_y_bottom",
+            "tl_head",
+            "tl_body",
+            "tr_head",
+            "tr_body",
+            "bl_head",
+            "bl_body",
+            "br_head",
+            "br_body"
+          ]
+        },
+        {
+          "index": 3,
           "kind": "section",
           "fields": [
             "section_title",
@@ -6791,17 +7001,18 @@
           ]
         },
         {
-          "index": 2,
-          "kind": "bullets",
+          "index": 4,
+          "kind": "agenda",
           "fields": [
             "heading",
-            "b1",
-            "b2",
-            "b3"
+            "a1",
+            "a2",
+            "a3",
+            "a4"
           ]
         },
         {
-          "index": 3,
+          "index": 5,
           "kind": "twoCol",
           "fields": [
             "heading",
@@ -6812,7 +7023,7 @@
           ]
         },
         {
-          "index": 4,
+          "index": 6,
           "kind": "table",
           "fields": [
             "heading",
@@ -6834,7 +7045,7 @@
           ]
         },
         {
-          "index": 5,
+          "index": 7,
           "kind": "stats",
           "fields": [
             "heading",
@@ -6847,18 +7058,17 @@
           ]
         },
         {
-          "index": 6,
+          "index": 8,
           "kind": "bullets",
           "fields": [
             "heading",
             "b1",
             "b2",
-            "b3",
-            "b4"
+            "b3"
           ]
         },
         {
-          "index": 7,
+          "index": 9,
           "kind": "closing",
           "fields": [
             "title",
@@ -6893,7 +7103,7 @@
       "slideCount": 8,
       "kinds": [
         "title",
-        "bullets",
+        "statement",
         "twoCol",
         "bullets",
         "stats",
@@ -6913,12 +7123,11 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "statement",
           "fields": [
-            "heading",
-            "b1",
-            "b2",
-            "b3"
+            "text",
+            "attribution",
+            "eyebrow"
           ]
         },
         {
@@ -6939,8 +7148,7 @@
             "heading",
             "b1",
             "b2",
-            "b3",
-            "b4"
+            "b3"
           ]
         },
         {
@@ -6997,7 +7205,7 @@
       "type": "pptx",
       "category": "Project",
       "style": "ocean, plan-led",
-      "useFor": "proposing a new project",
+      "useFor": "proposing a new project HONEST LIMIT: barChart is a designed mockup, not a live chart. Bar heights and ticks are static placeholder geometry; filled values do not rescale bars. Pair with a table or a factual results slide when numeric accuracy matters; users must edit the PPTX for real data-scaled bars.",
       "palette": "ocean",
       "colors": {
         "bg": "FFFFFF",
@@ -7012,15 +7220,17 @@
         "body": "Calibri"
       },
       "archetype": "project",
-      "slideCount": 8,
+      "slideCount": 10,
       "kinds": [
         "title",
-        "bullets",
+        "agenda",
         "timeline",
         "table",
         "twoCol",
         "stats",
         "bullets",
+        "barChart",
+        "flow",
         "closing"
       ],
       "slides": [
@@ -7035,13 +7245,13 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "agenda",
           "fields": [
             "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "a1",
+            "a2",
+            "a3",
+            "a4"
           ]
         },
         {
@@ -7117,6 +7327,35 @@
         },
         {
           "index": 7,
+          "kind": "barChart",
+          "fields": [
+            "heading",
+            "chart_title",
+            "c1",
+            "v1",
+            "c2",
+            "v2",
+            "c3",
+            "v3",
+            "c4",
+            "v4",
+            "c5",
+            "v5"
+          ]
+        },
+        {
+          "index": 8,
+          "kind": "flow",
+          "fields": [
+            "heading",
+            "s1",
+            "s2",
+            "s3",
+            "s4"
+          ]
+        },
+        {
+          "index": 9,
           "kind": "closing",
           "fields": [
             "title",
@@ -7151,7 +7390,7 @@
       "slideCount": 9,
       "kinds": [
         "title",
-        "bullets",
+        "agenda",
         "stats",
         "table",
         "twoCol",
@@ -7172,13 +7411,13 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "agenda",
           "fields": [
             "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "a1",
+            "a2",
+            "a3",
+            "a4"
           ]
         },
         {
@@ -7234,8 +7473,7 @@
             "heading",
             "b1",
             "b2",
-            "b3",
-            "b4"
+            "b3"
           ]
         },
         {
@@ -7282,7 +7520,7 @@
       "type": "pptx",
       "category": "Project",
       "style": "forest, organised",
-      "useFor": "project scope and sequencing",
+      "useFor": "project scope and sequencing HONEST LIMIT: barChart is a designed mockup, not a live chart. Bar heights and ticks are static placeholder geometry; filled values do not rescale bars. Pair with a table or a factual results slide when numeric accuracy matters; users must edit the PPTX for real data-scaled bars.",
       "palette": "forest",
       "colors": {
         "bg": "FFFFFF",
@@ -7297,15 +7535,17 @@
         "body": "Calibri"
       },
       "archetype": "project",
-      "slideCount": 8,
+      "slideCount": 10,
       "kinds": [
         "title",
-        "bullets",
+        "agenda",
         "timeline",
         "table",
         "twoCol",
         "stats",
         "bullets",
+        "barChart",
+        "flow",
         "closing"
       ],
       "slides": [
@@ -7320,13 +7560,13 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "agenda",
           "fields": [
             "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "a1",
+            "a2",
+            "a3",
+            "a4"
           ]
         },
         {
@@ -7402,6 +7642,35 @@
         },
         {
           "index": 7,
+          "kind": "barChart",
+          "fields": [
+            "heading",
+            "chart_title",
+            "c1",
+            "v1",
+            "c2",
+            "v2",
+            "c3",
+            "v3",
+            "c4",
+            "v4",
+            "c5",
+            "v5"
+          ]
+        },
+        {
+          "index": 8,
+          "kind": "flow",
+          "fields": [
+            "heading",
+            "s1",
+            "s2",
+            "s3",
+            "s4"
+          ]
+        },
+        {
+          "index": 9,
           "kind": "closing",
           "fields": [
             "title",
@@ -7418,7 +7687,7 @@
       "type": "pptx",
       "category": "Project",
       "style": "amber, iterative",
-      "useFor": "agile sprint reviews",
+      "useFor": "agile sprint reviews HONEST LIMIT: barChart is a designed mockup, not a live chart. Bar heights and ticks are static placeholder geometry; filled values do not rescale bars. Pair with a table or a factual results slide when numeric accuracy matters; users must edit the PPTX for real data-scaled bars.",
       "palette": "amber",
       "colors": {
         "bg": "FFFFFF",
@@ -7433,15 +7702,17 @@
         "body": "Trebuchet MS"
       },
       "archetype": "project",
-      "slideCount": 8,
+      "slideCount": 10,
       "kinds": [
         "title",
-        "bullets",
+        "agenda",
         "timeline",
         "table",
         "twoCol",
         "stats",
         "bullets",
+        "barChart",
+        "flow",
         "closing"
       ],
       "slides": [
@@ -7456,13 +7727,13 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "agenda",
           "fields": [
             "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "a1",
+            "a2",
+            "a3",
+            "a4"
           ]
         },
         {
@@ -7538,6 +7809,35 @@
         },
         {
           "index": 7,
+          "kind": "barChart",
+          "fields": [
+            "heading",
+            "chart_title",
+            "c1",
+            "v1",
+            "c2",
+            "v2",
+            "c3",
+            "v3",
+            "c4",
+            "v4",
+            "c5",
+            "v5"
+          ]
+        },
+        {
+          "index": 8,
+          "kind": "flow",
+          "fields": [
+            "heading",
+            "s1",
+            "s2",
+            "s3",
+            "s4"
+          ]
+        },
+        {
+          "index": 9,
           "kind": "closing",
           "fields": [
             "title",
@@ -7554,7 +7854,7 @@
       "type": "pptx",
       "category": "Project",
       "style": "ruby, candid",
-      "useFor": "incident reviews and learnings",
+      "useFor": "incident reviews and learnings HONEST LIMIT: barChart is a designed mockup, not a live chart. Bar heights and ticks are static placeholder geometry; filled values do not rescale bars. Pair with a table or a factual results slide when numeric accuracy matters; users must edit the PPTX for real data-scaled bars.",
       "palette": "ruby",
       "colors": {
         "bg": "FFFFFF",
@@ -7569,15 +7869,17 @@
         "body": "Trebuchet MS"
       },
       "archetype": "project",
-      "slideCount": 8,
+      "slideCount": 10,
       "kinds": [
         "title",
-        "bullets",
+        "agenda",
         "timeline",
         "table",
         "twoCol",
         "stats",
         "bullets",
+        "barChart",
+        "flow",
         "closing"
       ],
       "slides": [
@@ -7592,13 +7894,13 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "agenda",
           "fields": [
             "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "a1",
+            "a2",
+            "a3",
+            "a4"
           ]
         },
         {
@@ -7674,6 +7976,35 @@
         },
         {
           "index": 7,
+          "kind": "barChart",
+          "fields": [
+            "heading",
+            "chart_title",
+            "c1",
+            "v1",
+            "c2",
+            "v2",
+            "c3",
+            "v3",
+            "c4",
+            "v4",
+            "c5",
+            "v5"
+          ]
+        },
+        {
+          "index": 8,
+          "kind": "flow",
+          "fields": [
+            "heading",
+            "s1",
+            "s2",
+            "s3",
+            "s4"
+          ]
+        },
+        {
+          "index": 9,
           "kind": "closing",
           "fields": [
             "title",
@@ -7709,7 +8040,7 @@
       "kinds": [
         "title",
         "section",
-        "bullets",
+        "statement",
         "twoCol",
         "compare",
         "stats",
@@ -7737,13 +8068,11 @@
         },
         {
           "index": 2,
-          "kind": "bullets",
+          "kind": "statement",
           "fields": [
-            "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "text",
+            "attribution",
+            "eyebrow"
           ]
         },
         {
@@ -7803,8 +8132,7 @@
             "heading",
             "b1",
             "b2",
-            "b3",
-            "b4"
+            "b3"
           ]
         },
         {
@@ -7843,7 +8171,7 @@
       "slideCount": 7,
       "kinds": [
         "title",
-        "bullets",
+        "statement",
         "table",
         "twoCol",
         "stats",
@@ -7862,12 +8190,11 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "statement",
           "fields": [
-            "heading",
-            "b1",
-            "b2",
-            "b3"
+            "text",
+            "attribution",
+            "eyebrow"
           ]
         },
         {
@@ -7960,7 +8287,7 @@
       "slideCount": 7,
       "kinds": [
         "title",
-        "bullets",
+        "statement",
         "table",
         "twoCol",
         "stats",
@@ -7979,12 +8306,11 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "statement",
           "fields": [
-            "heading",
-            "b1",
-            "b2",
-            "b3"
+            "text",
+            "attribution",
+            "eyebrow"
           ]
         },
         {
@@ -8077,7 +8403,7 @@
       "slideCount": 7,
       "kinds": [
         "title",
-        "bullets",
+        "statement",
         "table",
         "twoCol",
         "stats",
@@ -8096,12 +8422,11 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "statement",
           "fields": [
-            "heading",
-            "b1",
-            "b2",
-            "b3"
+            "text",
+            "attribution",
+            "eyebrow"
           ]
         },
         {
@@ -8194,7 +8519,7 @@
       "slideCount": 7,
       "kinds": [
         "title",
-        "bullets",
+        "statement",
         "table",
         "twoCol",
         "stats",
@@ -8213,12 +8538,11 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "statement",
           "fields": [
-            "heading",
-            "b1",
-            "b2",
-            "b3"
+            "text",
+            "attribution",
+            "eyebrow"
           ]
         },
         {
@@ -8311,7 +8635,7 @@
       "slideCount": 7,
       "kinds": [
         "title",
-        "bullets",
+        "statement",
         "table",
         "twoCol",
         "stats",
@@ -8330,12 +8654,11 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "statement",
           "fields": [
-            "heading",
-            "b1",
-            "b2",
-            "b3"
+            "text",
+            "attribution",
+            "eyebrow"
           ]
         },
         {
@@ -8429,7 +8752,7 @@
       "kinds": [
         "title",
         "section",
-        "bullets",
+        "agenda",
         "stats",
         "quote",
         "twoCol",
@@ -8457,13 +8780,13 @@
         },
         {
           "index": 2,
-          "kind": "bullets",
+          "kind": "agenda",
           "fields": [
             "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "a1",
+            "a2",
+            "a3",
+            "a4"
           ]
         },
         {
@@ -8559,7 +8882,7 @@
       "slideCount": 8,
       "kinds": [
         "title",
-        "bullets",
+        "statement",
         "twoCol",
         "bullets",
         "stats",
@@ -8579,12 +8902,11 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "statement",
           "fields": [
-            "heading",
-            "b1",
-            "b2",
-            "b3"
+            "text",
+            "attribution",
+            "eyebrow"
           ]
         },
         {
@@ -8605,8 +8927,7 @@
             "heading",
             "b1",
             "b2",
-            "b3",
-            "b4"
+            "b3"
           ]
         },
         {
@@ -8681,7 +9002,7 @@
       "slideCount": 7,
       "kinds": [
         "title",
-        "bullets",
+        "statement",
         "table",
         "twoCol",
         "stats",
@@ -8700,12 +9021,11 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "statement",
           "fields": [
-            "heading",
-            "b1",
-            "b2",
-            "b3"
+            "text",
+            "attribution",
+            "eyebrow"
           ]
         },
         {
@@ -8798,7 +9118,7 @@
       "slideCount": 7,
       "kinds": [
         "title",
-        "bullets",
+        "statement",
         "table",
         "twoCol",
         "stats",
@@ -8817,12 +9137,11 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "statement",
           "fields": [
-            "heading",
-            "b1",
-            "b2",
-            "b3"
+            "text",
+            "attribution",
+            "eyebrow"
           ]
         },
         {
@@ -8912,14 +9231,16 @@
         "body": "Calibri"
       },
       "archetype": "lesson",
-      "slideCount": 7,
+      "slideCount": 9,
       "kinds": [
         "title",
-        "bullets",
+        "agenda",
         "twoCol",
         "timeline",
         "bullets",
         "table",
+        "flow",
+        "qa",
         "closing"
       ],
       "slides": [
@@ -8934,13 +9255,13 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "agenda",
           "fields": [
             "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "a1",
+            "a2",
+            "a3",
+            "a4"
           ]
         },
         {
@@ -8976,8 +9297,7 @@
             "heading",
             "b1",
             "b2",
-            "b3",
-            "b4"
+            "b3"
           ]
         },
         {
@@ -9004,6 +9324,26 @@
         },
         {
           "index": 6,
+          "kind": "flow",
+          "fields": [
+            "heading",
+            "s1",
+            "s2",
+            "s3",
+            "s4"
+          ]
+        },
+        {
+          "index": 7,
+          "kind": "qa",
+          "fields": [
+            "question",
+            "note",
+            "contact"
+          ]
+        },
+        {
+          "index": 8,
           "kind": "closing",
           "fields": [
             "title",
@@ -9039,7 +9379,7 @@
       "kinds": [
         "title",
         "section",
-        "bullets",
+        "agenda",
         "stats",
         "quote",
         "twoCol",
@@ -9067,13 +9407,13 @@
         },
         {
           "index": 2,
-          "kind": "bullets",
+          "kind": "agenda",
           "fields": [
             "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "a1",
+            "a2",
+            "a3",
+            "a4"
           ]
         },
         {
@@ -9169,7 +9509,7 @@
       "slideCount": 7,
       "kinds": [
         "title",
-        "bullets",
+        "agenda",
         "twoCol",
         "stats",
         "timeline",
@@ -9188,13 +9528,13 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "agenda",
           "fields": [
             "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "a1",
+            "a2",
+            "a3",
+            "a4"
           ]
         },
         {
@@ -9281,7 +9621,7 @@
       "kinds": [
         "title",
         "section",
-        "bullets",
+        "agenda",
         "twoCol",
         "timeline",
         "table",
@@ -9308,13 +9648,13 @@
         },
         {
           "index": 2,
-          "kind": "bullets",
+          "kind": "agenda",
           "fields": [
             "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "a1",
+            "a2",
+            "a3",
+            "a4"
           ]
         },
         {
@@ -9412,7 +9752,7 @@
       "kinds": [
         "title",
         "section",
-        "bullets",
+        "agenda",
         "twoCol",
         "timeline",
         "table",
@@ -9439,13 +9779,13 @@
         },
         {
           "index": 2,
-          "kind": "bullets",
+          "kind": "agenda",
           "fields": [
             "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "a1",
+            "a2",
+            "a3",
+            "a4"
           ]
         },
         {
@@ -9524,7 +9864,7 @@
       "type": "pptx",
       "category": "Nonprofit",
       "style": "sunset, community",
-      "useFor": "outreach and awareness drives",
+      "useFor": "outreach and awareness drives HONEST LIMIT: barChart is a designed mockup, not a live chart. Bar heights and ticks are static placeholder geometry; filled values do not rescale bars. Pair with a table or a factual results slide when numeric accuracy matters; users must edit the PPTX for real data-scaled bars.",
       "palette": "sunset",
       "colors": {
         "bg": "FFFFFF",
@@ -9539,15 +9879,17 @@
         "body": "Calibri"
       },
       "archetype": "project",
-      "slideCount": 8,
+      "slideCount": 10,
       "kinds": [
         "title",
-        "bullets",
+        "agenda",
         "timeline",
         "table",
         "twoCol",
         "stats",
         "bullets",
+        "barChart",
+        "flow",
         "closing"
       ],
       "slides": [
@@ -9562,13 +9904,13 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "agenda",
           "fields": [
             "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "a1",
+            "a2",
+            "a3",
+            "a4"
           ]
         },
         {
@@ -9644,6 +9986,35 @@
         },
         {
           "index": 7,
+          "kind": "barChart",
+          "fields": [
+            "heading",
+            "chart_title",
+            "c1",
+            "v1",
+            "c2",
+            "v2",
+            "c3",
+            "v3",
+            "c4",
+            "v4",
+            "c5",
+            "v5"
+          ]
+        },
+        {
+          "index": 8,
+          "kind": "flow",
+          "fields": [
+            "heading",
+            "s1",
+            "s2",
+            "s3",
+            "s4"
+          ]
+        },
+        {
+          "index": 9,
           "kind": "closing",
           "fields": [
             "title",
@@ -9678,7 +10049,7 @@
       "slideCount": 9,
       "kinds": [
         "title",
-        "bullets",
+        "agenda",
         "stats",
         "table",
         "twoCol",
@@ -9699,13 +10070,13 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "agenda",
           "fields": [
             "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "a1",
+            "a2",
+            "a3",
+            "a4"
           ]
         },
         {
@@ -9761,8 +10132,7 @@
             "heading",
             "b1",
             "b2",
-            "b3",
-            "b4"
+            "b3"
           ]
         },
         {
@@ -9828,7 +10198,7 @@
       "kinds": [
         "title",
         "section",
-        "bullets",
+        "agenda",
         "twoCol",
         "timeline",
         "table",
@@ -9855,13 +10225,13 @@
         },
         {
           "index": 2,
-          "kind": "bullets",
+          "kind": "agenda",
           "fields": [
             "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "a1",
+            "a2",
+            "a3",
+            "a4"
           ]
         },
         {
@@ -9958,8 +10328,8 @@
       "slideCount": 10,
       "kinds": [
         "title",
-        "bullets",
-        "bullets",
+        "statement",
+        "statement",
         "stats",
         "twoCol",
         "stats",
@@ -9980,24 +10350,20 @@
         },
         {
           "index": 1,
-          "kind": "bullets",
+          "kind": "statement",
           "fields": [
-            "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "text",
+            "attribution",
+            "eyebrow"
           ]
         },
         {
           "index": 2,
-          "kind": "bullets",
+          "kind": "statement",
           "fields": [
-            "heading",
-            "b1",
-            "b2",
-            "b3",
-            "b4"
+            "text",
+            "attribution",
+            "eyebrow"
           ]
         },
         {
@@ -10076,6 +10442,2262 @@
         },
         {
           "index": 9,
+          "kind": "closing",
+          "fields": [
+            "title",
+            "subtitle",
+            "contact"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "thesis-midnight-editorial",
+      "name": "Thesis Defense — Editorial",
+      "file": "thesis-midnight-editorial.pptx",
+      "type": "pptx",
+      "category": "Research",
+      "style": "midnight, editorial",
+      "useFor": "thesis defenses, dissertations, and academic frameworks HONEST LIMIT: barChart is a designed mockup, not a live chart. Bar heights and ticks are static placeholder geometry; filled values do not rescale bars. Pair with a table or a factual results slide when numeric accuracy matters; users must edit the PPTX for real data-scaled bars.",
+      "palette": "midnight",
+      "colors": {
+        "bg": "FFFFFF",
+        "ink": "101828",
+        "muted": "667085",
+        "accent": "0F2A4A",
+        "accent2": "3B82F6",
+        "surface": "EEF2F7"
+      },
+      "fonts": {
+        "heading": "Cambria",
+        "body": "Calibri"
+      },
+      "archetype": "thesis",
+      "slideCount": 11,
+      "kinds": [
+        "title",
+        "agenda",
+        "statement",
+        "matrix2x2",
+        "statement",
+        "flow",
+        "pyramid",
+        "heroNumber",
+        "barChart",
+        "agenda",
+        "closing"
+      ],
+      "slides": [
+        {
+          "index": 0,
+          "kind": "title",
+          "fields": [
+            "title",
+            "subtitle",
+            "date"
+          ]
+        },
+        {
+          "index": 1,
+          "kind": "agenda",
+          "fields": [
+            "heading",
+            "a1",
+            "a2",
+            "a3",
+            "a4"
+          ]
+        },
+        {
+          "index": 2,
+          "kind": "statement",
+          "fields": [
+            "text",
+            "attribution",
+            "eyebrow"
+          ]
+        },
+        {
+          "index": 3,
+          "kind": "matrix2x2",
+          "fields": [
+            "heading",
+            "axis_x_left",
+            "axis_x_right",
+            "axis_y_top",
+            "axis_y_bottom",
+            "tl_head",
+            "tl_body",
+            "tr_head",
+            "tr_body",
+            "bl_head",
+            "bl_body",
+            "br_head",
+            "br_body"
+          ]
+        },
+        {
+          "index": 4,
+          "kind": "statement",
+          "fields": [
+            "text",
+            "attribution",
+            "eyebrow"
+          ]
+        },
+        {
+          "index": 5,
+          "kind": "flow",
+          "fields": [
+            "heading",
+            "s1",
+            "s2",
+            "s3",
+            "s4"
+          ]
+        },
+        {
+          "index": 6,
+          "kind": "pyramid",
+          "fields": [
+            "heading",
+            "tier1",
+            "tier2",
+            "tier3",
+            "tier4"
+          ]
+        },
+        {
+          "index": 7,
+          "kind": "heroNumber",
+          "fields": [
+            "heading",
+            "value",
+            "label",
+            "s1_label",
+            "s1_value",
+            "s2_label",
+            "s2_value"
+          ]
+        },
+        {
+          "index": 8,
+          "kind": "barChart",
+          "fields": [
+            "heading",
+            "chart_title",
+            "c1",
+            "v1",
+            "c2",
+            "v2",
+            "c3",
+            "v3",
+            "c4",
+            "v4",
+            "c5",
+            "v5"
+          ]
+        },
+        {
+          "index": 9,
+          "kind": "agenda",
+          "fields": [
+            "heading",
+            "a1",
+            "a2",
+            "a3",
+            "a4"
+          ]
+        },
+        {
+          "index": 10,
+          "kind": "closing",
+          "fields": [
+            "title",
+            "subtitle",
+            "contact"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "thesis-midnight-modern",
+      "name": "Thesis Defense — Modern",
+      "file": "thesis-midnight-modern.pptx",
+      "type": "pptx",
+      "category": "Research",
+      "style": "midnight, modern",
+      "useFor": "thesis defenses, dissertations, and academic frameworks HONEST LIMIT: barChart is a designed mockup, not a live chart. Bar heights and ticks are static placeholder geometry; filled values do not rescale bars. Pair with a table or a factual results slide when numeric accuracy matters; users must edit the PPTX for real data-scaled bars.",
+      "palette": "midnight",
+      "colors": {
+        "bg": "FFFFFF",
+        "ink": "101828",
+        "muted": "667085",
+        "accent": "0F2A4A",
+        "accent2": "3B82F6",
+        "surface": "EEF2F7"
+      },
+      "fonts": {
+        "heading": "Segoe UI",
+        "body": "Calibri"
+      },
+      "archetype": "thesis",
+      "slideCount": 11,
+      "kinds": [
+        "title",
+        "agenda",
+        "statement",
+        "matrix2x2",
+        "statement",
+        "flow",
+        "pyramid",
+        "heroNumber",
+        "barChart",
+        "agenda",
+        "closing"
+      ],
+      "slides": [
+        {
+          "index": 0,
+          "kind": "title",
+          "fields": [
+            "title",
+            "subtitle",
+            "date"
+          ]
+        },
+        {
+          "index": 1,
+          "kind": "agenda",
+          "fields": [
+            "heading",
+            "a1",
+            "a2",
+            "a3",
+            "a4"
+          ]
+        },
+        {
+          "index": 2,
+          "kind": "statement",
+          "fields": [
+            "text",
+            "attribution",
+            "eyebrow"
+          ]
+        },
+        {
+          "index": 3,
+          "kind": "matrix2x2",
+          "fields": [
+            "heading",
+            "axis_x_left",
+            "axis_x_right",
+            "axis_y_top",
+            "axis_y_bottom",
+            "tl_head",
+            "tl_body",
+            "tr_head",
+            "tr_body",
+            "bl_head",
+            "bl_body",
+            "br_head",
+            "br_body"
+          ]
+        },
+        {
+          "index": 4,
+          "kind": "statement",
+          "fields": [
+            "text",
+            "attribution",
+            "eyebrow"
+          ]
+        },
+        {
+          "index": 5,
+          "kind": "flow",
+          "fields": [
+            "heading",
+            "s1",
+            "s2",
+            "s3",
+            "s4"
+          ]
+        },
+        {
+          "index": 6,
+          "kind": "pyramid",
+          "fields": [
+            "heading",
+            "tier1",
+            "tier2",
+            "tier3",
+            "tier4"
+          ]
+        },
+        {
+          "index": 7,
+          "kind": "heroNumber",
+          "fields": [
+            "heading",
+            "value",
+            "label",
+            "s1_label",
+            "s1_value",
+            "s2_label",
+            "s2_value"
+          ]
+        },
+        {
+          "index": 8,
+          "kind": "barChart",
+          "fields": [
+            "heading",
+            "chart_title",
+            "c1",
+            "v1",
+            "c2",
+            "v2",
+            "c3",
+            "v3",
+            "c4",
+            "v4",
+            "c5",
+            "v5"
+          ]
+        },
+        {
+          "index": 9,
+          "kind": "agenda",
+          "fields": [
+            "heading",
+            "a1",
+            "a2",
+            "a3",
+            "a4"
+          ]
+        },
+        {
+          "index": 10,
+          "kind": "closing",
+          "fields": [
+            "title",
+            "subtitle",
+            "contact"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "thesis-ocean-editorial",
+      "name": "Dissertation Review — Editorial",
+      "file": "thesis-ocean-editorial.pptx",
+      "type": "pptx",
+      "category": "Research",
+      "style": "ocean, editorial",
+      "useFor": "thesis defenses, dissertations, and academic frameworks HONEST LIMIT: barChart is a designed mockup, not a live chart. Bar heights and ticks are static placeholder geometry; filled values do not rescale bars. Pair with a table or a factual results slide when numeric accuracy matters; users must edit the PPTX for real data-scaled bars.",
+      "palette": "ocean",
+      "colors": {
+        "bg": "FFFFFF",
+        "ink": "0B2545",
+        "muted": "5C7A99",
+        "accent": "13315C",
+        "accent2": "2E8BC0",
+        "surface": "EAF1F8"
+      },
+      "fonts": {
+        "heading": "Cambria",
+        "body": "Calibri"
+      },
+      "archetype": "thesis",
+      "slideCount": 11,
+      "kinds": [
+        "title",
+        "agenda",
+        "statement",
+        "matrix2x2",
+        "statement",
+        "flow",
+        "pyramid",
+        "heroNumber",
+        "barChart",
+        "agenda",
+        "closing"
+      ],
+      "slides": [
+        {
+          "index": 0,
+          "kind": "title",
+          "fields": [
+            "title",
+            "subtitle",
+            "date"
+          ]
+        },
+        {
+          "index": 1,
+          "kind": "agenda",
+          "fields": [
+            "heading",
+            "a1",
+            "a2",
+            "a3",
+            "a4"
+          ]
+        },
+        {
+          "index": 2,
+          "kind": "statement",
+          "fields": [
+            "text",
+            "attribution",
+            "eyebrow"
+          ]
+        },
+        {
+          "index": 3,
+          "kind": "matrix2x2",
+          "fields": [
+            "heading",
+            "axis_x_left",
+            "axis_x_right",
+            "axis_y_top",
+            "axis_y_bottom",
+            "tl_head",
+            "tl_body",
+            "tr_head",
+            "tr_body",
+            "bl_head",
+            "bl_body",
+            "br_head",
+            "br_body"
+          ]
+        },
+        {
+          "index": 4,
+          "kind": "statement",
+          "fields": [
+            "text",
+            "attribution",
+            "eyebrow"
+          ]
+        },
+        {
+          "index": 5,
+          "kind": "flow",
+          "fields": [
+            "heading",
+            "s1",
+            "s2",
+            "s3",
+            "s4"
+          ]
+        },
+        {
+          "index": 6,
+          "kind": "pyramid",
+          "fields": [
+            "heading",
+            "tier1",
+            "tier2",
+            "tier3",
+            "tier4"
+          ]
+        },
+        {
+          "index": 7,
+          "kind": "heroNumber",
+          "fields": [
+            "heading",
+            "value",
+            "label",
+            "s1_label",
+            "s1_value",
+            "s2_label",
+            "s2_value"
+          ]
+        },
+        {
+          "index": 8,
+          "kind": "barChart",
+          "fields": [
+            "heading",
+            "chart_title",
+            "c1",
+            "v1",
+            "c2",
+            "v2",
+            "c3",
+            "v3",
+            "c4",
+            "v4",
+            "c5",
+            "v5"
+          ]
+        },
+        {
+          "index": 9,
+          "kind": "agenda",
+          "fields": [
+            "heading",
+            "a1",
+            "a2",
+            "a3",
+            "a4"
+          ]
+        },
+        {
+          "index": 10,
+          "kind": "closing",
+          "fields": [
+            "title",
+            "subtitle",
+            "contact"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "thesis-ocean-modern",
+      "name": "Dissertation Review — Modern",
+      "file": "thesis-ocean-modern.pptx",
+      "type": "pptx",
+      "category": "Research",
+      "style": "ocean, modern",
+      "useFor": "thesis defenses, dissertations, and academic frameworks HONEST LIMIT: barChart is a designed mockup, not a live chart. Bar heights and ticks are static placeholder geometry; filled values do not rescale bars. Pair with a table or a factual results slide when numeric accuracy matters; users must edit the PPTX for real data-scaled bars.",
+      "palette": "ocean",
+      "colors": {
+        "bg": "FFFFFF",
+        "ink": "0B2545",
+        "muted": "5C7A99",
+        "accent": "13315C",
+        "accent2": "2E8BC0",
+        "surface": "EAF1F8"
+      },
+      "fonts": {
+        "heading": "Segoe UI",
+        "body": "Calibri"
+      },
+      "archetype": "thesis",
+      "slideCount": 11,
+      "kinds": [
+        "title",
+        "agenda",
+        "statement",
+        "matrix2x2",
+        "statement",
+        "flow",
+        "pyramid",
+        "heroNumber",
+        "barChart",
+        "agenda",
+        "closing"
+      ],
+      "slides": [
+        {
+          "index": 0,
+          "kind": "title",
+          "fields": [
+            "title",
+            "subtitle",
+            "date"
+          ]
+        },
+        {
+          "index": 1,
+          "kind": "agenda",
+          "fields": [
+            "heading",
+            "a1",
+            "a2",
+            "a3",
+            "a4"
+          ]
+        },
+        {
+          "index": 2,
+          "kind": "statement",
+          "fields": [
+            "text",
+            "attribution",
+            "eyebrow"
+          ]
+        },
+        {
+          "index": 3,
+          "kind": "matrix2x2",
+          "fields": [
+            "heading",
+            "axis_x_left",
+            "axis_x_right",
+            "axis_y_top",
+            "axis_y_bottom",
+            "tl_head",
+            "tl_body",
+            "tr_head",
+            "tr_body",
+            "bl_head",
+            "bl_body",
+            "br_head",
+            "br_body"
+          ]
+        },
+        {
+          "index": 4,
+          "kind": "statement",
+          "fields": [
+            "text",
+            "attribution",
+            "eyebrow"
+          ]
+        },
+        {
+          "index": 5,
+          "kind": "flow",
+          "fields": [
+            "heading",
+            "s1",
+            "s2",
+            "s3",
+            "s4"
+          ]
+        },
+        {
+          "index": 6,
+          "kind": "pyramid",
+          "fields": [
+            "heading",
+            "tier1",
+            "tier2",
+            "tier3",
+            "tier4"
+          ]
+        },
+        {
+          "index": 7,
+          "kind": "heroNumber",
+          "fields": [
+            "heading",
+            "value",
+            "label",
+            "s1_label",
+            "s1_value",
+            "s2_label",
+            "s2_value"
+          ]
+        },
+        {
+          "index": 8,
+          "kind": "barChart",
+          "fields": [
+            "heading",
+            "chart_title",
+            "c1",
+            "v1",
+            "c2",
+            "v2",
+            "c3",
+            "v3",
+            "c4",
+            "v4",
+            "c5",
+            "v5"
+          ]
+        },
+        {
+          "index": 9,
+          "kind": "agenda",
+          "fields": [
+            "heading",
+            "a1",
+            "a2",
+            "a3",
+            "a4"
+          ]
+        },
+        {
+          "index": 10,
+          "kind": "closing",
+          "fields": [
+            "title",
+            "subtitle",
+            "contact"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "thesis-plum-editorial",
+      "name": "Academic Framework — Editorial",
+      "file": "thesis-plum-editorial.pptx",
+      "type": "pptx",
+      "category": "Research",
+      "style": "plum, editorial",
+      "useFor": "thesis defenses, dissertations, and academic frameworks HONEST LIMIT: barChart is a designed mockup, not a live chart. Bar heights and ticks are static placeholder geometry; filled values do not rescale bars. Pair with a table or a factual results slide when numeric accuracy matters; users must edit the PPTX for real data-scaled bars.",
+      "palette": "plum",
+      "colors": {
+        "bg": "FFFFFF",
+        "ink": "2B1233",
+        "muted": "7C5A86",
+        "accent": "4A1D5C",
+        "accent2": "9333EA",
+        "surface": "F5ECF9"
+      },
+      "fonts": {
+        "heading": "Cambria",
+        "body": "Calibri"
+      },
+      "archetype": "thesis",
+      "slideCount": 11,
+      "kinds": [
+        "title",
+        "agenda",
+        "statement",
+        "matrix2x2",
+        "statement",
+        "flow",
+        "pyramid",
+        "heroNumber",
+        "barChart",
+        "agenda",
+        "closing"
+      ],
+      "slides": [
+        {
+          "index": 0,
+          "kind": "title",
+          "fields": [
+            "title",
+            "subtitle",
+            "date"
+          ]
+        },
+        {
+          "index": 1,
+          "kind": "agenda",
+          "fields": [
+            "heading",
+            "a1",
+            "a2",
+            "a3",
+            "a4"
+          ]
+        },
+        {
+          "index": 2,
+          "kind": "statement",
+          "fields": [
+            "text",
+            "attribution",
+            "eyebrow"
+          ]
+        },
+        {
+          "index": 3,
+          "kind": "matrix2x2",
+          "fields": [
+            "heading",
+            "axis_x_left",
+            "axis_x_right",
+            "axis_y_top",
+            "axis_y_bottom",
+            "tl_head",
+            "tl_body",
+            "tr_head",
+            "tr_body",
+            "bl_head",
+            "bl_body",
+            "br_head",
+            "br_body"
+          ]
+        },
+        {
+          "index": 4,
+          "kind": "statement",
+          "fields": [
+            "text",
+            "attribution",
+            "eyebrow"
+          ]
+        },
+        {
+          "index": 5,
+          "kind": "flow",
+          "fields": [
+            "heading",
+            "s1",
+            "s2",
+            "s3",
+            "s4"
+          ]
+        },
+        {
+          "index": 6,
+          "kind": "pyramid",
+          "fields": [
+            "heading",
+            "tier1",
+            "tier2",
+            "tier3",
+            "tier4"
+          ]
+        },
+        {
+          "index": 7,
+          "kind": "heroNumber",
+          "fields": [
+            "heading",
+            "value",
+            "label",
+            "s1_label",
+            "s1_value",
+            "s2_label",
+            "s2_value"
+          ]
+        },
+        {
+          "index": 8,
+          "kind": "barChart",
+          "fields": [
+            "heading",
+            "chart_title",
+            "c1",
+            "v1",
+            "c2",
+            "v2",
+            "c3",
+            "v3",
+            "c4",
+            "v4",
+            "c5",
+            "v5"
+          ]
+        },
+        {
+          "index": 9,
+          "kind": "agenda",
+          "fields": [
+            "heading",
+            "a1",
+            "a2",
+            "a3",
+            "a4"
+          ]
+        },
+        {
+          "index": 10,
+          "kind": "closing",
+          "fields": [
+            "title",
+            "subtitle",
+            "contact"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "thesis-plum-modern",
+      "name": "Academic Framework — Modern",
+      "file": "thesis-plum-modern.pptx",
+      "type": "pptx",
+      "category": "Research",
+      "style": "plum, modern",
+      "useFor": "thesis defenses, dissertations, and academic frameworks HONEST LIMIT: barChart is a designed mockup, not a live chart. Bar heights and ticks are static placeholder geometry; filled values do not rescale bars. Pair with a table or a factual results slide when numeric accuracy matters; users must edit the PPTX for real data-scaled bars.",
+      "palette": "plum",
+      "colors": {
+        "bg": "FFFFFF",
+        "ink": "2B1233",
+        "muted": "7C5A86",
+        "accent": "4A1D5C",
+        "accent2": "9333EA",
+        "surface": "F5ECF9"
+      },
+      "fonts": {
+        "heading": "Segoe UI",
+        "body": "Calibri"
+      },
+      "archetype": "thesis",
+      "slideCount": 11,
+      "kinds": [
+        "title",
+        "agenda",
+        "statement",
+        "matrix2x2",
+        "statement",
+        "flow",
+        "pyramid",
+        "heroNumber",
+        "barChart",
+        "agenda",
+        "closing"
+      ],
+      "slides": [
+        {
+          "index": 0,
+          "kind": "title",
+          "fields": [
+            "title",
+            "subtitle",
+            "date"
+          ]
+        },
+        {
+          "index": 1,
+          "kind": "agenda",
+          "fields": [
+            "heading",
+            "a1",
+            "a2",
+            "a3",
+            "a4"
+          ]
+        },
+        {
+          "index": 2,
+          "kind": "statement",
+          "fields": [
+            "text",
+            "attribution",
+            "eyebrow"
+          ]
+        },
+        {
+          "index": 3,
+          "kind": "matrix2x2",
+          "fields": [
+            "heading",
+            "axis_x_left",
+            "axis_x_right",
+            "axis_y_top",
+            "axis_y_bottom",
+            "tl_head",
+            "tl_body",
+            "tr_head",
+            "tr_body",
+            "bl_head",
+            "bl_body",
+            "br_head",
+            "br_body"
+          ]
+        },
+        {
+          "index": 4,
+          "kind": "statement",
+          "fields": [
+            "text",
+            "attribution",
+            "eyebrow"
+          ]
+        },
+        {
+          "index": 5,
+          "kind": "flow",
+          "fields": [
+            "heading",
+            "s1",
+            "s2",
+            "s3",
+            "s4"
+          ]
+        },
+        {
+          "index": 6,
+          "kind": "pyramid",
+          "fields": [
+            "heading",
+            "tier1",
+            "tier2",
+            "tier3",
+            "tier4"
+          ]
+        },
+        {
+          "index": 7,
+          "kind": "heroNumber",
+          "fields": [
+            "heading",
+            "value",
+            "label",
+            "s1_label",
+            "s1_value",
+            "s2_label",
+            "s2_value"
+          ]
+        },
+        {
+          "index": 8,
+          "kind": "barChart",
+          "fields": [
+            "heading",
+            "chart_title",
+            "c1",
+            "v1",
+            "c2",
+            "v2",
+            "c3",
+            "v3",
+            "c4",
+            "v4",
+            "c5",
+            "v5"
+          ]
+        },
+        {
+          "index": 9,
+          "kind": "agenda",
+          "fields": [
+            "heading",
+            "a1",
+            "a2",
+            "a3",
+            "a4"
+          ]
+        },
+        {
+          "index": 10,
+          "kind": "closing",
+          "fields": [
+            "title",
+            "subtitle",
+            "contact"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "research-project-forest-classic",
+      "name": "Research Project — Classic",
+      "file": "research-project-forest-classic.pptx",
+      "type": "pptx",
+      "category": "Research",
+      "style": "forest, classic",
+      "useFor": "research projects, study proposals, methods and findings HONEST LIMIT: barChart is a designed mockup, not a live chart. Bar heights and ticks are static placeholder geometry; filled values do not rescale bars. Pair with a table or a factual results slide when numeric accuracy matters; users must edit the PPTX for real data-scaled bars.",
+      "palette": "forest",
+      "colors": {
+        "bg": "FFFFFF",
+        "ink": "102A1F",
+        "muted": "5C7A66",
+        "accent": "14452F",
+        "accent2": "2F855A",
+        "surface": "EAF4EE"
+      },
+      "fonts": {
+        "heading": "Georgia",
+        "body": "Arial"
+      },
+      "archetype": "researchProject",
+      "slideCount": 9,
+      "kinds": [
+        "title",
+        "agenda",
+        "statement",
+        "statement",
+        "flow",
+        "flow",
+        "barChart",
+        "statement",
+        "closing"
+      ],
+      "slides": [
+        {
+          "index": 0,
+          "kind": "title",
+          "fields": [
+            "title",
+            "subtitle",
+            "date"
+          ]
+        },
+        {
+          "index": 1,
+          "kind": "agenda",
+          "fields": [
+            "heading",
+            "a1",
+            "a2",
+            "a3",
+            "a4"
+          ]
+        },
+        {
+          "index": 2,
+          "kind": "statement",
+          "fields": [
+            "text",
+            "attribution",
+            "eyebrow"
+          ]
+        },
+        {
+          "index": 3,
+          "kind": "statement",
+          "fields": [
+            "text",
+            "attribution",
+            "eyebrow"
+          ]
+        },
+        {
+          "index": 4,
+          "kind": "flow",
+          "fields": [
+            "heading",
+            "s1",
+            "s2",
+            "s3",
+            "s4"
+          ]
+        },
+        {
+          "index": 5,
+          "kind": "flow",
+          "fields": [
+            "heading",
+            "s1",
+            "s2",
+            "s3",
+            "s4"
+          ]
+        },
+        {
+          "index": 6,
+          "kind": "barChart",
+          "fields": [
+            "heading",
+            "chart_title",
+            "c1",
+            "v1",
+            "c2",
+            "v2",
+            "c3",
+            "v3",
+            "c4",
+            "v4",
+            "c5",
+            "v5"
+          ]
+        },
+        {
+          "index": 7,
+          "kind": "statement",
+          "fields": [
+            "text",
+            "attribution",
+            "eyebrow"
+          ]
+        },
+        {
+          "index": 8,
+          "kind": "closing",
+          "fields": [
+            "title",
+            "subtitle",
+            "contact"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "research-project-forest-refined",
+      "name": "Research Project — Refined",
+      "file": "research-project-forest-refined.pptx",
+      "type": "pptx",
+      "category": "Research",
+      "style": "forest, refined",
+      "useFor": "research projects, study proposals, methods and findings HONEST LIMIT: barChart is a designed mockup, not a live chart. Bar heights and ticks are static placeholder geometry; filled values do not rescale bars. Pair with a table or a factual results slide when numeric accuracy matters; users must edit the PPTX for real data-scaled bars.",
+      "palette": "forest",
+      "colors": {
+        "bg": "FFFFFF",
+        "ink": "102A1F",
+        "muted": "5C7A66",
+        "accent": "14452F",
+        "accent2": "2F855A",
+        "surface": "EAF4EE"
+      },
+      "fonts": {
+        "heading": "Garamond",
+        "body": "Verdana"
+      },
+      "archetype": "researchProject",
+      "slideCount": 9,
+      "kinds": [
+        "title",
+        "agenda",
+        "statement",
+        "statement",
+        "flow",
+        "flow",
+        "barChart",
+        "statement",
+        "closing"
+      ],
+      "slides": [
+        {
+          "index": 0,
+          "kind": "title",
+          "fields": [
+            "title",
+            "subtitle",
+            "date"
+          ]
+        },
+        {
+          "index": 1,
+          "kind": "agenda",
+          "fields": [
+            "heading",
+            "a1",
+            "a2",
+            "a3",
+            "a4"
+          ]
+        },
+        {
+          "index": 2,
+          "kind": "statement",
+          "fields": [
+            "text",
+            "attribution",
+            "eyebrow"
+          ]
+        },
+        {
+          "index": 3,
+          "kind": "statement",
+          "fields": [
+            "text",
+            "attribution",
+            "eyebrow"
+          ]
+        },
+        {
+          "index": 4,
+          "kind": "flow",
+          "fields": [
+            "heading",
+            "s1",
+            "s2",
+            "s3",
+            "s4"
+          ]
+        },
+        {
+          "index": 5,
+          "kind": "flow",
+          "fields": [
+            "heading",
+            "s1",
+            "s2",
+            "s3",
+            "s4"
+          ]
+        },
+        {
+          "index": 6,
+          "kind": "barChart",
+          "fields": [
+            "heading",
+            "chart_title",
+            "c1",
+            "v1",
+            "c2",
+            "v2",
+            "c3",
+            "v3",
+            "c4",
+            "v4",
+            "c5",
+            "v5"
+          ]
+        },
+        {
+          "index": 7,
+          "kind": "statement",
+          "fields": [
+            "text",
+            "attribution",
+            "eyebrow"
+          ]
+        },
+        {
+          "index": 8,
+          "kind": "closing",
+          "fields": [
+            "title",
+            "subtitle",
+            "contact"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "research-project-emerald-classic",
+      "name": "Study Proposal — Classic",
+      "file": "research-project-emerald-classic.pptx",
+      "type": "pptx",
+      "category": "Research",
+      "style": "emerald, classic",
+      "useFor": "research projects, study proposals, methods and findings HONEST LIMIT: barChart is a designed mockup, not a live chart. Bar heights and ticks are static placeholder geometry; filled values do not rescale bars. Pair with a table or a factual results slide when numeric accuracy matters; users must edit the PPTX for real data-scaled bars.",
+      "palette": "emerald",
+      "colors": {
+        "bg": "FFFFFF",
+        "ink": "062C22",
+        "muted": "5E8073",
+        "accent": "065F46",
+        "accent2": "10B981",
+        "surface": "E7F6F0"
+      },
+      "fonts": {
+        "heading": "Georgia",
+        "body": "Arial"
+      },
+      "archetype": "researchProject",
+      "slideCount": 9,
+      "kinds": [
+        "title",
+        "agenda",
+        "statement",
+        "statement",
+        "flow",
+        "flow",
+        "barChart",
+        "statement",
+        "closing"
+      ],
+      "slides": [
+        {
+          "index": 0,
+          "kind": "title",
+          "fields": [
+            "title",
+            "subtitle",
+            "date"
+          ]
+        },
+        {
+          "index": 1,
+          "kind": "agenda",
+          "fields": [
+            "heading",
+            "a1",
+            "a2",
+            "a3",
+            "a4"
+          ]
+        },
+        {
+          "index": 2,
+          "kind": "statement",
+          "fields": [
+            "text",
+            "attribution",
+            "eyebrow"
+          ]
+        },
+        {
+          "index": 3,
+          "kind": "statement",
+          "fields": [
+            "text",
+            "attribution",
+            "eyebrow"
+          ]
+        },
+        {
+          "index": 4,
+          "kind": "flow",
+          "fields": [
+            "heading",
+            "s1",
+            "s2",
+            "s3",
+            "s4"
+          ]
+        },
+        {
+          "index": 5,
+          "kind": "flow",
+          "fields": [
+            "heading",
+            "s1",
+            "s2",
+            "s3",
+            "s4"
+          ]
+        },
+        {
+          "index": 6,
+          "kind": "barChart",
+          "fields": [
+            "heading",
+            "chart_title",
+            "c1",
+            "v1",
+            "c2",
+            "v2",
+            "c3",
+            "v3",
+            "c4",
+            "v4",
+            "c5",
+            "v5"
+          ]
+        },
+        {
+          "index": 7,
+          "kind": "statement",
+          "fields": [
+            "text",
+            "attribution",
+            "eyebrow"
+          ]
+        },
+        {
+          "index": 8,
+          "kind": "closing",
+          "fields": [
+            "title",
+            "subtitle",
+            "contact"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "research-project-emerald-refined",
+      "name": "Study Proposal — Refined",
+      "file": "research-project-emerald-refined.pptx",
+      "type": "pptx",
+      "category": "Research",
+      "style": "emerald, refined",
+      "useFor": "research projects, study proposals, methods and findings HONEST LIMIT: barChart is a designed mockup, not a live chart. Bar heights and ticks are static placeholder geometry; filled values do not rescale bars. Pair with a table or a factual results slide when numeric accuracy matters; users must edit the PPTX for real data-scaled bars.",
+      "palette": "emerald",
+      "colors": {
+        "bg": "FFFFFF",
+        "ink": "062C22",
+        "muted": "5E8073",
+        "accent": "065F46",
+        "accent2": "10B981",
+        "surface": "E7F6F0"
+      },
+      "fonts": {
+        "heading": "Garamond",
+        "body": "Verdana"
+      },
+      "archetype": "researchProject",
+      "slideCount": 9,
+      "kinds": [
+        "title",
+        "agenda",
+        "statement",
+        "statement",
+        "flow",
+        "flow",
+        "barChart",
+        "statement",
+        "closing"
+      ],
+      "slides": [
+        {
+          "index": 0,
+          "kind": "title",
+          "fields": [
+            "title",
+            "subtitle",
+            "date"
+          ]
+        },
+        {
+          "index": 1,
+          "kind": "agenda",
+          "fields": [
+            "heading",
+            "a1",
+            "a2",
+            "a3",
+            "a4"
+          ]
+        },
+        {
+          "index": 2,
+          "kind": "statement",
+          "fields": [
+            "text",
+            "attribution",
+            "eyebrow"
+          ]
+        },
+        {
+          "index": 3,
+          "kind": "statement",
+          "fields": [
+            "text",
+            "attribution",
+            "eyebrow"
+          ]
+        },
+        {
+          "index": 4,
+          "kind": "flow",
+          "fields": [
+            "heading",
+            "s1",
+            "s2",
+            "s3",
+            "s4"
+          ]
+        },
+        {
+          "index": 5,
+          "kind": "flow",
+          "fields": [
+            "heading",
+            "s1",
+            "s2",
+            "s3",
+            "s4"
+          ]
+        },
+        {
+          "index": 6,
+          "kind": "barChart",
+          "fields": [
+            "heading",
+            "chart_title",
+            "c1",
+            "v1",
+            "c2",
+            "v2",
+            "c3",
+            "v3",
+            "c4",
+            "v4",
+            "c5",
+            "v5"
+          ]
+        },
+        {
+          "index": 7,
+          "kind": "statement",
+          "fields": [
+            "text",
+            "attribution",
+            "eyebrow"
+          ]
+        },
+        {
+          "index": 8,
+          "kind": "closing",
+          "fields": [
+            "title",
+            "subtitle",
+            "contact"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "research-project-teal-classic",
+      "name": "Research Findings — Classic",
+      "file": "research-project-teal-classic.pptx",
+      "type": "pptx",
+      "category": "Research",
+      "style": "teal, classic",
+      "useFor": "research projects, study proposals, methods and findings HONEST LIMIT: barChart is a designed mockup, not a live chart. Bar heights and ticks are static placeholder geometry; filled values do not rescale bars. Pair with a table or a factual results slide when numeric accuracy matters; users must edit the PPTX for real data-scaled bars.",
+      "palette": "teal",
+      "colors": {
+        "bg": "FFFFFF",
+        "ink": "062A2E",
+        "muted": "5A7F85",
+        "accent": "0F5C63",
+        "accent2": "14B8A6",
+        "surface": "E6F6F5"
+      },
+      "fonts": {
+        "heading": "Georgia",
+        "body": "Arial"
+      },
+      "archetype": "researchProject",
+      "slideCount": 9,
+      "kinds": [
+        "title",
+        "agenda",
+        "statement",
+        "statement",
+        "flow",
+        "flow",
+        "barChart",
+        "statement",
+        "closing"
+      ],
+      "slides": [
+        {
+          "index": 0,
+          "kind": "title",
+          "fields": [
+            "title",
+            "subtitle",
+            "date"
+          ]
+        },
+        {
+          "index": 1,
+          "kind": "agenda",
+          "fields": [
+            "heading",
+            "a1",
+            "a2",
+            "a3",
+            "a4"
+          ]
+        },
+        {
+          "index": 2,
+          "kind": "statement",
+          "fields": [
+            "text",
+            "attribution",
+            "eyebrow"
+          ]
+        },
+        {
+          "index": 3,
+          "kind": "statement",
+          "fields": [
+            "text",
+            "attribution",
+            "eyebrow"
+          ]
+        },
+        {
+          "index": 4,
+          "kind": "flow",
+          "fields": [
+            "heading",
+            "s1",
+            "s2",
+            "s3",
+            "s4"
+          ]
+        },
+        {
+          "index": 5,
+          "kind": "flow",
+          "fields": [
+            "heading",
+            "s1",
+            "s2",
+            "s3",
+            "s4"
+          ]
+        },
+        {
+          "index": 6,
+          "kind": "barChart",
+          "fields": [
+            "heading",
+            "chart_title",
+            "c1",
+            "v1",
+            "c2",
+            "v2",
+            "c3",
+            "v3",
+            "c4",
+            "v4",
+            "c5",
+            "v5"
+          ]
+        },
+        {
+          "index": 7,
+          "kind": "statement",
+          "fields": [
+            "text",
+            "attribution",
+            "eyebrow"
+          ]
+        },
+        {
+          "index": 8,
+          "kind": "closing",
+          "fields": [
+            "title",
+            "subtitle",
+            "contact"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "research-project-teal-refined",
+      "name": "Research Findings — Refined",
+      "file": "research-project-teal-refined.pptx",
+      "type": "pptx",
+      "category": "Research",
+      "style": "teal, refined",
+      "useFor": "research projects, study proposals, methods and findings HONEST LIMIT: barChart is a designed mockup, not a live chart. Bar heights and ticks are static placeholder geometry; filled values do not rescale bars. Pair with a table or a factual results slide when numeric accuracy matters; users must edit the PPTX for real data-scaled bars.",
+      "palette": "teal",
+      "colors": {
+        "bg": "FFFFFF",
+        "ink": "062A2E",
+        "muted": "5A7F85",
+        "accent": "0F5C63",
+        "accent2": "14B8A6",
+        "surface": "E6F6F5"
+      },
+      "fonts": {
+        "heading": "Garamond",
+        "body": "Verdana"
+      },
+      "archetype": "researchProject",
+      "slideCount": 9,
+      "kinds": [
+        "title",
+        "agenda",
+        "statement",
+        "statement",
+        "flow",
+        "flow",
+        "barChart",
+        "statement",
+        "closing"
+      ],
+      "slides": [
+        {
+          "index": 0,
+          "kind": "title",
+          "fields": [
+            "title",
+            "subtitle",
+            "date"
+          ]
+        },
+        {
+          "index": 1,
+          "kind": "agenda",
+          "fields": [
+            "heading",
+            "a1",
+            "a2",
+            "a3",
+            "a4"
+          ]
+        },
+        {
+          "index": 2,
+          "kind": "statement",
+          "fields": [
+            "text",
+            "attribution",
+            "eyebrow"
+          ]
+        },
+        {
+          "index": 3,
+          "kind": "statement",
+          "fields": [
+            "text",
+            "attribution",
+            "eyebrow"
+          ]
+        },
+        {
+          "index": 4,
+          "kind": "flow",
+          "fields": [
+            "heading",
+            "s1",
+            "s2",
+            "s3",
+            "s4"
+          ]
+        },
+        {
+          "index": 5,
+          "kind": "flow",
+          "fields": [
+            "heading",
+            "s1",
+            "s2",
+            "s3",
+            "s4"
+          ]
+        },
+        {
+          "index": 6,
+          "kind": "barChart",
+          "fields": [
+            "heading",
+            "chart_title",
+            "c1",
+            "v1",
+            "c2",
+            "v2",
+            "c3",
+            "v3",
+            "c4",
+            "v4",
+            "c5",
+            "v5"
+          ]
+        },
+        {
+          "index": 7,
+          "kind": "statement",
+          "fields": [
+            "text",
+            "attribution",
+            "eyebrow"
+          ]
+        },
+        {
+          "index": 8,
+          "kind": "closing",
+          "fields": [
+            "title",
+            "subtitle",
+            "contact"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "minimal-slate-modern",
+      "name": "Minimal Brief — Modern",
+      "file": "minimal-slate-modern.pptx",
+      "type": "pptx",
+      "category": "Business",
+      "style": "slate, modern",
+      "useFor": "concise introductions and minimal executive briefs The filler replaces text only. These two kinds use colored placeholder blocks where a real image would go in a premium deck. A user who wants real photos must edit the downloaded .pptx in PowerPoint/Keynote/Google Slides.",
+      "palette": "slate",
+      "colors": {
+        "bg": "FFFFFF",
+        "ink": "0F172A",
+        "muted": "64748B",
+        "accent": "1E293B",
+        "accent2": "0EA5E9",
+        "surface": "F1F5F9"
+      },
+      "fonts": {
+        "heading": "Segoe UI",
+        "body": "Calibri"
+      },
+      "archetype": "minimal",
+      "slideCount": 7,
+      "kinds": [
+        "title",
+        "agenda",
+        "section",
+        "heroNumber",
+        "splitCallout",
+        "timeline",
+        "closing"
+      ],
+      "slides": [
+        {
+          "index": 0,
+          "kind": "title",
+          "fields": [
+            "title",
+            "subtitle",
+            "date"
+          ]
+        },
+        {
+          "index": 1,
+          "kind": "agenda",
+          "fields": [
+            "heading",
+            "a1",
+            "a2",
+            "a3",
+            "a4"
+          ]
+        },
+        {
+          "index": 2,
+          "kind": "section",
+          "fields": [
+            "section_title",
+            "section_note"
+          ]
+        },
+        {
+          "index": 3,
+          "kind": "heroNumber",
+          "fields": [
+            "heading",
+            "value",
+            "label",
+            "s1_label",
+            "s1_value",
+            "s2_label",
+            "s2_value"
+          ]
+        },
+        {
+          "index": 4,
+          "kind": "splitCallout",
+          "fields": [
+            "heading",
+            "b1",
+            "b2",
+            "b3",
+            "callout_label"
+          ]
+        },
+        {
+          "index": 5,
+          "kind": "timeline",
+          "fields": [
+            "heading",
+            "t1",
+            "t1_detail",
+            "t2",
+            "t2_detail",
+            "t3",
+            "t3_detail",
+            "t4",
+            "t4_detail"
+          ]
+        },
+        {
+          "index": 6,
+          "kind": "closing",
+          "fields": [
+            "title",
+            "subtitle",
+            "contact"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "minimal-slate-technical",
+      "name": "Minimal Brief — Technical",
+      "file": "minimal-slate-technical.pptx",
+      "type": "pptx",
+      "category": "Business",
+      "style": "slate, technical",
+      "useFor": "concise introductions and minimal executive briefs The filler replaces text only. These two kinds use colored placeholder blocks where a real image would go in a premium deck. A user who wants real photos must edit the downloaded .pptx in PowerPoint/Keynote/Google Slides.",
+      "palette": "slate",
+      "colors": {
+        "bg": "FFFFFF",
+        "ink": "0F172A",
+        "muted": "64748B",
+        "accent": "1E293B",
+        "accent2": "0EA5E9",
+        "surface": "F1F5F9"
+      },
+      "fonts": {
+        "heading": "Trebuchet MS",
+        "body": "Trebuchet MS"
+      },
+      "archetype": "minimal",
+      "slideCount": 7,
+      "kinds": [
+        "title",
+        "agenda",
+        "section",
+        "heroNumber",
+        "splitCallout",
+        "timeline",
+        "closing"
+      ],
+      "slides": [
+        {
+          "index": 0,
+          "kind": "title",
+          "fields": [
+            "title",
+            "subtitle",
+            "date"
+          ]
+        },
+        {
+          "index": 1,
+          "kind": "agenda",
+          "fields": [
+            "heading",
+            "a1",
+            "a2",
+            "a3",
+            "a4"
+          ]
+        },
+        {
+          "index": 2,
+          "kind": "section",
+          "fields": [
+            "section_title",
+            "section_note"
+          ]
+        },
+        {
+          "index": 3,
+          "kind": "heroNumber",
+          "fields": [
+            "heading",
+            "value",
+            "label",
+            "s1_label",
+            "s1_value",
+            "s2_label",
+            "s2_value"
+          ]
+        },
+        {
+          "index": 4,
+          "kind": "splitCallout",
+          "fields": [
+            "heading",
+            "b1",
+            "b2",
+            "b3",
+            "callout_label"
+          ]
+        },
+        {
+          "index": 5,
+          "kind": "timeline",
+          "fields": [
+            "heading",
+            "t1",
+            "t1_detail",
+            "t2",
+            "t2_detail",
+            "t3",
+            "t3_detail",
+            "t4",
+            "t4_detail"
+          ]
+        },
+        {
+          "index": 6,
+          "kind": "closing",
+          "fields": [
+            "title",
+            "subtitle",
+            "contact"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "minimal-blush-modern",
+      "name": "Minimal Introduction — Modern",
+      "file": "minimal-blush-modern.pptx",
+      "type": "pptx",
+      "category": "Business",
+      "style": "blush, modern",
+      "useFor": "concise introductions and minimal executive briefs The filler replaces text only. These two kinds use colored placeholder blocks where a real image would go in a premium deck. A user who wants real photos must edit the downloaded .pptx in PowerPoint/Keynote/Google Slides.",
+      "palette": "blush",
+      "colors": {
+        "bg": "FFFFFF",
+        "ink": "2A1A1F",
+        "muted": "8C6E76",
+        "accent": "7E3A4C",
+        "accent2": "D8A0AE",
+        "surface": "FAEFF2"
+      },
+      "fonts": {
+        "heading": "Segoe UI",
+        "body": "Calibri"
+      },
+      "archetype": "minimal",
+      "slideCount": 7,
+      "kinds": [
+        "title",
+        "agenda",
+        "section",
+        "heroNumber",
+        "splitCallout",
+        "timeline",
+        "closing"
+      ],
+      "slides": [
+        {
+          "index": 0,
+          "kind": "title",
+          "fields": [
+            "title",
+            "subtitle",
+            "date"
+          ]
+        },
+        {
+          "index": 1,
+          "kind": "agenda",
+          "fields": [
+            "heading",
+            "a1",
+            "a2",
+            "a3",
+            "a4"
+          ]
+        },
+        {
+          "index": 2,
+          "kind": "section",
+          "fields": [
+            "section_title",
+            "section_note"
+          ]
+        },
+        {
+          "index": 3,
+          "kind": "heroNumber",
+          "fields": [
+            "heading",
+            "value",
+            "label",
+            "s1_label",
+            "s1_value",
+            "s2_label",
+            "s2_value"
+          ]
+        },
+        {
+          "index": 4,
+          "kind": "splitCallout",
+          "fields": [
+            "heading",
+            "b1",
+            "b2",
+            "b3",
+            "callout_label"
+          ]
+        },
+        {
+          "index": 5,
+          "kind": "timeline",
+          "fields": [
+            "heading",
+            "t1",
+            "t1_detail",
+            "t2",
+            "t2_detail",
+            "t3",
+            "t3_detail",
+            "t4",
+            "t4_detail"
+          ]
+        },
+        {
+          "index": 6,
+          "kind": "closing",
+          "fields": [
+            "title",
+            "subtitle",
+            "contact"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "minimal-blush-technical",
+      "name": "Minimal Introduction — Technical",
+      "file": "minimal-blush-technical.pptx",
+      "type": "pptx",
+      "category": "Business",
+      "style": "blush, technical",
+      "useFor": "concise introductions and minimal executive briefs The filler replaces text only. These two kinds use colored placeholder blocks where a real image would go in a premium deck. A user who wants real photos must edit the downloaded .pptx in PowerPoint/Keynote/Google Slides.",
+      "palette": "blush",
+      "colors": {
+        "bg": "FFFFFF",
+        "ink": "2A1A1F",
+        "muted": "8C6E76",
+        "accent": "7E3A4C",
+        "accent2": "D8A0AE",
+        "surface": "FAEFF2"
+      },
+      "fonts": {
+        "heading": "Trebuchet MS",
+        "body": "Trebuchet MS"
+      },
+      "archetype": "minimal",
+      "slideCount": 7,
+      "kinds": [
+        "title",
+        "agenda",
+        "section",
+        "heroNumber",
+        "splitCallout",
+        "timeline",
+        "closing"
+      ],
+      "slides": [
+        {
+          "index": 0,
+          "kind": "title",
+          "fields": [
+            "title",
+            "subtitle",
+            "date"
+          ]
+        },
+        {
+          "index": 1,
+          "kind": "agenda",
+          "fields": [
+            "heading",
+            "a1",
+            "a2",
+            "a3",
+            "a4"
+          ]
+        },
+        {
+          "index": 2,
+          "kind": "section",
+          "fields": [
+            "section_title",
+            "section_note"
+          ]
+        },
+        {
+          "index": 3,
+          "kind": "heroNumber",
+          "fields": [
+            "heading",
+            "value",
+            "label",
+            "s1_label",
+            "s1_value",
+            "s2_label",
+            "s2_value"
+          ]
+        },
+        {
+          "index": 4,
+          "kind": "splitCallout",
+          "fields": [
+            "heading",
+            "b1",
+            "b2",
+            "b3",
+            "callout_label"
+          ]
+        },
+        {
+          "index": 5,
+          "kind": "timeline",
+          "fields": [
+            "heading",
+            "t1",
+            "t1_detail",
+            "t2",
+            "t2_detail",
+            "t3",
+            "t3_detail",
+            "t4",
+            "t4_detail"
+          ]
+        },
+        {
+          "index": 6,
           "kind": "closing",
           "fields": [
             "title",
