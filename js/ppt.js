@@ -44,6 +44,87 @@ function warn(warnings, message) {
   return warnings;
 }
 
+/* Length checks need kind metadata, not a second placeholder vocabulary.
+   The catalog is advisory: missing, malformed or slow metadata must never
+   stop an otherwise fillable template. Cache successful metadata only. */
+let lengthCatalog = null;
+async function kindsForTemplate(file) {
+  let timer, controller;
+  try {
+    if (!lengthCatalog) {
+      controller = typeof AbortController === "function" ? new AbortController() : null;
+      const pending = (async () => {
+        const response = await fetch("./templates/ppt_catalog.json", controller ? { signal: controller.signal } : {});
+        if (!response.ok) return null;
+        const catalog = await response.json();
+        return catalog && Array.isArray(catalog.templates) ? catalog : null;
+      })();
+      lengthCatalog = await Promise.race([
+        pending,
+        new Promise((resolve) => { timer = setTimeout(() => { resolve(null); if (controller) controller.abort(); }, 1500); }),
+      ]);
+    }
+    const entry = lengthCatalog && lengthCatalog.templates.find((entry) => entry && entry.file === file);
+    const kinds = new Map();
+    if (entry && Array.isArray(entry.slides)) entry.slides.forEach((slide, position) => {
+      if (slide && typeof slide.kind === "string") kinds.set(Number.isInteger(slide.index) ? slide.index : position, slide.kind);
+    });
+    return kinds;
+  } catch {
+    return new Map();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Budgets apply only AFTER a field matches an existing template token.
+    This switch describes limits, not a duplicate list of placeholder names. */
+function fieldBudget(kind, name) {
+  switch (kind) {
+    case "title": return name === "title" || name === "date" ? 8 : name === "subtitle" ? 14 : null;
+    case "section": return name === "section_title" ? 8 : name === "section_note" ? 20 : null;
+    case "bullets": return /^b\d+$/.test(name) ? 14 : name === "heading" ? 8 : null;
+    case "twoCol":
+    case "compare": return /_head$/.test(name) ? 5 : /_body$/.test(name) ? 22 : null;
+    case "stats": return /_label$/.test(name) ? 5 : /_value$/.test(name) ? { chars: 6 } : null;
+    case "timeline": return /^t\d+_detail$/.test(name) ? 10 : /^t\d+$/.test(name) ? 5 : null;
+    case "table": return /^r\d+c\d+$/.test(name) ? 8 : null;
+    case "quote": return name === "quote" ? 30 : name === "author" ? 6 : null;
+    case "closing": return name === "title" ? 5 : name === "subtitle" ? 10 : name === "contact" ? 8 : null;
+    case "statement": return name === "text" ? 30 : name === "attribution" ? 6 : null;
+    case "heroNumber": return /(?:^|_)value$/.test(name) ? 8 : /(?:^|_)label$/.test(name) ? 6 : null;
+    case "agenda": return /^a\d+(?:_detail)?$/.test(name) ? 8 : null;
+    case "matrix2x2": return /_head$/.test(name) ? 4 : /_body$/.test(name) ? 12 : /^axis_/.test(name) ? 4 : null;
+    case "pyramid": return /^tier\d+$/.test(name) ? 6 : null;
+    case "flow": return /^s\d+_detail$/.test(name) ? 8 : /^s\d+$/.test(name) ? 5 : null;
+    case "barChart": return /^c\d+$/.test(name) ? 4 : name === "chart_title" ? 8 : null;
+    case "qa": return name === "question" ? 5 : name === "note" ? 20 : name === "contact" ? 8 : null;
+    case "splitCallout": return /^b[123]$/.test(name) ? 8 : name === "callout_label" ? 4 : null;
+    case "gallery": return /^cap\d+$/.test(name) ? 5 : null;
+    default: return null;
+  }
+}
+
+/** Advisory only. Always returns usable text, including if validation fails. */
+function validateMatchedText(kind, index, name, value, warnings) {
+  try {
+    const budget = fieldBudget(kind, name);
+    if (budget == null) return value;
+    const words = value.trim().match(/\S+/gu) || [];
+    const characters = typeof budget === "object";
+    const limit = characters ? budget.chars : budget;
+    const count = characters ? Array.from(value).length : words.length;
+    if (count <= limit) return value;
+    warn(warnings, `slide ${index} field ${name}: '${value}' is ${count} ${characters ? "characters" : "words"} (budget ${limit})`);
+    if (["statement", "heroNumber", "quote", "qa"].includes(kind)) {
+      return (characters ? Array.from(value).slice(0, limit).join("") : words.slice(0, limit).join(" ")) + "…";
+    }
+  } catch {
+    // No validation or diagnostic failure may prevent the patch/download.
+  }
+  return value;
+}
+
 /**
  * Collect every string inside a parse tree of unknown shape.
  * Handles strings, arrays and plain objects; skips byte-holding keys;
@@ -193,6 +274,7 @@ export async function fillPptTemplate(plan) {
      placeholder into a warning instead of a failed deck: one unmatched
      replace command aborts the whole patch. */
   const known = parsed.slides.map((slide) => placeholdersOnSlide(slide));
+  const slideKinds = await kindsForTemplate(rawName);
 
   /* 5 — walk the plan and build one replace command per field */
   const entries = Array.isArray(plan.slides) ? plan.slides : [];
@@ -261,7 +343,7 @@ export async function fillPptTemplate(plan) {
         commands.push({
           type: "replace",
           at: { field: "slides", route: [{ index }], text: { placeholder } },
-          value: String(value),
+          value: validateMatchedText(slideKinds.get(index), index, placeholder, String(value), warnings),
         });
       } catch (error) {
         warn(warnings, `slide ${index}: field "${placeholder}" skipped: ${describe(error)}`);
@@ -308,4 +390,34 @@ export async function fillPptTemplate(plan) {
     fileName: "filled-" + Date.now() + ".pptx",
     warnings,
   };
+}
+
+/** Reserved field vocabulary for the new kinds; token discovery remains authoritative. */
+export function fieldsFor(kind) {
+  switch (kind) {
+    case "splitCallout":
+      return ["heading", "b1", "b2", "b3", "callout_label"];
+    case "gallery":
+      return ["heading", "cap1", "cap2", "cap3", "cap4", "cap5", "cap6"];
+
+    case "barChart":
+      return ["heading", "chart_title", "c1", "v1", "c2", "v2", "c3", "v3", "c4", "v4", "c5", "v5"];
+
+    case "pyramid":
+      return ["heading", "tier1", "tier2", "tier3", "tier4"];
+    case "flow":
+      return ["heading", "s1", "s1_detail", "s2", "s2_detail", "s3", "s3_detail", "s4", "s4_detail", "s5", "s5_detail"];
+
+    case "statement":
+      return ["text", "attribution", "eyebrow"];
+    case "heroNumber":
+      return ["heading", "value", "label", "s1_label", "s1_value", "s2_label", "s2_value"];
+    case "agenda":
+      return ["heading", "a1", "a1_detail", "a2", "a2_detail", "a3", "a3_detail", "a4", "a4_detail", "a5", "a5_detail", "a6", "a6_detail"];
+    case "qa":
+      return ["question", "note", "contact"];
+    case "matrix2x2":
+      return ["heading", "axis_x_left", "axis_x_right", "axis_y_top", "axis_y_bottom", "tl_head", "tl_body", "tr_head", "tr_body", "bl_head", "bl_body", "br_head", "br_body"];
+    default: return [];
+  }
 }

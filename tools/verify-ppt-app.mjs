@@ -17,6 +17,10 @@
  * Run:  node tools/verify-ppt-app.mjs
  */
 
+import { verifyPptCatalog } from "./verify-ppt-catalog.mjs";
+import { verifyPptOverflow } from "./verify-ppt-overflow.mjs";
+import { measurePptAudit } from "./verify-ppt-audit.mjs";
+import { verifyNewPptKinds } from "./verify-new-ppt-kinds.mjs";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -254,6 +258,14 @@ try {
   failures += 1;
   console.log("FAIL  fallback build threw: " + error.message);
 }
+
+for (const [label, passed] of await verifyPptCatalog()) check(label, passed, true);
+
+for (const [label, passed] of await verifyPptOverflow()) check(label, passed, true);
+
+for (const [label, passed] of measurePptAudit().checks) check(label, passed, true);
+
+for (const [label, passed] of await verifyNewPptKinds()) check(label, passed, true);
 
 console.log(`\nchecks: ${checks}\nPASS: ${checks - failures}\nFAIL: ${failures}`);
 process.exit(failures ? 1 : 0);
