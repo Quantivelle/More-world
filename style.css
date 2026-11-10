@@ -847,33 +847,43 @@ input[type=range]{width:100%;height:22px;margin:0;accent-color:var(--brand);curs
    one 16:9 sheet per slide, drawn in the template's own colours.
    Sizes are set in cqw (1% of the sheet width) so a slide looks the
    same on the small card and in the full side-pane preview. */
+/* position:relative anchors the "+ N more slides" badge to this sheet;
+   without it the badge escaped to the bottom corner of the whole app.
+   A slide is a fixed 16:9 sheet, so the 250px text height the other
+   cards use is dropped here — it cut every slide in half. */
 .pptx-sheet-preview{
+  position:relative;
   padding:14px;background:var(--sunk);cursor:pointer;
+  max-height:none;overflow:hidden;
 }
+.pptx-sheet-preview .ps-slide{max-width:430px;margin:0 auto}
 .ps-slide{
   container-type:inline-size;
   position:relative;width:100%;aspect-ratio:16/9;
   border-radius:8px;overflow:hidden;
   padding:6% 7%;
-  display:flex;flex-direction:column;justify-content:center;gap:.7cqh;
+  display:flex;flex-direction:column;justify-content:center;gap:.4cqw;
   box-shadow:0 1px 4px rgba(0,0,0,.22);
 }
 .ps-slide+.ps-slide{margin-top:12px}
 .ps-title{line-height:1.14;overflow-wrap:anywhere}
-.ps-accent{width:15%;height:.8cqh;min-height:2px;border-radius:99px;margin:.5cqh 0}
-.ps-body{display:flex;flex-direction:column;gap:.4cqh;line-height:1.34}
+/* every size inside a slide is a share of the slide's own width (cqw), so a
+   slide looks the same on the small card and in the full side pane, and does
+   not stretch with the height of the browser window */
+.ps-accent{width:15%;height:.45cqw;min-height:2px;border-radius:99px;margin:.3cqw 0}
+.ps-body{display:flex;flex-direction:column;gap:.22cqw;line-height:1.34}
 .ps-line{overflow-wrap:anywhere}
 .ps-foot{margin-top:auto;opacity:.72}
-.ps-cols{display:flex;gap:1.6%;margin-top:.8cqh}
+.ps-cols{display:flex;gap:1.6%;margin-top:.45cqw}
 .ps-col{
-  flex:1 1 0;min-width:0;border-radius:5px;padding:1.3cqh 1.5cqw;
-  display:flex;flex-direction:column;gap:.35cqh;overflow:hidden;
+  flex:1 1 0;min-width:0;border-radius:5px;padding:.75cqw 1.5cqw;
+  display:flex;flex-direction:column;gap:.2cqw;overflow:hidden;
 }
 .ps-value{line-height:1.05;overflow-wrap:anywhere}
 .ps-label{line-height:1.2;overflow-wrap:anywhere}
-.ps-table{display:flex;flex-direction:column;margin-top:.8cqh;border-radius:5px;overflow:hidden}
+.ps-table{display:flex;flex-direction:column;margin-top:.45cqw;border-radius:5px;overflow:hidden}
 .ps-tr{display:flex}
-.ps-td{flex:1 1 0;min-width:0;padding:.5cqh 1cqw;overflow-wrap:anywhere;line-height:1.3}
+.ps-td{flex:1 1 0;min-width:0;padding:.3cqw 1cqw;overflow-wrap:anywhere;line-height:1.3}
 .ps-more{
   position:absolute;right:10px;bottom:10px;
   background:rgba(0,0,0,.62);color:#fff;font-size:11px;
