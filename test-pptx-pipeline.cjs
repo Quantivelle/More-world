@@ -1,0 +1,214 @@
+/* Regression guard for the HTML-to-PPTX tool.
+   Lifts the real functions out of app.js and exercises them with stubs for
+   the DOM and the UI helpers they call, then asserts the download/preview
+   wiring in place (that part needs a browser, so it is checked structurally).
+   Zero dependencies. Run: npm run test:pptx */
+const fs = require("fs");
+const path = require("path");
+
+const src = fs.readFileSync(path.join(__dirname, "app.js"), "utf8");
+
+let pass = 0;
+const fails = [];
+const check = (name, cond, extra) => {
+  if (cond) {
+    pass++;
+    console.log("  ok   " + name);
+  } else {
+    fails.push(name);
+    console.log("  FAIL " + name + (extra !== undefined ? " — " + extra : ""));
+  }
+};
+
+/* pull a top-level function (or `const name = ...`) out of app.js the same
+   way test-doc-pipeline.cjs does: every helper is indented by two spaces and
+   closes on a line that is just "  }". */
+function extract(name) {
+  let at = src.indexOf("\n  function " + name + "(");
+  if (at < 0) at = src.indexOf("\n  async function " + name + "(");
+  if (at < 0) at = src.indexOf("\n  const " + name + " = ");
+  if (at < 0) throw new Error("not found in app.js: " + name);
+  const arrow = src.indexOf("=>", at);
+  const afterArrow = src.slice(arrow + 2).match(/^\s*(\S)/);
+  if (!/function /.test(src.slice(at, at + 30)) && afterArrow && afterArrow[1] !== "{") {
+    return src.slice(at + 1, src.indexOf(";", arrow) + 1);
+  }
+  const close = src.indexOf("\n  }", at);
+  if (close < 0) throw new Error("no end marker: " + name);
+  return src.slice(at + 1, src[close + 4] === ";" ? close + 5 : close + 4);
+}
+
+/* ---------- the sandbox: real functions, stubbed neighbours ---------- */
+const statuses = [];
+const toasts = [];
+const sandbox = new Function(
+  "$", "setStatusFor", "toast", "refreshDocCard", "document",
+  `
+const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const icon = (id, cls) => '<svg class="' + (cls || "ic") + '"><use href="#' + id + '"/></svg>';
+const visibleDocumentText = (t) => String(t == null ? "" : t);
+const looksLikeToolCallCode = () => false;
+const isTaskToolFenceLang = (l) => /^(?:task|tasks|reminder|todo|todos)$/.test(String(l || "").toLowerCase().trim());
+const inlineMd = (t) => String(t == null ? "" : t);
+${[
+  "isDocFenceLang",
+  "isPdfFenceLang",
+  "isPptxFenceLang",
+  "findJsonValueEnd",
+  "repairJson",
+  "closeTruncatedJson",
+  "parseOpsBody",
+  "isPptxOpPayload",
+  "looksLikeSlideDeck",
+  "extractPptxOps",
+  "md",
+  "pptxCardHtml",
+  "runPptxOps",
+].map(extract).join("\n")}
+return { isPptxFenceLang, extractPptxOps, md, pptxCardHtml, runPptxOps };
+`
+)(() => ({ querySelector: () => null }), (c, k, t) => statuses.push([k, t]), (t) => toasts.push(t), () => {}, {});
+
+const { isPptxFenceLang, extractPptxOps, md, pptxCardHtml, runPptxOps } = sandbox;
+
+/* ---------- fixtures ---------- */
+const SLIDE1 = "<div class='slide' style='width: 960px; height: 540px; background: #111827;'><h1>Cats</h1></div>";
+const SLIDE2 = "<div class='slide' style='width: 960px; height: 540px; background: #FFFFFF;'><h2>History</h2></div>";
+const deck = (extra) => "```pptx\n" + JSON.stringify({ filename: "cats.pptx", html: SLIDE1 + SLIDE2 }) + "\n```\n" + (extra || "");
+const reply = "Dark editorial deck, 2 slides, filename cats.pptx.\n\n" + deck("\nSlide one is a hero title; slide two lays out the timeline.");
+
+/* ---------- 1. the fence label ---------- */
+console.log("\nfence label");
+check("accepts pptx", isPptxFenceLang("pptx"));
+check("accepts pptx with spaces and case", isPptxFenceLang("  PowerPoint "));
+check("rejects html", !isPptxFenceLang("html"));
+check("rejects pdf", !isPptxFenceLang("pdf"));
+
+/* ---------- 2. the parser ---------- */
+console.log("\nparser");
+const a = extractPptxOps(reply);
+check("parses one operation", a.ops.length === 1, a.ops.length);
+check("keeps the filename", a.ops[0] && a.ops[0].filename === "cats.pptx");
+check("keeps the slide HTML", !!(a.ops[0] && a.ops[0].html.includes("<h1>") && a.ops[0].html.includes("History")));
+check("keeps the plan visible", a.clean.startsWith("Dark editorial deck, 2 slides"));
+check("captures the closing note as the summary", /Slide one is a hero title/.test(a.summary));
+check("strips the fence from the visible text", !a.clean.includes("```") && !a.clean.includes('"filename"'));
+check("counts both slides", (a.ops[0].html.match(/class='slide'/g) || []).length === 2);
+
+const quoted = "<div class=\"slide\" style=\"width: 960px;\"><h1 class=\"t\">Hi</h1></div>";
+const b = extractPptxOps("Plan.\n\n```pptx\n" + JSON.stringify({ filename: "q.pptx", html: quoted }) + "\n```\nDone.");
+check("parses escaped double quotes", b.ops.length === 1 && b.ops[0].html.includes('class="slide"'));
+
+const prose = extractPptxOps("Here is how a deck works:\n\n```pptx\nnot json at all\n```\n");
+check("a prose block yields no operation", prose.ops.length === 0);
+check("a prose block is left in the chat", prose.clean.includes("not json at all"));
+
+const cut = extractPptxOps("Plan.\n\n```pptx\n" + JSON.stringify({ filename: "cut.pptx", html: SLIDE1 }));
+check("recovers a block cut off mid-write", cut.ops.length === 1);
+check("...without leaking it into the chat", cut.clean === "Plan.");
+
+const payloadWithoutHtml = extractPptxOps("```pptx\n{\"filename\": \"x.pptx\"}\n```");
+check("a payload without html is not an operation", payloadWithoutHtml.ops.length === 0);
+
+/* ---------- 3. the generic-label fallback ---------- */
+console.log("\nwrong-label fallback");
+const asJson = extractPptxOps("Plan here.\n\n```json\n" + JSON.stringify({ filename: "cats.pptx", html: SLIDE1 + SLIDE2 }) + "\n```\n");
+check("a deck under ```json is recovered", asJson.ops.length === 1);
+check("recovered deck keeps its filename", asJson.ops[0] && asJson.ops[0].filename === "cats.pptx");
+check("recovered payload leaves the chat", asJson.clean.startsWith("Plan here.") && !asJson.clean.includes('"filename"'));
+
+const noExt = extractPptxOps("Plan.\n\n```json\n" + JSON.stringify({ filename: "cats", html: SLIDE1 + SLIDE2 }) + "\n```\n");
+check("recovered even without the .pptx suffix (slide markup wins)", noExt.ops.length === 1);
+
+/* the gate has three independent signals — pin each one */
+const nameOnly = extractPptxOps("Plan.\n\n```json\n" + JSON.stringify({ filename: "slides.pptx", html: "<p>plain</p>" }) + "\n```\n");
+check("a .pptx filename alone qualifies as a deck", nameOnly.ops.length === 1, nameOnly.ops.length);
+
+const widthOnly = extractPptxOps("Plan.\n\n```json\n" + JSON.stringify({ filename: "untitled", html: "<div style='width: 960px'>x</div>" }) + "\n```\n");
+check("the 960px marker alone qualifies as a deck", widthOnly.ops.length === 1, widthOnly.ops.length);
+
+const chatJson = "Here is a config:\n\n```json\n{\"html\": \"<p>hello</p>\", \"id\": 7}\n```\n";
+const j = extractPptxOps(chatJson);
+check("unrelated chat JSON with an html key is NOT a deck", j.ops.length === 0);
+check("...and stays visible", j.clean.includes("<p>hello</p>"));
+
+const artifact = extractPptxOps("```html\n<!DOCTYPE html><html><body><div class='slide'>x</div></body></html>\n```");
+check("an html artifact is not a deck", artifact.ops.length === 0);
+
+/* ---------- 4. the renderer ---------- */
+console.log("\nchat rendering");
+const rendered = md(reply);
+check("JSON never reaches the bubble", !rendered.includes('"html"') && !rendered.includes("&#39;slide&#39;"));
+check("no slide markup in the bubble", !rendered.includes("<div class='slide'") && !rendered.includes("width: 960px"));
+check("the plan still renders", rendered.includes("Dark editorial deck"));
+
+/* ---------- 5. the card ---------- */
+console.log("\npreview card");
+const card = pptxCardHtml({ id: "m1", pptx: { filename: "cats.pptx", html: SLIDE1 + SLIDE2, summary: "Two clean slides." } });
+check("carries data-pptx-card with the message id", card.includes('data-pptx-card="m1"'));
+check("shows the filename", card.includes("cats.pptx"));
+check("shows the slide count", card.includes("2 slides"));
+check("has Preview and Download", card.includes("data-pptx-open") && card.includes("data-pptx-dl"));
+check("has the placeholder line", card.includes("Presentation generated. Click to preview slides."));
+check("uses the stashed summary", card.includes("Two clean slides."));
+check("never leaks the html", !card.includes("<h1"));
+check("no deck means no card", pptxCardHtml({ id: "m2" }) === "");
+
+/* ---------- 6. the builder ---------- */
+console.log("\nthe builder (runPptxOps)");
+(async () => {
+  const assistant = { id: "m1" };
+  const built = await runPptxOps([{ filename: "cats", html: SLIDE1 }], { id: "c1" }, assistant, "Two clean slides.");
+  check("returns the built deck", built && built.filename === "cats.pptx", built && built.filename);
+  check("adds the missing extension", built.filename === "cats.pptx");
+  check("stashes the html on the message", assistant.pptx && assistant.pptx.html === SLIDE1);
+  check("stashes the summary", assistant.pptx.summary === "Two clean slides.");
+  check("moves the status to pptx", statuses.some(([k]) => k === "pptx"));
+  check("toasts the filename", toasts.some((t) => t.includes("cats.pptx")));
+
+  const weird = await runPptxOps([{ filename: "../../evil/name.pptx", html: SLIDE1 }], {}, { id: "m2" }, "");
+  check("strips path traversal", !weird.filename.includes("/") && !weird.filename.includes(".."), weird.filename);
+  check("keeps exactly one .pptx suffix", weird.filename.endsWith(".pptx") && !weird.filename.endsWith(".pptx.pptx"));
+  check("falls back to a usable summary", weird.summary === "Your presentation is ready to download.");
+  check("no operations means no build", (await runPptxOps([], {}, { id: "m3" }, "")) === null);
+
+  /* ---------- 7. the download / preview wiring ----------
+     These need a real DOM and the CDN, so they are asserted structurally:
+     each one encodes a bug we already hit once. */
+  console.log("\ndownload + preview wiring");
+  const dl = extract("downloadPptx");
+  const pv = extract("openPptxPreview");
+  const load = extract("loadPptxExporter");
+
+  check("downloads exactly once (skipDownload)", /skipDownload:\s*true/.test(dl));
+  check("asks for the 16:9 layout", /layout:\s*"LAYOUT_16x9"/.test(dl));
+  check("never passes inch-based width/height (960in is invalid)", !/\bwidth:\s*\d/.test(dl) && !/\bheight:\s*\d/.test(dl));
+  check("sends one element per slide", /querySelectorAll\("\.slide"\)/.test(dl) && /Array\.isArray|targets\.length/.test(dl));
+  check("strips scripts before the HTML enters the page", /sanitizeSlideHtml\(pptx\.html\)/.test(dl));
+  check("cleans the off-screen container in a finally", /finally\s*\{[\s\S]{0,200}removeChild/.test(dl));
+  check("delays revokeObjectURL so Safari/Firefox keep the file", /setTimeout\(\(\)\s*=>\s*URL\.revokeObjectURL/.test(dl));
+  check("guards against a second click mid-conversion", /pptxBusy/.test(dl));
+  check("reports a failure instead of throwing", /Couldn't build the presentation/.test(dl));
+  check("loads the library on demand from esm.sh", /esm\.sh\/dom-to-pptx@2\.1\.2/.test(load));
+  check("falls back to the jsDelivr bundle", /cdn\.jsdelivr\.net\/npm\/dom-to-pptx@2\.1\.2/.test(src));
+
+  check("preview tracks currentPptx", /currentPptx = \{ \.\.\.pptx \}/.test(pv));
+  check("preview clears the doc/pdf state", /currentDoc = null/.test(pv) && /currentPdf = null/.test(pv));
+  const paneShown = pv.indexOf('$("#artifactPane").hidden = false');
+  const measured = pv.indexOf("clientWidth");
+  check("pane is shown BEFORE it is measured", paneShown > -1 && measured > paneShown, paneShown + " vs " + measured);
+  check("slides are scaled down", /style\.transform = `scale\(\$\{scale\}\)`/.test(pv));
+
+  check("card download button is wired", /data-pptx-dl/.test(src));
+  check("card preview button is wired", /data-pptx-open/.test(src));
+  check("side-pane Download routes decks", /if \(currentPptx\) return downloadPptx\(currentPptx\)/.test(src));
+  check("action row offers the deck download", /m\.pptx && m\.pptx\.filename/.test(src));
+  check("the tool doc demands JSON with filename + html", /valid JSON with "filename" and "html" keys/i.test(src));
+
+  console.log("\n" + pass + " passed, " + fails.length + " failed");
+  if (fails.length) {
+    console.log("failed:");
+    fails.forEach((f) => console.log("  - " + f));
+  }
+  process.exit(fails.length ? 1 : 0);
+})();

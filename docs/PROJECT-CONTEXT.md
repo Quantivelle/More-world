@@ -4,13 +4,11 @@
 chat client. One static Node server + one large browser script. No
 framework, no bundler, no database. Chats proxy to OpenRouter; files are
 built **in the browser**; only pinned CDN libraries (jsDelivr) are fetched
-at runtime. **Scope:** post-removal `main` (legacy template-based PPT
-system deleted; `app.js` = 7,991 lines).
+at runtime. **Scope:** the HTML-to-PPTX rebuild (legacy template PPT
+system deleted and replaced; `app.js` ≈ 8,370 lines).
 
 Related docs: `TOOL-INSTRUCTIONS.md` (prompt docs), `RESPONSE-PARSER.md`
-(fence extraction), `DOWNLOAD-CARD-UI.md` (file cards). Historical:
-`PPT-TOOL-CONTEXT.md` (describes the DELETED template PPT system —
-do not follow it), `PPT-BARCHART-LIMIT.md`, `PPT-COLORED-BLOCK-LIMIT.md`.
+(fence extraction), `DOWNLOAD-CARD-UI.md` (file cards).
 
 ---
 
@@ -19,7 +17,7 @@ do not follow it), `PPT-BARCHART-LIMIT.md`, `PPT-COLORED-BLOCK-LIMIT.md`.
 | File | Role |
 |---|---|
 | `server.js` (1,280 lines) | Static server on a strict allowlist (`PUBLIC_FILES` + `TEMPLATE_FILE_RE` for `templates/*.docx\|.pdf\|.json` + `JS_FILE_RE`) and API proxy: `/api/health`, `/api/chat` (OpenRouter streaming + server-side continuation nudge), `/api/models`, web-search config/state. `HOST`/`PORT` env (default 127.0.0.1:5173). |
-| `app.js` (7,991 lines) | The entire SPA in one IIFE: state + localStorage, Markdown renderer, status/step system, audio cues, DOM builders, `systemPrompt` assembly, `send`/`stream` with continuations, artifact side-pane, sheets (settings/models/projects/tasks/memory), task + memory + artifact + PDF + DOC tools, file pipelines, safety nets, export, command palette, `wire()` event binding, `init()` boot, `window.OpenChat` debug handle. |
+| `app.js` (~8,370 lines) | The entire SPA in one IIFE: state + localStorage, Markdown renderer, status/step system, audio cues, DOM builders, `systemPrompt` assembly, `send`/`stream` with continuations, artifact side-pane, sheets (settings/models/projects/tasks/memory), task + memory + artifact + PDF + DOC + PPTX tools, file pipelines, safety nets, export, command palette, `wire()` event binding, `init()` boot, `window.OpenChat` debug handle. |
 | `index.html` / `style.css` / `manifest.webmanifest` / `icon.svg` | App shell (thread, composer, panes, sheets, SVG icon symbols), all styling incl. the `.doc-card` system, PWA manifest. |
 | `docx.js` | ES module: fills `.docx` templates in-browser via the `easy-template-x` CDN (`generateDocxFromUrl`, `downloadBlob`). |
 | `pdf.js` | ES module: draws unlimited-page PDFs in-browser via the `pdf-lib` CDN (`generateFilledPdf`); 15-palette theme system. |
@@ -31,13 +29,13 @@ do not follow it), `PPT-BARCHART-LIMIT.md`, `PPT-COLORED-BLOCK-LIMIT.md`.
 | `tools/build-templates.js` | Regenerates every `.docx` + `catalog.json` from code (zero-dep OOXML zip). |
 | `tools/generate_pdf_templates.js` | Generates PDF reference renders + `pdf_catalog.json` (pdfkit/pdf-lib). |
 | `tools/verify-templates.js` | Fills every template with fixture data, asserts tags replaced. |
-| `tools/verify-ppt-app.mjs` | 56 checks proving PPT removal + DOC/PDF/boot integrity (`npm run verify:ppt`). |
-| `tools/make-pptx-sample.mjs` | Leftover PPT fixture builder (kept; needs the `@office-open/pptx` devDep). |
-| `tools/verify-ppt-{catalog,overflow,audit,grid,hierarchy}.mjs`, `verify-new-ppt-kinds.mjs` | Orphaned PPT verifiers — inert unless run directly; delete when convenient. |
+| `tools/verify-ppt-app.mjs` | 56 checks: the legacy PPT system stays gone, the HTML/PPTX tool is wired, and DOC/PDF/boot still work (`npm run verify:ppt`). |
 | `test-doc-pipeline.cjs` | Lifts DOC pipeline functions from `app.js` text, exercises them with DOM stubs. |
-| `test_pdf.html`, `sanity_pdf.html`, `sanity_ppt_*.html`, `sanity_pptx_import.html` | Manual browser QA pages (`ppt` ones are dead until the replacement lands). |
-| `.github/skills/{document,pdf,pptx}-generation,web-search/SKILL.md` | Agent skill docs (`pptx-generation` is stale — describes the deleted system). |
-| `package.json` | Scripts: `start`, `check` (syntax gate over every JS file), `build:templates`, `verify:templates`, `generate:pdf-templates`, `verify:ppt`. DevDeps only: `easy-template-x`, `pdf-lib`, `pdfkit`, `@office-open/pptx` (leftover). |
+| `test-pptx-pipeline.cjs` | Lifts the PPTX parser/builder out of `app.js` text, exercises them with stubs, and asserts the download/preview wiring (`npm run test:pptx`, 67 checks, zero deps). |
+| `test_pdf.html`, `sanity_pdf.html` | Manual browser QA pages. |
+| `sanity_pptx_export.html` | Manual QA for the live PPTX engine: renders a hidden 960x540 slide, converts it with `dom-to-pptx`, and prints PASS/FAIL while downloading `sanity-test.pptx`. Open it with any static server (it is deliberately outside `PUBLIC_FILES`, like the other sanity pages). |
+| `.github/skills/{document,pdf,pptx}-generation,web-search/SKILL.md` | Agent skill docs; `pptx-generation` teaches the HTML/`dom-to-pptx` pipeline. |
+| `package.json` | Scripts: `start`, `check` (syntax gate over every JS file incl. the regression suite), `build:templates`, `verify:templates`, `generate:pdf-templates`, `verify:ppt`, `test:pptx`. DevDeps only: `easy-template-x`, `pdf-lib`, `pdfkit` — the runtime PowerPoint converter (`dom-to-pptx`) is a pinned CDN import, not a dependency. |
 | `cmds.txt` | Local run/stop notes (contains secrets — do not commit further). |
 
 ---
@@ -62,6 +60,8 @@ output never leaks into the bubble.
    chat text, `summary` the card note.
 3. Builder (`buildDocument` / `buildPdf`) produces a blob + stashes
    `{template, filename, data, size, summary}` on the assistant message.
+   The PPTX builder (`runPptxOps`) is the exception: it stashes
+   `{filename, html, summary}` and converts to a file only on download.
 4. Card (`docCardHtml` / `pdfCardHtml`) renders filename + sheet preview
    + Preview/Download buttons + note.
 5. **Download regenerates the blob from the stashed `data`** (nothing is
@@ -111,39 +111,72 @@ files themselves rebuild lazily on Download.
 
 ---
 
-## 4. PPT state right now (the clean slate)
+## 4. PPT state right now (the HTML pipeline, live)
 
-Fully removed, enforced by `tools/verify-ppt-app.mjs` (fails the build
-signal if any of this regresses):
+The template/catalog filler system is **gone**; the replacement is a
+model-authored HTML pipeline converted by `dom-to-pptx`. Both facts are
+enforced by `tools/verify-ppt-app.mjs` (56 checks, `npm run verify:ppt`):
+it asserts the legacy identifiers stay absent *and* that `PPT_TOOL_DOC`
+is defined and pushed into the prompt.
 
-- Deleted: `js/ppt.js`, `pptx.js`, `tools/make_pptx_templates.mjs`,
-  `tools/verify-pptx-templates.mjs`, all 92 `templates/*.pptx`,
-  `templates/ppt_catalog.json`; `js/` directory is gone.
-- Deleted from `app.js`: `PPT_TOOL_DOC`, catalog loader, all
-  extract/plan/preview/build/download/preview functions, deck
-  detection regexes + request note, `pptx`/`pptxerror` statuses, card
-  HTML + handlers, skeleton, boot wiring, debug-handle exports, and the
-  deck-only IndexedDB file cache.
-- `server.js`: `pptx.js`/`js/ppt.js` dropped from `PUBLIC_FILES`;
-  `TEMPLATE_FILE_RE` is now `.docx|.pdf|.json` only.
-- `sw.js`: PPT assets + both PPT CDN entries dropped from precache;
-  cache bumped to `openchat-v37`.
-- `package.json`: `generate:pptx-templates` / `verify:pptx-templates`
-  scripts and their `--check` entries removed.
-- Prompts reworded so nothing promises a PowerPoint tool
-  (`ARTIFACT_TOOL_DOC`, `webToolDoc`, `documentRequestNote`).
-- Verified: `npm run check` exits 0; verifier 56/56; boot test 12/12
-  with zero console errors/warnings; DOCX+PDF functional tests pass; a
-  legacy ```pptx fence is fully inert (0 ops).
+**Removed for good:** `js/ppt.js`, `pptx.js`, `templates/*.pptx`,
+`templates/ppt_catalog.json`, the template catalogs/loaders, every
+fill-from-template function, and the deck-only IndexedDB cache.
 
-## 5. Rebuild seams for dom-to-pptx
+**The live flow, end to end:**
 
-| Piece | Builds on | Doc |
-|---|---|---|
-| `PPT_TOOL_DOC` + `pptToolDoc()` + `systemPrompt` push + router update | `PDF_TOOL_DOC`, `documentToolDoc()`, `documentRequestNote()` | `TOOL-INSTRUCTIONS.md` |
-| `HTML_FENCE_RE` + `extractHtmlOps` + `isHtmlDeckPayload` guard + `clean`-chain slot (before artifact scan) | `extractPdfOps`, `isDocOpPayload`, `parseOpsBody` | `RESPONSE-PARSER.md` |
-| `pptxCardHtml` + `pptxPreviewHtml` + skeleton + `refreshDocCard`/`msgNode`/action-row/handler slots | `pdfCardHtml`, `showPdfCreating` | `DOWNLOAD-CARD-UI.md` |
-| `buildPptx` + `runPptxOps` + `downloadPptx` + `openPptxPreview` + `STATUS`/`STATUS_ICON`/`STEP_INFO` entries | `buildPdf`, `runPdfOps`, `downloadPdf` | `DOWNLOAD-CARD-UI.md` §7 |
-| New module in `server.js` `PUBLIC_FILES` + `sw.js` precache + `CACHE` bump | — | §3 above |
-| `.pptx` bytes served? → `TEMPLATE_FILE_RE` + MIME decision in `server.js` | — | §3 above |
-| Verifier: extend `tools/verify-ppt-app.mjs` with HTML-deck parser checks | existing 56 checks | this file §4 |
+1. `PPT_TOOL_DOC` (in `app.js`, next to `PDF_TOOL_DOC`) tells the model to
+   write a short plan, then exactly ONE ` ```pptx ` fence holding
+   `{"filename": "...", "html": "<div class='slide' …>…</div>"}`.
+   `systemPrompt()` pushes it after `pdfToolDoc()`; `documentRequestNote()`
+   routes `.pptx` / "PowerPoint" / "Presentation" here and nowhere else.
+2. **Parser** — `isPptxFenceLang` + `isPptxOpPayload` (needs a non-empty
+   `html`) + `extractPptxOps` + `PPTX_FENCE_RE`. A deck emitted under a
+   generic label (` ```json `) is recovered via `looksLikeSlideDeck`, but
+   ordinary chat JSON is left alone. The fence never renders: `md()`,
+   `keepFileToolBlocks()`, `visibleDocumentText()` and
+   `visibleDocumentPlan()` all treat it as machine data.
+3. **Builder** — `runPptxOps()` does *not* convert anything. It normalises
+   the filename (one `.pptx`, no path characters), stores
+   `{filename, html, summary}` on the message as `assistant.pptx`, and
+   refreshes the card. This is what survives a reload.
+4. **Card** — `pptxCardHtml()` renders `figure.doc-card[data-pptx-card]`
+   with filename, slide count, Preview/Download and the note;
+   `showPptxCreating()` is the skeleton. Wired into `refreshDocCard()` and
+   `msgNode()`.
+5. **Preview** — `openPptxPreview()` sanitises the HTML, stacks the slides
+   in `#artifactPane`, and scales them to the pane width. It is the pane's
+   third occupant: `currentPptx` sits beside `currentDoc`/`currentPdf`, and
+   each opener clears the others.
+6. **Download** — `downloadPptx()` loads the library on demand
+   (`https://esm.sh/dom-to-pptx@2.1.2`, jsDelivr bundle as fallback),
+   renders the slides off-screen, and calls
+   `exportToPptx(slides, { skipDownload: true, layout: "LAYOUT_16x9" })`.
+   Three API facts are load-bearing and were verified against the package:
+   - **one element per slide** — handing over the wrapper collapses the
+     deck into a single slide;
+   - `width`/`height` are **inches**, so 960/540 is invalid (the default
+     16:9 layout is 10 × 5.625 in, which is exactly 960×540 at 96 dpi);
+   - `skipDownload` defaults to **false** — the library would save its own
+     `export.pptx` as well as ours.
+
+   The model's HTML is sanitised before it enters the page (scripts,
+   `on*` handlers and `javascript:` URLs are stripped). The file is built
+   in the browser; nothing is uploaded.
+
+**Statuses:** `pptx` / `pptxerror` in `STATUS`, `STATUS_ICON`, and
+`STEP_INFO`. **Tests:** `npm run test:pptx` (67 checks).
+
+## 5. Rebuild seams for dom-to-pptx — all DONE
+
+Every row shipped; kept as a record of what the rebuild touched.
+
+| Piece | State |
+|---|---|
+| `PPT_TOOL_DOC` + `systemPrompt` push + router update | ✅ shipped (raw push, no accessor needed) |
+| `isPptxFenceLang` + `isPptxOpPayload` + `extractPptxOps` + clean-chain slot | ✅ shipped (plus a guarded wrong-label fallback) |
+| `pptxCardHtml` + `showPptxCreating` + `refreshDocCard`/`msgNode`/action-row/handler slots | ✅ shipped |
+| `runPptxOps` + `downloadPptx` + `openPptxPreview` + `STATUS`/`STATUS_ICON`/`STEP_INFO` | ✅ shipped (`buildPptx` was not needed — conversion happens on download) |
+| New module in `server.js` `PUBLIC_FILES` + `sw.js` precache + `CACHE` bump | ✅ not needed: the library is a pinned CDN import fetched on demand, not a local module. No `.pptx` bytes are ever served. |
+| `.pptx` bytes served? → `TEMPLATE_FILE_RE` + MIME decision | ✅ not needed: files are built in the browser |
+| Verifier: extend `tools/verify-ppt-app.mjs` | ✅ done: the blanket "app.js contains no `ppt`" guards were replaced with legacy-identifier checks plus a positive "PPT_TOOL_DOC defined and wired" check |

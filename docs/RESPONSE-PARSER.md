@@ -1,9 +1,9 @@
 # Response Parser — how fenced tool blocks are found and extracted
 
-**Purpose:** reference for building the ```html-fence parser for the
-dom-to-pptx replacement. Shows the exact regexes and methods the DOCX/PDF
-tools use. **Scope:** `app.js` on post-removal `main`. Line numbers refer
-to that revision.
+**Purpose:** reference for the fenced-tool-block parsers in `app.js` —
+DOCX, PDF and PPTX. Shows the exact regexes and methods each tool uses.
+**Scope:** `app.js` with the HTML-to-PPTX pipeline live. Line numbers refer
+to that revision and drift; the function names are the stable anchor.
 
 ---
 
@@ -39,8 +39,9 @@ if (isDocFenceLang(lang)) continue;
 if (isPdfFenceLang(lang)) continue;
 ```
 
-The HTML parser needs an equivalent (e.g. `isHtmlDeckFenceLang`) PLUS a
-shape guard — see §8: `html` is also the artifact language.
+The PPTX parser has the equivalent — `isPptxFenceLang` — plus a shape
+guard, `isPptxOpPayload`. It never competes with the artifact language,
+because the deck fence label is `pptx`, not `html` (see §9).
 
 ---
 
@@ -383,20 +384,62 @@ block while streaming but keeps the plan).
 
 ---
 
-## 9. Design warning: the ```html collision
+## 9. The ```html collision — how it was solved
 
-`html` is ALSO the artifact language — ```html blocks become interactive
-artifacts rendered in the chat. The deck extractor therefore needs a
-shape guard (the role `isDocOpPayload` plays): only treat an ```html
-fence as a deck when the body parses as deck payload / carries the
-deck's marker keys. Otherwise every artifact becomes a "presentation"
-or vice versa. Suggested approach:
+The original plan was to reuse the ```html fence for decks, which would
+have collided head-on with the artifact renderer: every ```html block
+becomes an interactive artifact in the chat. A deck emitted that way would
+have been swallowed as an artifact (or vice versa), and the "prose, not a
+tool call" rule from §7 would have had no way to tell them apart.
 
-- `isHtmlDeckPayload(body)` — true only for the documented deck shape
-  (e.g. JSON with `slides` + deck marker, or your agreed sentinel).
-- The artifact path must skip fences that test true, and the deck path
-  must leave ordinary HTML alone (`return m` — the "prose, not a tool
-  call" rule from §7).
-- Order in the `finally` chain matters: run the deck extractor BEFORE
-  `syncArtifacts`/artifact scanning consumes the fence, or make the
-  artifact scanner deck-aware.
+**The label was changed instead.** Decks use `pptx` (or `powerpoint`),
+which no other tool claims:
+
+```js
+const isPptxFenceLang = (lang) => /^(?:pptx|powerpoint)$/.test(String(lang || "").toLowerCase().trim());
+```
+
+Consequences, all shipped:
+
+- **No artifact conflict.** ```html keeps meaning "artifact", untouched by
+  the deck path. `md()` skips `pptx` the same way it skips `doc`/`pdf`:
+
+  ```js
+  if (isPptxFenceLang(lang)) continue;
+  ```
+
+- **A shape guard still exists**, because a shape guard is cheap and the
+  cost of being wrong is a garbage card. `isPptxOpPayload` accepts only a
+  payload carrying real slide HTML:
+
+  ```js
+  const isPptxOpPayload = (o) =>
+    !!o && typeof o === "object" && typeof o.html === "string" && o.html.trim().length > 0;
+  ```
+
+  Anything else — prose in a ```pptx block, a payload with no `html` — is
+  left alone with `return m`, exactly like `extractDocOps`.
+
+- **A second, narrower guard exists for the wrong-label fallback.** Models
+  sometimes emit the payload under ```json. `extractPptxOps` recovers that,
+  but only when the payload *looks like a deck*:
+
+  ```js
+  const looksLikeSlideDeck = (o) =>
+    /\.pptx$/i.test(String(o.filename || "").trim()) ||
+    /class\s*=\s*["']slide["']/i.test(String(o.html || "")) ||
+    /width:\s*960px/i.test(String(o.html || ""));
+  ```
+
+  This is what keeps an ordinary ```json block that merely happens to carry
+  an `"html"` key from being converted into a presentation. The fallback
+  also runs only when the specific pass found nothing (`if (!out.length)`).
+
+- **Order in the `finally` chain** is `pdf → doc → pptx`, each stage
+  stripping from the previous stage's `clean`, so `pptx` is the last
+  extractor and its `clean` is the visible text. Artifact scanning is
+  unaffected because it only ever looks at ```html.
+
+The regression suite pins all of this: `test-pptx-pipeline.cjs` asserts
+that an html artifact is not a deck, that unrelated chat JSON survives,
+and that a mislabelled deck is still recovered (`npm run test:pptx`).
