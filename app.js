@@ -1591,6 +1591,34 @@
     return chat && chat.project ? S.projects.find((p) => p.id === chat.project) : null;
   }
 
+  /* a deck's theme should follow the subject, not the first row of the
+     matrix: the model defaults to Midnight whenever it is left to choose */
+  function getRandomTheme(userPrompt) {
+    const text = String(userPrompt || "").toLowerCase();
+    const themes = [
+      { name: "Midnight", bg: "#111827", text: "#F9FAFB", accent: "#3B82F6", font: "Arial" },
+      { name: "Obsidian", bg: "#000000", text: "#FFFFFF", accent: "#FBBF24", font: "Georgia" },
+      { name: "Ocean", bg: "#0F172A", text: "#E2E8F0", accent: "#0EA5E9", font: "Trebuchet MS" },
+      { name: "Crimson", bg: "#2A0A0A", text: "#FEF2F2", accent: "#EF4444", font: "Verdana" },
+      { name: "Minimal", bg: "#FFFFFF", text: "#111827", accent: "#6366F1", font: "Calibri" },
+      { name: "Vintage", bg: "#FDF6E3", text: "#334155", accent: "#D97706", font: "Georgia" },
+      { name: "Pastel", bg: "#FDF2F8", text: "#4C0519", accent: "#EC4899", font: "Arial" },
+      { name: "Corporate", bg: "#F3F4F6", text: "#111827", accent: "#0284C7", font: "Calibri" },
+      { name: "Nature", bg: "#F0FDF4", text: "#14532D", accent: "#16A34A", font: "Verdana" },
+      { name: "Slate", bg: "#1E293B", text: "#F1F5F9", accent: "#10B981", font: "Courier New" }
+    ];
+
+    // Try to match based on keywords
+    if (/tech|ai|future|space|cyber|data/.test(text)) return themes[2]; // Ocean
+    if (/nature|bio|health|earth|green|eco/.test(text)) return themes[8]; // Nature
+    if (/business|corporate|finance|money|professional/.test(text)) return themes[7]; // Corporate
+    if (/art|history|psychology|philosophy|classic/.test(text)) return themes[5]; // Vintage
+    if (/luxury|premium|elegant|dark/.test(text)) return themes[1]; // Obsidian
+
+    // Otherwise, pick a random theme so it's never the same twice in a row
+    return themes[Math.floor(Math.random() * themes.length)];
+  }
+
   function systemPrompt(chat, extra, taskNote) {
     const parts = [];
     if (!(chat && chat.memory === "off")) {

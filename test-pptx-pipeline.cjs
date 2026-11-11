@@ -68,15 +68,16 @@ ${[
   "condenseDocumentPlan",
   "stripPptxPayload",
   "visibleDocumentText",
+  "getRandomTheme",
   "md",
   "pptxCardHtml",
   "runPptxOps",
 ].map(extract).join("\n")}
-return { isPptxFenceLang, extractPptxOps, visibleDocumentPlan, condenseDocumentPlan, stripPptxPayload, visibleDocumentText, md, pptxCardHtml, runPptxOps };
+return { isPptxFenceLang, extractPptxOps, visibleDocumentPlan, condenseDocumentPlan, stripPptxPayload, visibleDocumentText, getRandomTheme, md, pptxCardHtml, runPptxOps };
 `
 )(() => ({ querySelector: () => null }), (c, k, t) => statuses.push([k, t]), (t) => toasts.push(t), () => {}, {});
 
-const { isPptxFenceLang, extractPptxOps, visibleDocumentPlan, condenseDocumentPlan, stripPptxPayload, visibleDocumentText, md, pptxCardHtml, runPptxOps } = sandbox;
+const { isPptxFenceLang, extractPptxOps, visibleDocumentPlan, condenseDocumentPlan, stripPptxPayload, visibleDocumentText, getRandomTheme, md, pptxCardHtml, runPptxOps } = sandbox;
 
 /* ---------- fixtures ---------- */
 const SLIDE1 = "<div class='slide' style='width: 960px; height: 540px; background: #111827;'><h1>Cats</h1></div>";
@@ -266,6 +267,31 @@ console.log("\nthe builder (runPptxOps)");
   check("md hides an unclosed deck block", !/filename|<div|```/.test(md(half)), JSON.stringify(md(half).slice(0, 120)));
   check("md still shows the plan above it", /Minimalist Luxury/.test(md(half)), JSON.stringify(md(half)));
   check("md keeps the note after a finished deck", /Slide one is warm/.test(md(newPlan + "\n\n" + deck("\nSlide one is warm; slide two is cool."))));
+
+  /* ---------- 10. the theme rotator ----------
+     The model defaults to Midnight when it is left to choose, so the app
+     picks from the deck's subject and hands the choice over. */
+  console.log("\nthe theme rotator (getRandomTheme)");
+  check("a tech topic picks Ocean", getRandomTheme("the future of space and data").name === "Ocean");
+  check("a nature topic picks Nature", getRandomTheme("green energy and eco health").name === "Nature");
+  check("a business topic picks Corporate", getRandomTheme("quarterly finance for a corporate client").name === "Corporate");
+  check("a psychology topic picks Vintage", getRandomTheme("the psychology of colour").name === "Vintage");
+  check("a luxury topic picks Obsidian", getRandomTheme("a luxury premium brand").name === "Obsidian");
+  check("the first matching rule wins", getRandomTheme("the future of AI in health care").name === "Ocean");
+  check("an empty prompt still yields a whole theme", (() => {
+    const t = getRandomTheme("");
+    return !!(t && t.name && t.bg && t.text && t.accent && t.font);
+  })());
+
+  const realRandom = Math.random;
+  let fallbackNames;
+  try {
+    fallbackNames = [0.05, 0.15, 0.25, 0.35, 0.45, 0.55, 0.65, 0.75, 0.85, 0.95]
+      .map((r) => { Math.random = () => r; return getRandomTheme("a topic with no keywords at all").name; });
+  } finally {
+    Math.random = realRandom;
+  }
+  check("the fallback can reach every theme in the list", new Set(fallbackNames).size === 10, fallbackNames.join(" "));
 
   console.log("\n" + pass + " passed, " + fails.length + " failed");
   if (fails.length) {
