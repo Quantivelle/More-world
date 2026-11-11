@@ -1594,6 +1594,29 @@
   /* a deck's theme should follow the subject, not the first row of the
      matrix: the model defaults to Midnight whenever it is left to choose */
   let lastDeckTheme = "";
+  /* the ten palettes the prompt offers, so a stray variable can be resolved
+     to whatever the model said it chose */
+  const THEME_MAP = {
+    midnight: { bg: "#111827", text: "#F9FAFB", accent: "#3B82F6" },
+    obsidian: { bg: "#000000", text: "#FFFFFF", accent: "#FBBF24" },
+    ocean: { bg: "#0F172A", text: "#E2E8F0", accent: "#0EA5E9" },
+    crimson: { bg: "#2A0A0A", text: "#FEF2F2", accent: "#EF4444" },
+    minimal: { bg: "#FFFFFF", text: "#111827", accent: "#6366F1" },
+    vintage: { bg: "#FDF6E3", text: "#334155", accent: "#D97706" },
+    pastel: { bg: "#FDF2F8", text: "#4C0519", accent: "#EC4899" },
+    corporate: { bg: "#F3F4F6", text: "#111827", accent: "#0284C7" },
+    nature: { bg: "#F0FDF4", text: "#14532D", accent: "#16A34A" },
+    slate: { bg: "#1E293B", text: "#F1F5F9", accent: "#10B981" },
+  };
+
+  /* the plan names its theme ("Theme: Nature Light, Font: Verdana"): read it
+     back so a fallback colour matches the deck instead of guessing */
+  function paletteFromSummary(text) {
+    const m = /Theme:\s*([A-Za-z]+)/i.exec(String(text || ""));
+    const key = m ? m[1].toLowerCase() : "";
+    return (key && THEME_MAP[key]) || THEME_MAP.midnight;
+  }
+
   function getRandomTheme(userPrompt) {
     const text = String(userPrompt || "").toLowerCase();
     const themes = [
@@ -6855,7 +6878,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       .replace(/var\(--bg[^)]*\)/g, t.bg)
       .replace(/var\(--text[^)]*\)/g, t.text)
       .replace(/var\(--accent[^)]*\)/g, t.accent)
-      .replace(/var\(--font[^)]*\)/g, t.font);
+      .replace(/var\(--font[^)]*\)/g, t.font || "Arial");
   }
 
   async function downloadPptx(pptx) {
@@ -6867,7 +6890,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       const exportToPptx = await loadPptxExporter();
 
       /* render off-screen: it must be laid out, but never seen */
-      container = sanitizeSlideHtml(stripThemeVars(pptx.html));
+      container = sanitizeSlideHtml(stripThemeVars(pptx.html, pptx.palette));
       container.style.position = "absolute";
       container.style.left = "-9999px";
       container.style.top = "0";
@@ -6931,10 +6954,26 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       .replace(/\.pptx?$/i, "")         // exactly one extension, added below
       .trim();
     const filename = (raw || "presentation") + ".pptx";
+    /* the model sometimes writes the heading twice — once in an <h3> and
+       again at the head of the paragraph. Obedience is not a guarantee, and
+       a repeated word on a slide is always wrong, so strip it here. */
+    let safeHtml = String(op.html || "");
+    /* the trailing \s* matters: without it the space after the repeated word
+       survives and the paragraph starts with a gap */
+    safeHtml = safeHtml.replace(/<h([23])>([^<]+)<\/h\1>\s*<p>\s*\2\s*/gi, "<h$1>$2</h$1><p>");
+    safeHtml = safeHtml.replace(/(<h[23]>[^<]+<\/h[23]>)\s*<p>\s*([^<]+?)\s*(?=<\/p>)/gi, (match, hTag, pText) => {
+      const hText = hTag.replace(/<[^>]+>/g, "").trim();
+      if (!hText) return match;
+      if (!pText.trim().toLowerCase().startsWith(hText.toLowerCase())) return match;
+      return hTag + "<p>" + pText.trim().substring(hText.length).trim();
+    });
     const built = {
       filename,
-      html: String(op.html || ""),
+      html: safeHtml,
       summary: String(modelSummary || "").trim() || "Your presentation is ready to download.",
+      /* the closing note does not always carry the plan, so the reply text is
+         read too: whichever mentions the theme wins */
+      palette: paletteFromSummary(String(modelSummary || "") + " " + String((assistant && assistant.content) || "")),
     };
     if (assistant) {
       assistant.pptx = built;
