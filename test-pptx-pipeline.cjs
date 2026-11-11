@@ -368,11 +368,19 @@ console.log("\nthe builder (runPptxOps)");
   check("the repeated heading leaves the paragraph", dup.html.includes("<p>Humans seek autonomy.</p>"), dup.html);
   check("the heading itself survives", dup.html.includes("<h3>Motivational Drivers</h3>"));
 
-  const dupCase = await build("<h3>Growth</h3><p>growth mindset drives progress</p>");
-  check("the repeat is caught whatever its case", dupCase.html.includes("<p>mindset drives progress</p>"), dupCase.html);
+  const dupCase = await build("<h3>Growth</h3><p>growthGrowth mindset drives progress</p>");
+  check("a bare repeat is caught whatever its case", dupCase.html.includes("<p>Growth mindset drives progress</p>"), dupCase.html);
 
-  const dupSpace = await build("<h3>Drivers</h3>\n  <p>  Drivers matter most</p>");
-  check("the repeat survives stray whitespace", dupSpace.html.includes("<p>matter most</p>"), dupSpace.html);
+  const dupTwice = await build("<h3>Ocean</h3><p>OceanOcean warms fastest.</p>");
+  check("a doubled bare repeat collapses to one word", dupTwice.html.includes("<p>Ocean warms fastest.</p>"), dupTwice.html);
+
+  /* the whole point of the narrow rule: prose that opens with its heading
+     word keeps every word it was written with */
+  const spaced = await build("<h3>Ocean</h3><p>Ocean temperatures are rising.</p>");
+  check("a spaced repeat is left alone", spaced.html.includes("<h3>Ocean</h3><p>Ocean temperatures are rising.</p>"), spaced.html);
+
+  const spacedStray = await build("<h3>Drivers</h3>\n  <p>  Drivers matter most</p>");
+  check("whitespace between heading and word means prose", spacedStray.html.includes("<p>  Drivers matter most</p>"), spacedStray.html);
 
   const dupH2 = await build("<h2>Agenda</h2><p>AgendaToday we cover three things</p>");
   check("an h2 repeat is caught too", dupH2.html.includes("<p>Today we cover three things</p>"), dupH2.html);

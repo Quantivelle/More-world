@@ -6958,14 +6958,21 @@ Rules: only save personal, durable facts about the user — never secrets, crede
        again at the head of the paragraph. Obedience is not a guarantee, and
        a repeated word on a slide is always wrong, so strip it here. */
     let safeHtml = String(op.html || "");
-    /* the trailing \s* matters: without it the space after the repeated word
-       survives and the paragraph starts with a gap */
-    safeHtml = safeHtml.replace(/<h([23])>([^<]+)<\/h\1>\s*<p>\s*\2\s*/gi, "<h$1>$2</h$1><p>");
-    safeHtml = safeHtml.replace(/(<h[23]>[^<]+<\/h[23]>)\s*<p>\s*([^<]+?)\s*(?=<\/p>)/gi, (match, hTag, pText) => {
+    /* only a bare concatenation is a defect: "DriversHumans seek" is the
+       model writing the heading twice, while "Ocean temperatures are rising"
+       is a sentence that happens to open with its own heading. So strip only
+       when the heading text runs straight into a non-space character. */
+    safeHtml = safeHtml.replace(/<h([23])>([^<]+)<\/h\1>\s*<p>\s*\2(?=\S)/gi, "<h$1>$2</h$1><p>");
+    safeHtml = safeHtml.replace(/(<h([23])>[^<]+<\/h\2>)\s*<p>([^<]*?)(?=<\/p>)/gi, (match, hTag, level, pText) => {
       const hText = hTag.replace(/<[^>]+>/g, "").trim();
       if (!hText) return match;
-      if (!pText.trim().toLowerCase().startsWith(hText.toLowerCase())) return match;
-      return hTag + "<p>" + pText.trim().substring(hText.length).trim();
+      const body = pText.replace(/^\s+/, "");
+      if (body.length <= hText.length) return match;
+      if (body.slice(0, hText.length).toLowerCase() !== hText.toLowerCase()) return match;
+      const rest = body.slice(hText.length);
+      /* a space here means prose, not a repeat */
+      if (/^\s/.test(rest)) return match;
+      return hTag + "<p>" + rest;
     });
     const built = {
       filename,
