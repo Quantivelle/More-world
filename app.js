@@ -4021,7 +4021,7 @@ Guidelines:
 Before the PPTX block, write a short 2-4 line plan. Your plan MUST explicitly state the Theme you chose (e.g., "Theme: Academic Neutral, Font: Montserrat"). Immediately emit exactly ONE fenced block using the label pptx.
 
 ${"```"}pptx
-{"filename": "my-deck.pptx", "html": "<div class=\\"slide\\" style=\\"width: 960px; height: 540px; background: #111827; color: #F9FAFB; display: flex; flex-direction: column; justify-content: center; padding: 60px; font-family: 'Inter', sans-serif; box-sizing: border-box; overflow: hidden;\\"><h1 style=\\"font-family: 'Montserrat', sans-serif; font-size: 56px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.15; margin: 0 0 20px 0; color: #3B82F6;\\">Deck Title</h1><p style=\\"font-family: 'Inter', sans-serif; font-size: 24px; font-weight: 500; letter-spacing: 0; line-height: 1.45; margin: 0; color: #9CA3AF;\\">Subtitle here</p></div>"}
+{"filename": "my-deck.pptx", "html": "<div class=\\"slide\\" style=\\"width: 960px; height: 540px; background: #111827; color: #F9FAFB; display: flex; flex-direction: column; justify-content: center; padding: 60px; font-family: 'Inter', sans-serif; box-sizing: border-box; overflow: hidden;\\"><h1 style=\\"font-family: 'Montserrat', sans-serif; font-size: 56px; font-weight: bold; letter-spacing: -0.02em; line-height: 1.15; margin: 0 0 20px 0; color: #3B82F6;\\">Deck Title</h1><p style=\\"font-family: 'Inter', sans-serif; font-size: 24px; font-weight: normal; letter-spacing: 0; line-height: 1.45; margin: 0; color: #9CA3AF;\\">Subtitle here</p></div>"}
 ${"```"}
 
 === THE THEME MATRIX ===
@@ -4041,30 +4041,30 @@ THEME 6 - Nature Green (fresh, organic, wellness):
 Fonts: You MUST use 'Montserrat' for all headings and 'Inter' for all body text. Do not use any other font.
 
 === TYPOGRAPHY ===
-Every heading (h1, h2, h3, h4) must carry: font-family: 'Montserrat', sans-serif; letter-spacing: -0.02em; line-height: 1.15;
-Every paragraph and body element must carry: font-family: 'Inter', sans-serif; letter-spacing: 0; line-height: 1.45;
+Every heading (h1, h2, h3, h4) must carry: font-family: 'Montserrat', sans-serif; font-weight: bold; letter-spacing: -0.02em; line-height: 1.15;
+Every paragraph and body element must carry: font-family: 'Inter', sans-serif; font-weight: normal; letter-spacing: 0; line-height: 1.45;
 
 === THE 10 MASTER LAYOUTS ===
 Every .slide MUST have: width: 960px; height: 540px; box-sizing: border-box; padding: 60px; overflow: hidden; and your chosen theme colours. Do NOT use <h1> for slide titles (use <h2>), except the cover, section divider and closing, which use <h1> as specified below.
-1. COVER: justify-content: center. h1 56px / weight 800 / accent. p 24px / weight 500 / secondary.
-2. AGENDA: justify-content: flex-start. h2 40px / weight 700 / accent. Each list item MUST be its own <div> with a flex row: number 32px / weight 700 / accent, text 22px / weight 400 / text.
-3. SECTION DIVIDER: justify-content: center; text-align: center. Number 96px / weight 800 / accent. h1 48px / weight 700 / text.
-4. TWO-COLUMN: outer slide flex-direction: column, with h2 40px / weight 700 / accent above the columns. Use an inner flex-direction: row; gap: 40px for two divs (flex: 1). Inside each div: ONLY an h3 28px / weight 600 / accent and a p 18px / weight 400 / secondary.
-5. THREE-CARD: flex-direction: column; gap: 16px. h2 40px / weight 700 / accent. Three divs with background: <support colour>, padding: 24px, border-radius: 12px. Inside each: ONLY an h3 24px / weight 600 / accent and a p 18px / weight 400 / secondary.
-6. STATS/HERO: justify-content: center; text-align: center. One number 96px / weight 800 / accent. One p 24px / weight 500 / secondary below.
-7. QUOTE: justify-content: center. Italicized p 32px / weight 400 / text. Author p 20px / weight 500 / accent below.
-8. TIMELINE: flex-direction: row; gap: 20px; align-items: flex-start. 3 or 4 vertical cards with padding: 20px and a top border: 4px solid <accent>. Inside each: h4 20px / weight 600 / accent + p 16px / weight 400 / secondary. DO NOT dump all timeline text into one paragraph. Put each event in its own card.
-9. Q&A: justify-content: center; text-align: center. "Q&A" 72px / weight 800 / accent. p 24px / weight 500 / secondary.
-10. CLOSING: justify-content: center; text-align: center. h1 48px / weight 700 / accent. p 24px / weight 500 / secondary.
+1. COVER: justify-content: center. h1 56px / weight bold / accent. p 24px / weight normal / secondary.
+2. AGENDA: justify-content: flex-start. h2 40px / weight bold / accent. Each list item MUST be its own <div> with a flex row: number 32px / weight bold / accent, text 22px / weight normal / text.
+3. SECTION DIVIDER: justify-content: center; text-align: center. Number 96px / weight bold / accent. h1 48px / weight bold / text.
+4. TWO-COLUMN: outer slide flex-direction: column, with h2 40px / weight bold / accent above the columns. Use an inner flex-direction: row; gap: 40px for two divs (flex: 1). Inside each div: ONLY an h3 28px / weight bold / accent and a p 18px / weight normal / secondary.
+5. THREE-CARD: flex-direction: column; gap: 16px. h2 40px / weight bold / accent. Three divs with background: <support colour>, padding: 24px, border-radius: 12px. Inside each: ONLY an h3 24px / weight bold / accent and a p 18px / weight normal / secondary.
+6. STATS/HERO: justify-content: center; text-align: center. One number 96px / weight bold / accent. One p 24px / weight normal / secondary below.
+7. QUOTE: justify-content: center. Italicized p 32px / weight normal / text. Author p 20px / weight normal / accent below.
+8. TIMELINE: flex-direction: row; gap: 20px; align-items: flex-start. 3 or 4 vertical cards with padding: 20px and a top border: 4px solid <accent>. Inside each: h4 20px / weight bold / accent + p 16px / weight normal / secondary. DO NOT dump all timeline text into one paragraph. Put each event in its own card.
+9. Q&A: justify-content: center; text-align: center. "Q&A" 72px / weight bold / accent. p 24px / weight normal / secondary.
+10. CLOSING: justify-content: center; text-align: center. h1 48px / weight bold / accent. p 24px / weight normal / secondary.
 
 === STRICT HTML RULES ===
 1. NO LATEX: Write plain text. Use % instead of \\( \\% \\).
 2. NO CONCATENATION: Do not mash sentences together. Each bullet point MUST be wrapped in its own <p> or <div>.
 3. NO WALLS OF TEXT: Max 15 words per paragraph. Max 3-4 cards per slide. If you have more content, split it into another slide.
 4. NO DUPLICATE HEADINGS: Never write <h3>Title</h3><p>Title description</p>. The paragraph must only contain the description.
-5. Escape any double quotes inside the HTML string.
+5. Escape any double quotes inside the HTML string. Use double-quoted style attributes, escaped inside JSON as in the example, so the single-quoted family names do not terminate the style attribute.
 6. After the JSON block, add 1-3 concise sentences explaining the slides.
-7. TYPOGRAPHY: Every heading must have font-family: 'Montserrat', sans-serif; letter-spacing: -0.02em; line-height: 1.15;. Every paragraph must have font-family: 'Inter', sans-serif; letter-spacing: 0; line-height: 1.45;. Use double-quoted style attributes, escaped inside JSON as in the example, so the single-quoted family names do not terminate the style attribute.`;
+7. TYPOGRAPHY: Headings must be \`font-family: 'Montserrat', sans-serif; font-weight: bold; letter-spacing: -0.02em; line-height: 1.15;\`. Body must be \`font-family: 'Inter', sans-serif; font-weight: normal; line-height: 1.45;\`.`;
 
   const PDF_TOOL_DOC = `You can generate a real premium PDF (.pdf) for the user. Before the PDF block, write a short 2-5 line plan describing the PDF purpose, the document style, the visual theme, and the filename. Emit exactly one fenced block using the label pdf:
 

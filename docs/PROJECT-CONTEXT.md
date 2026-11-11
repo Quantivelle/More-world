@@ -131,8 +131,9 @@ fill-from-template function, and the deck-only IndexedDB cache.
    Nature Green — each with background / text / secondary / accent /
    support), **two fonts** (Montserrat for every heading, Inter for every
    body element, no others) and **precise typography** (headings:
-   `letter-spacing: -0.02em; line-height: 1.15`; body: `letter-spacing: 0;
-   line-height: 1.45`) plus the size/weight of all ten master layouts.
+   `font-weight: bold; letter-spacing: -0.02em; line-height: 1.15`; body:
+   `font-weight: normal; letter-spacing: 0; line-height: 1.45`) plus the
+   sizes and supported bold/normal weights of all ten master layouts.
    The same six palettes live in `THEME_MAP` in `app.js`, so the app
    resolves the theme the plan named (`paletteFromSummary()`) and stray
    background, text, secondary, accent and support variables resolve to
@@ -202,7 +203,7 @@ fill-from-template function, and the deck-only IndexedDB cache.
    in the browser; nothing is uploaded.
 
 **Statuses:** `pptx` / `pptxerror` in `STATUS`, `STATUS_ICON`, and
-`STEP_INFO`. **Tests:** `npm run test:pptx` (211 checks).
+`STEP_INFO`. **Tests:** `npm run test:pptx` (212 checks).
 
 ## 5. Rebuild seams for dom-to-pptx — all DONE
 

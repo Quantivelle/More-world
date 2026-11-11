@@ -317,32 +317,34 @@ return downloadPptx;
   console.log("\nthe design system (fonts + palettes)");
   check("the prompt pins the two fonts", /You MUST use 'Montserrat' for all headings and 'Inter' for all body text\. Do not use any other font\./.test(docSrc));
   check("the old font list is gone", !/Arial, Calibri, Georgia, Trebuchet MS, Verdana, Courier New/.test(docSrc) && !/font-family: Arial/.test(docSrc));
-  check("the headings carry the Montserrat spec", /Every heading \(h1, h2, h3, h4\) must carry: font-family: 'Montserrat', sans-serif; letter-spacing: -0\.02em; line-height: 1\.15;/.test(docSrc));
-  check("the body carries the Inter spec", /Every paragraph and body element must carry: font-family: 'Inter', sans-serif; letter-spacing: 0; line-height: 1\.45;/.test(docSrc));
-  check("the typography rule is in the strict rules", /7\. TYPOGRAPHY: Every heading must have font-family: 'Montserrat', sans-serif; letter-spacing: -0\.02em; line-height: 1\.15;\. Every paragraph must have font-family: 'Inter', sans-serif; letter-spacing: 0; line-height: 1\.45;\./.test(docSrc));
+  check("the headings carry the Montserrat spec", /Every heading \(h1, h2, h3, h4\) must carry: font-family: 'Montserrat', sans-serif; font-weight: bold; letter-spacing: -0\.02em; line-height: 1\.15;/.test(docSrc));
+  check("the body carries the Inter spec", /Every paragraph and body element must carry: font-family: 'Inter', sans-serif; font-weight: normal; letter-spacing: 0; line-height: 1\.45;/.test(docSrc));
   /* Evaluate the actual template literal: the example must be valid JSON,
      and its nested font quotes must not terminate its style attributes. */
   const runtimeDoc = new Function(docSrc + "`;\nreturn PPT_TOOL_DOC;")();
+  const typographyRule = "7. TYPOGRAPHY: Headings must be `font-family: 'Montserrat', sans-serif; font-weight: bold; letter-spacing: -0.02em; line-height: 1.15;`. Body must be `font-family: 'Inter', sans-serif; font-weight: normal; line-height: 1.45;`.";
+  check("the typography rule matches the requested specification", runtimeDoc.includes(typographyRule));
+  check("the prompt requests no numeric font weights", !/(?:font-weight\s*:\s*|\bweight\s+)\d+/i.test(runtimeDoc));
   const exampleText = (runtimeDoc.match(/```pptx\n([\s\S]*?)\n```/) || [])[1];
   let example = {};
   try { example = JSON.parse(exampleText); } catch (_) {}
   check("the example is valid JSON containing HTML", example.filename === "my-deck.pptx" && typeof example.html === "string");
-  check("the example head uses Montserrat", /<h1 style="font-family: 'Montserrat', sans-serif; font-size: 56px; font-weight: 800; letter-spacing: -0\.02em; line-height: 1\.15;/.test(example.html || ""));
-  check("the example body uses Inter", /<p style="font-family: 'Inter', sans-serif; font-size: 24px; font-weight: 500; letter-spacing: 0; line-height: 1\.45;/.test(example.html || ""));
+  check("the example head uses bold Montserrat", /<h1 style="font-family: 'Montserrat', sans-serif; font-size: 56px; font-weight: bold; letter-spacing: -0\.02em; line-height: 1\.15;/.test(example.html || ""));
+  check("the example body uses normal Inter", /<p style="font-family: 'Inter', sans-serif; font-size: 24px; font-weight: normal; letter-spacing: 0; line-height: 1\.45;/.test(example.html || ""));
   check("the example style quotes are valid HTML", /<div class="slide" style="[^"]+"/.test(example.html || "") && normalizeSlideHtml(example.html) === example.html);
   check("the prompt explains how to quote styles safely", /Use double-quoted style attributes, escaped inside JSON/.test(docSrc));
-  /* the layouts carry the guide's sizes and weights */
-  check("the cover is 56px / 800", /1\. COVER:.*h1 56px \/ weight 800 \/ accent\. p 24px \/ weight 500 \/ secondary\./.test(docSrc));
-  check("the agenda is 40px / 700 with 32px numbers", /2\. AGENDA:.*h2 40px \/ weight 700 \/ accent\..*number 32px \/ weight 700 \/ accent, text 22px \/ weight 400 \/ text\./.test(docSrc));
-  check("the section divider is 96px / 800", /3\. SECTION DIVIDER:.*Number 96px \/ weight 800 \/ accent\. h1 48px \/ weight 700 \/ text\./.test(docSrc));
-  check("the two-column cards are 28px / 600", /4\. TWO-COLUMN:.*gap: 40px.*h3 28px \/ weight 600 \/ accent and a p 18px \/ weight 400 \/ secondary/.test(docSrc));
+  /* The layouts keep their sizes and colours using only bold or normal. */
+  check("the cover is 56px bold and 24px normal", /1\. COVER:.*h1 56px \/ weight bold \/ accent\. p 24px \/ weight normal \/ secondary\./.test(docSrc));
+  check("the agenda has bold headings and numbers, normal text", /2\. AGENDA:.*h2 40px \/ weight bold \/ accent\..*number 32px \/ weight bold \/ accent, text 22px \/ weight normal \/ text\./.test(docSrc));
+  check("the section divider is 96px bold", /3\. SECTION DIVIDER:.*Number 96px \/ weight bold \/ accent\. h1 48px \/ weight bold \/ text\./.test(docSrc));
+  check("the two-column headings are bold and body is normal", /4\. TWO-COLUMN:.*h2 40px \/ weight bold \/ accent.*gap: 40px.*h3 28px \/ weight bold \/ accent and a p 18px \/ weight normal \/ secondary/.test(docSrc));
   check("the two-column title sits above a row of cards", /4\. TWO-COLUMN: outer slide flex-direction: column.*h2 40px.*above the columns.*inner flex-direction: row; gap: 40px/.test(docSrc));
-  check("the three-card row is 24px padding, 12px radius", /5\. THREE-CARD:.*padding: 24px, border-radius: 12px.*h3 24px \/ weight 600 \/ accent and a p 18px \/ weight 400 \/ secondary/.test(docSrc));
-  check("the hero number is 96px / 800", /6\. STATS\/HERO:.*number 96px \/ weight 800 \/ accent\. One p 24px \/ weight 500 \/ secondary below\./.test(docSrc));
-  check("the quote is 32px italic", /7\. QUOTE:.*Italicized p 32px \/ weight 400 \/ text\. Author p 20px \/ weight 500 \/ accent below\./.test(docSrc));
-  check("the timeline cards are 20px with a 4px accent border", /8\. TIMELINE:.*padding: 20px and a top border: 4px solid <accent>\..*h4 20px \/ weight 600 \/ accent \+ p 16px \/ weight 400 \/ secondary/.test(docSrc));
-  check("the Q&A mark is 72px / 800", /9\. Q&A:.*"Q&A" 72px \/ weight 800 \/ accent\. p 24px \/ weight 500 \/ secondary\./.test(docSrc));
-  check("the closing is 48px / 700", /10\. CLOSING:.*h1 48px \/ weight 700 \/ accent\. p 24px \/ weight 500 \/ secondary\./.test(docSrc));
+  check("the three-card layout keeps its spacing and weights", /5\. THREE-CARD:.*gap: 16px.*h2 40px \/ weight bold \/ accent.*padding: 24px, border-radius: 12px.*h3 24px \/ weight bold \/ accent and a p 18px \/ weight normal \/ secondary/.test(docSrc));
+  check("the hero number is 96px bold", /6\. STATS\/HERO:.*number 96px \/ weight bold \/ accent\. One p 24px \/ weight normal \/ secondary below\./.test(docSrc));
+  check("the quote is 32px italic and normal", /7\. QUOTE:.*Italicized p 32px \/ weight normal \/ text\. Author p 20px \/ weight normal \/ accent below\./.test(docSrc));
+  check("the timeline cards keep their padding, border and weights", /8\. TIMELINE:.*padding: 20px and a top border: 4px solid <accent>\..*h4 20px \/ weight bold \/ accent \+ p 16px \/ weight normal \/ secondary/.test(docSrc));
+  check("the Q&A mark is 72px bold", /9\. Q&A:.*"Q&A" 72px \/ weight bold \/ accent\. p 24px \/ weight normal \/ secondary\./.test(docSrc));
+  check("the closing is 48px bold", /10\. CLOSING:.*h1 48px \/ weight bold \/ accent\. p 24px \/ weight normal \/ secondary\./.test(docSrc));
 
   /* the fonts travel with the page, and the converter embeds them */
   const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
