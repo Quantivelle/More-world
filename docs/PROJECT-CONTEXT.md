@@ -125,6 +125,26 @@ fill-from-template function, and the deck-only IndexedDB cache.
 
 **The live flow, end to end:**
 
+0. **The design system** — the deck is not "whatever CSS the model felt
+   like". `PPT_TOOL_DOC` carries it in full: **six professional palettes**
+   (Academic Neutral, Vintage Olive, Midnight, Obsidian, Corporate Blue,
+   Nature Green — each with background / text / secondary / accent /
+   support), **two fonts** (Montserrat for every heading, Inter for every
+   body element, no others) and **precise typography** (headings:
+   `letter-spacing: -0.02em; line-height: 1.15`; body: `letter-spacing: 0;
+   line-height: 1.45`) plus the size/weight of all ten master layouts.
+   The same six palettes live in `THEME_MAP` in `app.js`, so the app
+   resolves the theme the plan named (`paletteFromSummary()`) and a stray
+   `var(--accent)` resolves to the deck's own colour. A test pins the
+   prompt and the app map together so they cannot drift apart.
+   The family names are written **without quotes**: a quoted name inside a
+   single-quoted style attribute ends the attribute early, the browser
+   drops the rule and the slide silently loses its font.
+   `index.html` loads Montserrat + Inter from Google Fonts with
+   `crossorigin="anonymous"`, which is what lets `dom-to-pptx` read the
+   `@font-face` rules; `downloadPptx()` therefore runs with
+   `autoEmbedFonts: true`, so the two fonts travel inside the `.pptx` and
+   the deck looks the same on a machine that has neither installed.
 1. `PPT_TOOL_DOC` (in `app.js`, next to `PDF_TOOL_DOC`) tells the model to
    write a short plan, then exactly ONE ` ```pptx ` fence holding
    `{"filename": "...", "html": "<div class='slide' …>…</div>"}`.
@@ -142,11 +162,13 @@ fill-from-template function, and the deck-only IndexedDB cache.
    refreshes the card. This is what survives a reload.
    It also runs the **runtime sanitizer** over the slide HTML, because a
    model that ignores the prompt must not be able to ship a broken deck:
-   LaTeX is unwrapped (`\(25\%\)` → `25%`), every slide gets
-   `overflow: hidden` so nothing runs past its own box, two welded words
-   are split (`alliesReliant` → `allies. Reliant`), a heading repeated at
-   the head of its paragraph is dropped, and a paragraph that runs to a
-   wall of words is cut back with an ellipsis.
+   the markup is normalised first (a quoted font family inside a
+   single-quoted style attribute is repaired), LaTeX is unwrapped
+   (`\(25\%\)` → `25%`), every slide gets `overflow: hidden` so nothing
+   runs past its own box, two welded words are split (`alliesReliant` →
+   `allies. Reliant`), a heading repeated at the head of its paragraph is
+   dropped, and a paragraph that runs to a wall of words is cut back with
+   an ellipsis.
 4. **Card** — `pptxCardHtml()` renders `figure.doc-card[data-pptx-card]`
    with filename, slide count, Preview/Download and the note;
    `showPptxCreating()` is the skeleton. Wired into `refreshDocCard()` and
@@ -172,7 +194,7 @@ fill-from-template function, and the deck-only IndexedDB cache.
    in the browser; nothing is uploaded.
 
 **Statuses:** `pptx` / `pptxerror` in `STATUS`, `STATUS_ICON`, and
-`STEP_INFO`. **Tests:** `npm run test:pptx` (157 checks).
+`STEP_INFO`. **Tests:** `npm run test:pptx` (196 checks).
 
 ## 5. Rebuild seams for dom-to-pptx — all DONE
 

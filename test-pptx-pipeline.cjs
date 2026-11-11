@@ -85,12 +85,13 @@ ${[
   "md",
   "pptxCardHtml",
   "runPptxOps",
+  "normalizeSlideHtml",
 ].map(extract).join("\n")}
-return { isPptxFenceLang, extractPptxOps, visibleDocumentPlan, condenseDocumentPlan, stripPptxPayload, visibleDocumentText, stripThemeVars, getRandomTheme, paletteFromSummary, md, pptxCardHtml, runPptxOps };
+return { isPptxFenceLang, extractPptxOps, visibleDocumentPlan, condenseDocumentPlan, stripPptxPayload, visibleDocumentText, stripThemeVars, getRandomTheme, paletteFromSummary, md, pptxCardHtml, runPptxOps, THEME_MAP, normalizeSlideHtml };
 `
 )(() => ({ querySelector: () => null }), (c, k, t) => statuses.push([k, t]), (t) => toasts.push(t), () => {}, {});
 
-const { isPptxFenceLang, extractPptxOps, visibleDocumentPlan, condenseDocumentPlan, stripPptxPayload, visibleDocumentText, stripThemeVars, getRandomTheme, paletteFromSummary, md, pptxCardHtml, runPptxOps } = sandbox;
+const { isPptxFenceLang, extractPptxOps, visibleDocumentPlan, condenseDocumentPlan, stripPptxPayload, visibleDocumentText, stripThemeVars, getRandomTheme, paletteFromSummary, md, pptxCardHtml, runPptxOps, THEME_MAP, normalizeSlideHtml } = sandbox;
 
 /* ---------- fixtures ---------- */
 const SLIDE1 = "<div class='slide' style='width: 960px; height: 540px; background: #111827;'><h1>Cats</h1></div>";
@@ -231,18 +232,30 @@ console.log("\nthe builder (runPptxOps)");
   check("the tool doc demands JSON with filename + html", /"filename": "my-deck\.pptx"/.test(docSrc) && /"html":/.test(docSrc));
   const layoutNames = docSrc.match(/^\d{1,2}\. (?:COVER|AGENDA|SECTION DIVIDER|TWO-COLUMN|THREE-CARD|STATS\/HERO|QUOTE|TIMELINE|Q&A|CLOSING):/gm) || [];
   check("the tool doc ships all 10 master layouts", layoutNames.length === 10, layoutNames.length + " layouts");
-  const paletteLines = docSrc.match(/^- (?:Midnight|Obsidian|Ocean|Crimson|Minimal|Vintage|Pastel|Corporate|Nature|Slate): #[0-9A-F]{6} \/ #[0-9A-F]{6} \/ #[0-9A-F]{6}$/gm) || [];
-  check("the AI chooses from the full matrix", /=== THE THEME MATRIX ===/.test(docSrc) && /Choose ONE theme/.test(docSrc) && /EVERY slide/.test(docSrc) && paletteLines.length === 10, paletteLines.length + " palettes");
-  check("the example is written with real hex codes", /background: #111827; color: #F9FAFB/.test(docSrc) && /color: #3B82F6/.test(docSrc) && /font-family: Arial;/.test(docSrc));
+  /* the six professional palettes, each with five colours */
+  const themeBlocks = docSrc.match(/^THEME \d - .+$/gm) || [];
+  const themeRows = docSrc.match(/^ {2}background #[0-9A-F]{6} \| text #[0-9A-F]{6} \| secondary #[0-9A-F]{6} \| accent #[0-9A-F]{6} \| support #[0-9A-F]{6}$/gm) || [];
+  check("the AI chooses from the professional matrix", /=== THE THEME MATRIX ===/.test(docSrc) && /Choose ONE theme/.test(docSrc) && /EVERY slide/.test(docSrc) && themeBlocks.length === 6, themeBlocks.length + " themes");
+  check("every theme carries five colours", themeRows.length === 6, themeRows.length + " colour rows");
+  check("the old palettes are gone", !/THEME .*(?:Ocean|Crimson|Minimal|Pastel|Slate)\b/.test(docSrc) && !/#0EA5E9|#EF4444|#6366F1|#EC4899|#10B981/.test(docSrc));
+  check("the example is written with real hex codes", /background: #111827; color: #F9FAFB/.test(docSrc) && /color: #3B82F6/.test(docSrc) && /color: #9CA3AF/.test(docSrc));
   check("the prompt mentions no CSS variables at all", !/var\(--/.test(docSrc) && !/CSS variables/.test(docSrc));
   check("the example still carries real hex codes", /background: #111827; color: #F9FAFB/.test(docSrc));
   /* the deck may not carry an outside file: an <img> or an <svg> has no
      PowerPoint shape to become, so the runtime drops them instead */
   const sanitizeBody = extract("sanitizeSlideHtml");
   check("no external assets reach a slide", /img, svg/.test(sanitizeBody), sanitizeBody);
+  /* a quoted family inside a single-quoted style attribute is repaired
+     before the markup ever reaches the page */
+  const normalizeBody = extract("normalizeSlideHtml");
+  check("the slide markup is normalized before it is parsed", /normalizeSlideHtml\(html\)/.test(sanitizeBody), sanitizeBody);
+  const quoted = normalizeSlideHtml("<div class='slide' style='font-family: 'Montserrat', sans-serif; color: #111827;'>x</div>");
+  check("a quoted family inside a single-quoted style is repaired", quoted.includes("font-family: Montserrat, sans-serif"), quoted);
+  check("the rest of the style survives the repair", quoted.includes("color: #111827"), quoted);
+  check("an unquoted style is left alone", normalizeSlideHtml("<div style='font-family: Inter, sans-serif;'>x</div>") === "<div style='font-family: Inter, sans-serif;'>x</div>");
   const rulesBlock = docSrc.slice(docSrc.indexOf("=== STRICT HTML RULES ==="));
   const ruleCount = (rulesBlock.match(/^\d\. /gm) || []).length;
-  check("the rules block is the strict six", ruleCount === 6, ruleCount + " rules");
+  check("the rules block is the strict seven", ruleCount === 7, ruleCount + " rules");
   check("LaTeX is banned in the copy", /NO LATEX/.test(docSrc) && /Use % instead of/.test(docSrc));
   check("mashed sentences are banned", /NO CONCATENATION/.test(docSrc) && /Each bullet point MUST be wrapped in its own <p> or <div>/.test(docSrc));
   check("walls of text are banned", /NO WALLS OF TEXT/.test(docSrc) && /Max 15 words per paragraph/.test(docSrc) && /split it into another slide/.test(docSrc));
@@ -251,6 +264,62 @@ console.log("\nthe builder (runPptxOps)");
   check("a timeline is a set of cards, not one paragraph", /DO NOT dump all timeline text into one paragraph/.test(docSrc));
   check("slide titles are not h1", /Do NOT use <h1> for slide titles \(use <h2>\)/.test(docSrc));
   check("the plan must name the theme it chose", /MUST explicitly state the Theme you chose/.test(docSrc));
+
+  /* ---------- 7b. the design system: Montserrat, Inter, six palettes ---------- */
+  console.log("\nthe design system (fonts + palettes)");
+  check("the prompt pins the two fonts", /You MUST use 'Montserrat' for all headings and 'Inter' for all body text\. Do not use any other font\./.test(docSrc));
+  check("the old font list is gone", !/Arial, Calibri, Georgia, Trebuchet MS, Verdana, Courier New/.test(docSrc) && !/font-family: Arial/.test(docSrc));
+  check("the headings carry the Montserrat spec", /Every heading \(h1, h2, h3, h4\) must carry: font-family: Montserrat, sans-serif; letter-spacing: -0\.02em; line-height: 1\.15;/.test(docSrc));
+  check("the body carries the Inter spec", /Every paragraph and body element must carry: font-family: Inter, sans-serif; letter-spacing: 0; line-height: 1\.45;/.test(docSrc));
+  check("the typography rule is in the strict rules", /7\. TYPOGRAPHY: Every heading must have font-family: Montserrat, sans-serif; letter-spacing: -0\.02em; line-height: 1\.15;\. Every paragraph must have font-family: Inter, sans-serif; letter-spacing: 0; line-height: 1\.45;\./.test(docSrc));
+  check("the example head uses Montserrat", /<h1 style='font-family: Montserrat, sans-serif; font-size: 56px; font-weight: 800; letter-spacing: -0\.02em; line-height: 1\.15;/.test(docSrc));
+  check("the example body uses Inter", /<p style='font-family: Inter, sans-serif; font-size: 24px; font-weight: 500; letter-spacing: 0; line-height: 1\.45;/.test(docSrc));
+  /* a quoted family inside a single-quoted style attribute ends the
+     attribute early: the browser drops the rule and the slide loses its
+     font, so the prompt asks for the bare name */
+  check("the prompt never quotes a family name", !/font-family: '/.test(docSrc), (docSrc.match(/font-family: '[^']*'/g) || []).join(" "));
+  check("the prompt says to write them without quotes", /Write the family names WITHOUT quotes/.test(docSrc));
+  /* the layouts carry the guide's sizes and weights */
+  check("the cover is 56px / 800", /1\. COVER:.*h1 56px \/ weight 800 \/ accent\. p 24px \/ weight 500 \/ secondary\./.test(docSrc));
+  check("the agenda is 40px / 700 with 32px numbers", /2\. AGENDA:.*h2 40px \/ weight 700 \/ accent\..*number 32px \/ weight 700 \/ accent, text 22px \/ weight 400 \/ text\./.test(docSrc));
+  check("the section divider is 96px / 800", /3\. SECTION DIVIDER:.*Number 96px \/ weight 800 \/ accent\. h1 48px \/ weight 700 \/ text\./.test(docSrc));
+  check("the two-column cards are 28px / 600", /4\. TWO-COLUMN:.*gap: 40px.*h3 28px \/ weight 600 \/ accent and a p 18px \/ weight 400 \/ secondary/.test(docSrc));
+  check("the three-card row is 24px padding, 12px radius", /5\. THREE-CARD:.*padding: 24px, border-radius: 12px.*h3 24px \/ weight 600 \/ accent and a p 18px \/ weight 400 \/ secondary/.test(docSrc));
+  check("the hero number is 96px / 800", /6\. STATS\/HERO:.*number 96px \/ weight 800 \/ accent\. One p 24px \/ weight 500 \/ secondary below\./.test(docSrc));
+  check("the quote is 32px italic", /7\. QUOTE:.*Italicized p 32px \/ weight 400 \/ text\. Author p 20px \/ weight 500 \/ accent below\./.test(docSrc));
+  check("the timeline cards are 20px with a 4px accent border", /8\. TIMELINE:.*padding: 20px and a top border: 4px solid <accent>\..*h4 20px \/ weight 600 \/ accent \+ p 16px \/ weight 400 \/ secondary/.test(docSrc));
+  check("the Q&A mark is 72px / 800", /9\. Q&A:.*"Q&A" 72px \/ weight 800 \/ accent\. p 24px \/ weight 500 \/ secondary\./.test(docSrc));
+  check("the closing is 48px / 700", /10\. CLOSING:.*h1 48px \/ weight 700 \/ accent\. p 24px \/ weight 500 \/ secondary\./.test(docSrc));
+
+  /* the fonts travel with the page, and the converter embeds them */
+  const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+  check("the page loads Montserrat and Inter", /fonts\.googleapis\.com\/css2\?family=Inter:wght@400;500;600;700;800&family=Montserrat:wght@400;500;600;700;800/.test(html));
+  check("the font stylesheet is cross-origin readable", /fonts\.googleapis\.com[^"]*"[^>]*crossorigin="anonymous"/.test(html) || /crossorigin="anonymous"[^>]*fonts\.googleapis\.com/.test(html));
+  check("the download embeds the fonts in the file", /autoEmbedFonts:\s*true/.test(dl), dl.match(/autoEmbedFonts:\s*\w+/)?.[0]);
+  check("font embedding is never turned off", !/autoEmbedFonts:\s*false/.test(src));
+
+  /* the app-side palette map and the prompt must never drift apart */
+  const promptThemes = {};
+  const themeRe = /THEME \d - ([A-Za-z ]+)\([^)]*\):\n {2}background (#[0-9A-F]{6}) \| text (#[0-9A-F]{6}) \| secondary (#[0-9A-F]{6}) \| accent (#[0-9A-F]{6}) \| support (#[0-9A-F]{6})/g;
+  let tm;
+  while ((tm = themeRe.exec(docSrc))) {
+    promptThemes[tm[1].trim().toLowerCase()] = { bg: tm[2], text: tm[3], secondary: tm[4], accent: tm[5], support: tm[6] };
+  }
+  check("the matrix parses into six named themes", Object.keys(promptThemes).length === 6, Object.keys(promptThemes).join(", "));
+  const appThemes = {};
+  for (const key of Object.keys(THEME_MAP)) appThemes[THEME_MAP[key].name.toLowerCase()] = THEME_MAP[key];
+  check("the app knows every theme the prompt offers", Object.keys(promptThemes).every((n) => appThemes[n]), Object.keys(promptThemes).filter((n) => !appThemes[n]).join(", "));
+  check("the app has no theme the prompt does not offer", Object.keys(appThemes).every((n) => promptThemes[n]), Object.keys(appThemes).filter((n) => !promptThemes[n]).join(", "));
+  const drift = Object.keys(promptThemes).filter(
+    (n) =>
+      appThemes[n] &&
+      (appThemes[n].bg !== promptThemes[n].bg ||
+        appThemes[n].text !== promptThemes[n].text ||
+        appThemes[n].secondary !== promptThemes[n].secondary ||
+        appThemes[n].accent !== promptThemes[n].accent ||
+        appThemes[n].support !== promptThemes[n].support)
+  );
+  check("the palettes agree on every colour", drift.length === 0, drift.join(", "));
 
   /* ---------- 8. the streaming guard ----------
      The deck is written token by token, so its JSON never parses until the
@@ -295,12 +364,13 @@ console.log("\nthe builder (runPptxOps)");
      The model defaults to Midnight when it is left to choose, so the app
      picks from the deck's subject and hands the choice over. */
   console.log("\nthe theme rotator (getRandomTheme)");
-  check("a tech topic picks Ocean", getRandomTheme("the future of space and data").name === "Ocean");
-  check("a nature topic picks Nature", getRandomTheme("green energy and eco health").name === "Nature");
-  check("a business topic picks Corporate", getRandomTheme("quarterly finance for a corporate client").name === "Corporate");
-  check("a psychology topic picks Vintage", getRandomTheme("the psychology of colour").name === "Vintage");
+  check("a tech topic picks Midnight", getRandomTheme("the future of space and data").name === "Midnight");
+  check("a nature topic picks Nature Green", getRandomTheme("green energy and eco health").name === "Nature Green");
+  check("a business topic picks Corporate Blue", getRandomTheme("quarterly finance for a corporate client").name === "Corporate Blue");
+  check("a psychology topic picks Vintage Olive", getRandomTheme("the psychology of colour").name === "Vintage Olive");
   check("a luxury topic picks Obsidian", getRandomTheme("a luxury premium brand").name === "Obsidian");
-  check("the first matching rule wins", getRandomTheme("the future of AI in health care").name === "Ocean");
+  check("an academic topic picks Academic Neutral", getRandomTheme("a research paper for a university seminar").name === "Academic Neutral");
+  check("the first matching rule wins", getRandomTheme("the future of AI in health care").name === "Midnight");
   check("an empty prompt still yields a whole theme", (() => {
     const t = getRandomTheme("");
     return !!(t && t.name && t.bg && t.text && t.accent && t.font);
@@ -314,7 +384,7 @@ console.log("\nthe builder (runPptxOps)");
   } finally {
     Math.random = realRandom;
   }
-  check("the fallback can reach every theme in the list", new Set(fallbackNames).size === 10, fallbackNames.join(" "));
+  check("the fallback can reach every theme in the list", new Set(fallbackNames).size === 6, fallbackNames.join(" "));
 
   /* ---------- 11. one build, and only on a click ----------
      The deck is stashed when the stream ends and converted when the user
@@ -330,7 +400,7 @@ console.log("\nthe builder (runPptxOps)");
   check("previewing never converts", !/exportToPptx\s*\(/.test(previewBody) && !/downloadPptx\s*\(/.test(previewBody));
   check("the app converts in exactly one place", (src.match(/await exportToPptx\(/g) || []).length === 1, (src.match(/await exportToPptx\(/g) || []).length + " calls");
   check("the stream prepares the deck exactly once", (src.match(/await runPptxOps\(/g) || []).length === 1);
-  check("the download turns font embedding off", /autoEmbedFonts:\s*false/.test(dl), "fonts are system fonts, embedding costs a minute");
+  check("the download embeds the fonts in the file", /autoEmbedFonts:\s*true/.test(dl), "Montserrat and Inter must travel inside the .pptx");
   check("the side-pane button is a click handler", /on\(\$\("#btnApDownload"\), "click"/.test(src) && /if \(currentPptx\) return downloadPptx\(currentPptx\)/.test(src));
 
   /* ---------- 11b. the variable safety net ---------- */
@@ -352,7 +422,7 @@ console.log("\nthe builder (runPptxOps)");
   console.log("\nthe theme rotator (kept, no longer injected)");
   check("systemPrompt forces no theme", !/CRITICAL INSTRUCTION/.test(src) && !/getRandomTheme\(lastUserMsg/.test(src));
   const spaceTheme = getRandomTheme("a presentation about space");
-  check("the rotator hands over hex, not variables", spaceTheme.bg === "#0F172A" && spaceTheme.font === "Trebuchet MS", JSON.stringify(spaceTheme));
+  check("the rotator hands over hex, not variables", spaceTheme.bg === "#111827" && spaceTheme.font === "Montserrat", JSON.stringify(spaceTheme));
   check("no var() reaches the instruction string", !/var\(--/.test([spaceTheme.bg, spaceTheme.text, spaceTheme.accent, spaceTheme.font].join("")));
   check("the palette is never remembered behind the model's back", !/lastForcedTheme/.test(src));
 
@@ -450,7 +520,12 @@ console.log("\nthe builder (runPptxOps)");
   check("Theme: Corporate resolves to corporate", paletteFromSummary("Theme: Corporate, Font: Calibri").accent === "#0284C7");
   check("a plan with no theme falls back to midnight", paletteFromSummary("Six slides about behaviour").bg === "#111827");
   check("an invented theme name falls back to midnight", paletteFromSummary("Theme: Neon, Font: Arial").bg === "#111827");
-  check("the deck keeps the palette its plan named", (await build("<h1>x</h1>", "Theme: Ocean, Font: Trebuchet MS. Five slides.")).palette.bg === "#0F172A");
+  check("the deck keeps the palette its plan named", (await build("<h1>x</h1>", "Theme: Corporate Blue, Font: Montserrat. Five slides.")).palette.bg === "#F3F4F6");
+  check("a two-word theme name resolves too", paletteFromSummary("Theme: Vintage Olive, Font: Montserrat").bg === "#EDE6D1");
+  check("the academic palette resolves", paletteFromSummary("Theme: Academic Neutral, Font: Montserrat").bg === "#F4EAE4");
+  check("the obsidian palette resolves", paletteFromSummary("Theme: Obsidian, Font: Montserrat").bg === "#000000");
+  check("the nature palette resolves by its full name", paletteFromSummary("Theme: Nature Green, Font: Montserrat").accent === "#16A34A");
+  check("a palette carries its secondary and support colours", paletteFromSummary("Theme: Midnight").secondary === "#9CA3AF" && paletteFromSummary("Theme: Midnight").support === "#1F2937");
 
   console.log("\n" + pass + " passed, " + fails.length + " failed");
   if (fails.length) {

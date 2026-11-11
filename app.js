@@ -1594,50 +1594,49 @@
   /* a deck's theme should follow the subject, not the first row of the
      matrix: the model defaults to Midnight whenever it is left to choose */
   let lastDeckTheme = "";
-  /* the ten palettes the prompt offers, so a stray variable can be resolved
-     to whatever the model said it chose */
+  /* the six professional palettes the prompt offers, so a stray variable can
+     be resolved to whatever the model said it chose. Every entry carries the
+     full five-colour set of its theme, not just the three basics. */
   const THEME_MAP = {
-    midnight: { bg: "#111827", text: "#F9FAFB", accent: "#3B82F6" },
-    obsidian: { bg: "#000000", text: "#FFFFFF", accent: "#FBBF24" },
-    ocean: { bg: "#0F172A", text: "#E2E8F0", accent: "#0EA5E9" },
-    crimson: { bg: "#2A0A0A", text: "#FEF2F2", accent: "#EF4444" },
-    minimal: { bg: "#FFFFFF", text: "#111827", accent: "#6366F1" },
-    vintage: { bg: "#FDF6E3", text: "#334155", accent: "#D97706" },
-    pastel: { bg: "#FDF2F8", text: "#4C0519", accent: "#EC4899" },
-    corporate: { bg: "#F3F4F6", text: "#111827", accent: "#0284C7" },
-    nature: { bg: "#F0FDF4", text: "#14532D", accent: "#16A34A" },
-    slate: { bg: "#1E293B", text: "#F1F5F9", accent: "#10B981" },
+    academic: { name: "Academic Neutral", bg: "#F4EAE4", text: "#27243A", secondary: "#62596A", accent: "#A99AA6", support: "#D6BFB5", font: "Montserrat" },
+    vintage: { name: "Vintage Olive", bg: "#EDE6D1", text: "#525744", secondary: "#777965", accent: "#B4B69F", support: "#C7A990", font: "Montserrat" },
+    midnight: { name: "Midnight", bg: "#111827", text: "#F9FAFB", secondary: "#9CA3AF", accent: "#3B82F6", support: "#1F2937", font: "Montserrat" },
+    obsidian: { name: "Obsidian", bg: "#000000", text: "#FFFFFF", secondary: "#A3A3A3", accent: "#FBBF24", support: "#1A1A1A", font: "Montserrat" },
+    corporate: { name: "Corporate Blue", bg: "#F3F4F6", text: "#111827", secondary: "#6B7280", accent: "#0284C7", support: "#E5E7EB", font: "Montserrat" },
+    nature: { name: "Nature Green", bg: "#F0FDF4", text: "#14532D", secondary: "#4D7C5A", accent: "#16A34A", support: "#DCFCE7", font: "Montserrat" },
   };
 
-  /* the plan names its theme ("Theme: Nature Light, Font: Verdana"): read it
-     back so a fallback colour matches the deck instead of guessing */
+  /* the plan names its theme ("Theme: Nature Green, Font: Montserrat"): read
+     it back so a fallback colour matches the deck instead of guessing. The
+     full name is tried first, then the first word alone ("Nature"). */
   function paletteFromSummary(text) {
-    const m = /Theme:\s*([A-Za-z]+)/i.exec(String(text || ""));
-    const key = m ? m[1].toLowerCase() : "";
-    return (key && THEME_MAP[key]) || THEME_MAP.midnight;
+    const m = /Theme:\s*([A-Za-z]+(?:\s+[A-Za-z]+)?)/i.exec(String(text || ""));
+    const phrase = m ? m[1].replace(/\s+/g, " ").trim().toLowerCase() : "";
+    if (!phrase) return THEME_MAP.midnight;
+    const full = Object.keys(THEME_MAP).find((k) => THEME_MAP[k].name.toLowerCase() === phrase);
+    if (full) return THEME_MAP[full];
+    const first = phrase.split(" ")[0];
+    return THEME_MAP[first] || THEME_MAP.midnight;
   }
 
   function getRandomTheme(userPrompt) {
     const text = String(userPrompt || "").toLowerCase();
     const themes = [
-      { name: "Midnight", bg: "#111827", text: "#F9FAFB", accent: "#3B82F6", font: "Arial" },
-      { name: "Obsidian", bg: "#000000", text: "#FFFFFF", accent: "#FBBF24", font: "Georgia" },
-      { name: "Ocean", bg: "#0F172A", text: "#E2E8F0", accent: "#0EA5E9", font: "Trebuchet MS" },
-      { name: "Crimson", bg: "#2A0A0A", text: "#FEF2F2", accent: "#EF4444", font: "Verdana" },
-      { name: "Minimal", bg: "#FFFFFF", text: "#111827", accent: "#6366F1", font: "Calibri" },
-      { name: "Vintage", bg: "#FDF6E3", text: "#334155", accent: "#D97706", font: "Georgia" },
-      { name: "Pastel", bg: "#FDF2F8", text: "#4C0519", accent: "#EC4899", font: "Arial" },
-      { name: "Corporate", bg: "#F3F4F6", text: "#111827", accent: "#0284C7", font: "Calibri" },
-      { name: "Nature", bg: "#F0FDF4", text: "#14532D", accent: "#16A34A", font: "Verdana" },
-      { name: "Slate", bg: "#1E293B", text: "#F1F5F9", accent: "#10B981", font: "Courier New" }
+      { name: "Academic Neutral", bg: "#F4EAE4", text: "#27243A", secondary: "#62596A", accent: "#A99AA6", support: "#D6BFB5", font: "Montserrat" },
+      { name: "Vintage Olive", bg: "#EDE6D1", text: "#525744", secondary: "#777965", accent: "#B4B69F", support: "#C7A990", font: "Montserrat" },
+      { name: "Midnight", bg: "#111827", text: "#F9FAFB", secondary: "#9CA3AF", accent: "#3B82F6", support: "#1F2937", font: "Montserrat" },
+      { name: "Obsidian", bg: "#000000", text: "#FFFFFF", secondary: "#A3A3A3", accent: "#FBBF24", support: "#1A1A1A", font: "Montserrat" },
+      { name: "Corporate Blue", bg: "#F3F4F6", text: "#111827", secondary: "#6B7280", accent: "#0284C7", support: "#E5E7EB", font: "Montserrat" },
+      { name: "Nature Green", bg: "#F0FDF4", text: "#14532D", secondary: "#4D7C5A", accent: "#16A34A", support: "#DCFCE7", font: "Montserrat" }
     ];
 
     // Try to match based on keywords
-    if (/tech|ai|future|space|cyber|data/.test(text)) return themes[2]; // Ocean
-    if (/nature|bio|health|earth|green|eco/.test(text)) return themes[8]; // Nature
-    if (/business|corporate|finance|money|professional/.test(text)) return themes[7]; // Corporate
-    if (/art|history|psychology|philosophy|classic/.test(text)) return themes[5]; // Vintage
-    if (/luxury|premium|elegant|dark/.test(text)) return themes[1]; // Obsidian
+    if (/tech|ai|future|space|cyber|data/.test(text)) return themes[2]; // Midnight
+    if (/nature|bio|health|earth|green|eco/.test(text)) return themes[5]; // Nature Green
+    if (/business|corporate|finance|money|professional/.test(text)) return themes[4]; // Corporate Blue
+    if (/art|history|psychology|philosophy|classic/.test(text)) return themes[1]; // Vintage Olive
+    if (/luxury|premium|elegant|dark/.test(text)) return themes[3]; // Obsidian
+    if (/academic|science|research|education|university|essay|paper/.test(text)) return themes[0]; // Academic Neutral
 
     // Otherwise, pick a random theme so it's never the same twice in a row
     let pick = themes[Math.floor(Math.random() * themes.length)];
@@ -4019,38 +4018,44 @@ Guidelines:
      pattern it is told to avoid. */
   const PPT_TOOL_DOC = `You can generate a real, downloadable PowerPoint presentation (.pptx) for the user. You are a world-class presentation designer.
 
-Before the PPTX block, write a short 2-4 line plan. Your plan MUST explicitly state the Theme you chose (e.g., "Theme: Nature Light, Font: Verdana"). Immediately emit exactly ONE fenced block using the label pptx.
+Before the PPTX block, write a short 2-4 line plan. Your plan MUST explicitly state the Theme you chose (e.g., "Theme: Academic Neutral, Font: Montserrat"). Immediately emit exactly ONE fenced block using the label pptx.
 
 ${"```"}pptx
-{"filename": "my-deck.pptx", "html": "<div class='slide' style='width: 960px; height: 540px; background: #111827; color: #F9FAFB; display: flex; flex-direction: column; justify-content: center; padding: 60px; font-family: Arial; box-sizing: border-box; overflow: hidden;'><h1 style='font-size: 56px; margin: 0 0 20px 0; color: #3B82F6;'>Deck Title</h1><p style='font-size: 24px; margin: 0;'>Subtitle here</p></div>"}
+{"filename": "my-deck.pptx", "html": "<div class='slide' style='width: 960px; height: 540px; background: #111827; color: #F9FAFB; display: flex; flex-direction: column; justify-content: center; padding: 60px; font-family: Montserrat, sans-serif; box-sizing: border-box; overflow: hidden;'><h1 style='font-family: Montserrat, sans-serif; font-size: 56px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.15; margin: 0 0 20px 0; color: #3B82F6;'>Deck Title</h1><p style='font-family: Inter, sans-serif; font-size: 24px; font-weight: 500; letter-spacing: 0; line-height: 1.45; margin: 0; color: #9CA3AF;'>Subtitle here</p></div>"}
 ${"```"}
 
 === THE THEME MATRIX ===
-Choose ONE theme and apply the exact Background, Text, Accent, and Font to EVERY slide.
-- Midnight: #111827 / #F9FAFB / #3B82F6
-- Obsidian: #000000 / #FFFFFF / #FBBF24
-- Ocean: #0F172A / #E2E8F0 / #0EA5E9
-- Crimson: #2A0A0A / #FEF2F2 / #EF4444
-- Minimal: #FFFFFF / #111827 / #6366F1
-- Vintage: #FDF6E3 / #334155 / #D97706
-- Pastel: #FDF2F8 / #4C0519 / #EC4899
-- Corporate: #F3F4F6 / #111827 / #0284C7
-- Nature: #F0FDF4 / #14532D / #16A34A
-- Slate: #1E293B / #F1F5F9 / #10B981
-Fonts: Arial, Calibri, Georgia, Trebuchet MS, Verdana, Courier New.
+Choose ONE theme and apply its exact Background, Primary Text, Secondary Text, Accent and Support colours to EVERY slide. Use the hex values exactly as they are written.
+THEME 1 - Academic Neutral (warm, academic, professional):
+  background #F4EAE4 | text #27243A | secondary #62596A | accent #A99AA6 | support #D6BFB5
+THEME 2 - Vintage Olive (earthy, editorial, natural):
+  background #EDE6D1 | text #525744 | secondary #777965 | accent #B4B69F | support #C7A990
+THEME 3 - Midnight (dark, modern, tech):
+  background #111827 | text #F9FAFB | secondary #9CA3AF | accent #3B82F6 | support #1F2937
+THEME 4 - Obsidian (luxury, bold, premium):
+  background #000000 | text #FFFFFF | secondary #A3A3A3 | accent #FBBF24 | support #1A1A1A
+THEME 5 - Corporate Blue (clean, business, trustworthy):
+  background #F3F4F6 | text #111827 | secondary #6B7280 | accent #0284C7 | support #E5E7EB
+THEME 6 - Nature Green (fresh, organic, wellness):
+  background #F0FDF4 | text #14532D | secondary #4D7C5A | accent #16A34A | support #DCFCE7
+Fonts: You MUST use 'Montserrat' for all headings and 'Inter' for all body text. Do not use any other font.
+
+=== TYPOGRAPHY ===
+Every heading (h1, h2, h3, h4) must carry: font-family: Montserrat, sans-serif; letter-spacing: -0.02em; line-height: 1.15;
+Every paragraph and body element must carry: font-family: Inter, sans-serif; letter-spacing: 0; line-height: 1.45;
 
 === THE 10 MASTER LAYOUTS ===
-Every .slide MUST have: width: 960px; height: 540px; box-sizing: border-box; padding: 60px; overflow: hidden; and your chosen theme colors. Do NOT use <h1> for slide titles (use <h2>).
-1. COVER: justify-content: center. h1 (56px, accent), p (24px, text).
-2. AGENDA: justify-content: flex-start. h2 (40px, accent). Each list item MUST be its own <div> with a flex row: huge number (32px) and 24px text.
-3. SECTION DIVIDER: justify-content: center; text-align: center. Massive number (96px, accent), h1 (48px, text).
-4. TWO-COLUMN: flex-direction: row; gap: 40px. Two divs (flex: 1). Inside each div: ONLY an h3 (28px, accent) and a p (18px, text).
-5. THREE-CARD: flex-direction: column; gap: 16px. Three divs with background slightly tinted by accent, padding: 20px, border-radius: 8px. Inside each: ONLY an h3 (24px, accent) and a p (18px, text).
-6. STATS/HERO: justify-content: center; text-align: center. One massive number (96px, bold, accent). One p (24px, text) below.
-7. QUOTE: justify-content: center. Italicized p (32px, text). Author p (20px, accent) below.
-8. TIMELINE: flex-direction: row; gap: 20px; align-items: flex-start. 3 or 4 vertical cards with a top border (4px solid accent). Inside each: h4 (20px, accent) + p (16px, text). DO NOT dump all timeline text into one paragraph. Put each event in its own card.
-9. Q&A: justify-content: center; text-align: center. Massive "Q&A" (72px, accent) + p (24px, text).
-10. CLOSING: justify-content: center; text-align: center. h1 (48px, accent) + p (24px, text).
+Every .slide MUST have: width: 960px; height: 540px; box-sizing: border-box; padding: 60px; overflow: hidden; and your chosen theme colours. Do NOT use <h1> for slide titles (use <h2>).
+1. COVER: justify-content: center. h1 56px / weight 800 / accent. p 24px / weight 500 / secondary.
+2. AGENDA: justify-content: flex-start. h2 40px / weight 700 / accent. Each list item MUST be its own <div> with a flex row: number 32px / weight 700 / accent, text 22px / weight 400 / text.
+3. SECTION DIVIDER: justify-content: center; text-align: center. Number 96px / weight 800 / accent. h1 48px / weight 700 / text.
+4. TWO-COLUMN: flex-direction: row; gap: 40px. Two divs (flex: 1). h2 40px / weight 700 / accent above the columns. Inside each div: ONLY an h3 28px / weight 600 / accent and a p 18px / weight 400 / secondary.
+5. THREE-CARD: flex-direction: column; gap: 16px. h2 40px / weight 700 / accent. Three divs with background: <support colour>, padding: 24px, border-radius: 12px. Inside each: ONLY an h3 24px / weight 600 / accent and a p 18px / weight 400 / secondary.
+6. STATS/HERO: justify-content: center; text-align: center. One number 96px / weight 800 / accent. One p 24px / weight 500 / secondary below.
+7. QUOTE: justify-content: center. Italicized p 32px / weight 400 / text. Author p 20px / weight 500 / accent below.
+8. TIMELINE: flex-direction: row; gap: 20px; align-items: flex-start. 3 or 4 vertical cards with padding: 20px and a top border: 4px solid <accent>. Inside each: h4 20px / weight 600 / accent + p 16px / weight 400 / secondary. DO NOT dump all timeline text into one paragraph. Put each event in its own card.
+9. Q&A: justify-content: center; text-align: center. "Q&A" 72px / weight 800 / accent. p 24px / weight 500 / secondary.
+10. CLOSING: justify-content: center; text-align: center. h1 48px / weight 700 / accent. p 24px / weight 500 / secondary.
 
 === STRICT HTML RULES ===
 1. NO LATEX: Write plain text. Use % instead of \\( \\% \\).
@@ -4058,7 +4063,8 @@ Every .slide MUST have: width: 960px; height: 540px; box-sizing: border-box; pad
 3. NO WALLS OF TEXT: Max 15 words per paragraph. Max 3-4 cards per slide. If you have more content, split it into another slide.
 4. NO DUPLICATE HEADINGS: Never write <h3>Title</h3><p>Title description</p>. The paragraph must only contain the description.
 5. Escape any double quotes inside the HTML string.
-6. After the JSON block, add 1-3 concise sentences explaining the slides.`;
+6. After the JSON block, add 1-3 concise sentences explaining the slides.
+7. TYPOGRAPHY: Every heading must have font-family: Montserrat, sans-serif; letter-spacing: -0.02em; line-height: 1.15;. Every paragraph must have font-family: Inter, sans-serif; letter-spacing: 0; line-height: 1.45;. Write the family names WITHOUT quotes - a quoted name inside a single-quoted style attribute ends the attribute early and the slide loses its font.`;
 
   const PDF_TOOL_DOC = `You can generate a real premium PDF (.pdf) for the user. Before the PDF block, write a short 2-5 line plan describing the PDF purpose, the document style, the visual theme, and the filename. Emit exactly one fenced block using the label pdf:
 
@@ -6854,12 +6860,24 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     }
   }
 
+  /* A single-quoted style attribute cannot hold a quoted font family:
+     <div style='font-family: 'Montserrat', sans-serif;'> ends at the
+     second quote, so the browser throws the rest of the rule away, the
+     slide silently falls back to the default font and nothing is embedded.
+     The family names are single words, so the inner quotes are dropped. */
+  function normalizeSlideHtml(html) {
+    return String(html == null ? "" : html).replace(/style='((?:[^']|'[^'>]*')*)'/gi, (match, value) => {
+      const clean = value.replace(/'([^']*)'/g, "$1");
+      return "style='" + clean + "'";
+    });
+  }
+
   /* The slide HTML comes from the model and is inserted into the live page,
      so it is neutralised first: a deck is markup, not code. The converter
      only reads geometry, so stripping these changes nothing it can see. */
   function sanitizeSlideHtml(html) {
     const box = document.createElement("div");
-    box.innerHTML = String(html == null ? "" : html);
+    box.innerHTML = normalizeSlideHtml(html);
     /* the prompt asks for solid colours and no outside files, but a deck
        that ignores that must still convert cleanly: an <img> or an <svg>
        has no PowerPoint shape to become */
@@ -6877,12 +6895,12 @@ Rules: only save personal, durable facts about the user — never secrets, crede
      the shorthand anyway would render transparent, so whatever variable
      survives is swapped for the palette the app actually handed over */
   function stripThemeVars(html, theme) {
-    const t = theme || { bg: "#111827", text: "#F9FAFB", accent: "#3B82F6", font: "Arial" };
+    const t = theme || { bg: "#111827", text: "#F9FAFB", accent: "#3B82F6", font: "Montserrat" };
     return String(html == null ? "" : html)
       .replace(/var\(--bg[^)]*\)/g, t.bg)
       .replace(/var\(--text[^)]*\)/g, t.text)
       .replace(/var\(--accent[^)]*\)/g, t.accent)
-      .replace(/var\(--font[^)]*\)/g, t.font || "Arial");
+      .replace(/var\(--font[^)]*\)/g, t.font || "Montserrat");
   }
 
   async function downloadPptx(pptx) {
@@ -6915,7 +6933,9 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       const convertStart = performance.now();
       const blob = await exportToPptx(targets.length === 1 ? targets[0] : targets, {
         skipDownload: true,          // we save it ourselves, exactly once
-        autoEmbedFonts: false,       // the themes use system fonts: embedding costs a minute
+        autoEmbedFonts: true,        // Montserrat + Inter travel inside the file,
+                                     // so the deck looks the same on a machine
+                                     // that has neither font installed
         fileName: pptx.filename,
         layout: "LAYOUT_16x9",       // 10 x 5.625 in — 960x540 at 96 dpi
       });
@@ -6961,7 +6981,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     /* the slide HTML comes from the model, so it is repaired here before it
        is ever shown or converted: the prompt asks for clean slides, but
        obedience is not a guarantee and a broken slide is a broken download */
-    let safeHtml = String(op.html || "");
+    let safeHtml = normalizeSlideHtml(String(op.html || ""));
 
     /* ---------- the runtime sanitizer ----------
        Five defects are repaired here, before the deck reaches the user:
