@@ -274,35 +274,7 @@
               ...chat,
               msgs: chat.msgs.map((message) => {
                 if (!message || message.role !== "assistant" || typeof message.content !== "string") return message;
-                /* a stored PowerPoint block becomes a card again on reload */
-                const pptxStored = typeof extractPptOps === "function" ? extractPptOps(message.content) : { ops: [], clean: message.content };
-                const storedContent = pptxStored.clean;
-                if (pptxStored.ops.length) {
-                  const op = pptxStored.ops[0];
-                  const key = typeof pptTemplateKey === "function" ? pptTemplateKey(op.template || op.kind || op.deck || "pitch-deck") : "pitch-deck";
-                  const restoredProse = String(storedContent || "").trim();
-                  /* A deck that was already built keeps the file it was built
-                     with: rebuilding it here would drop the stored bytes and
-                     leave a card whose Download has to build the deck again,
-                     which fails whenever the template tool cannot be reached. */
-                  const already = message.pptx && message.pptx.filename
-                    ? message.pptx
-                    : null;
-                  return {
-                    ...message,
-                    /* a deck-only message still says what it built after a reload */
-                    content: restoredProse || (typeof derivePptPlan === "function" ? derivePptPlan(op) : ""),
-                    pptx: already || {
-                      template: key,
-                      filename: pptxFilename(op.filename, key),
-                      plan: { template: PPT_TEMPLATES[key] || key + ".pptx", slides: op.slides },
-                      slideCount: Array.isArray(op.slides) ? op.slides.length : 0,
-                      size: 0,
-                      summary: "",
-                      fileKey: "",
-                    },
-                  };
-                }
+                const storedContent = message.content;
                 const pdf = typeof extractPdfOps === "function" ? extractPdfOps(storedContent) : { ops: [], clean: storedContent };
                 if (pdf.ops.length) {
                   const op = pdf.ops[0];
@@ -553,25 +525,6 @@
     return l === "files" || /^(?:doc|docx|docu|document|word|worddoc|worddocument)$/.test(l);
   };
   const isPdfFenceLang = (lang) => /^(?:pdf|pdf-form|pdfform)$/.test(String(lang || "").toLowerCase().trim());
-  /* every label a model may put on the deck block — exactly like the
-     document and PDF blocks above, its payload is machine data and is
-     never something the user should read in the chat */
-  const isPptFenceLang = (lang) =>
-    /^(?:pptx|ppt|pptm|powerpoint|slides?|slide-deck|deck|decks|presentation)$/.test(String(lang || "").toLowerCase().trim());
-  /* Is this fenced block really a deck? The label alone is not enough: a
-     model may write an ordinary code block under a word like "slides", and
-     hiding it would lose the answer. A block that is a deck — or a deck the
-     parser could not quite read — is machine data and stays hidden, so a
-     malformed payload is never printed as JSON either. */
-  function looksLikeDeckPayload(code) {
-    const s = String(code == null ? "" : code).trim();
-    if (!s) return true; // a fence that has only just been opened
-    if (!/[\[{]/.test(s)) return false; // prose or commands: leave it visible
-    try {
-      if (extractPptOps("```pptx\n" + s + "\n```").ops.length) return true;
-    } catch {}
-    return /"(?:slides|template|kind|deck|index|fields)"\s*:/.test(s);
-  }
   /* the task tool block — tool data, never rendered */
   const isTaskToolFenceLang = (lang) => /^(?:task|tasks|reminder|reminders|todo|todos|remind)$/.test(String(lang || "").toLowerCase().trim());
   /* true when some code or text is a tool call (web_search / web_fetch and
@@ -627,13 +580,13 @@
     return s.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
   }
   /* a tool round wipes the note the model wrote before calling the tool -
-     but a finished file block (document, PDF, deck) in that text is a
+     but a finished file block (document, PDF) in that text is a
      deliverable and must survive the wipe */
   function keepFileToolBlocks(text) {
     const s = String(text == null ? "" : text);
     const kept = [];
     s.replace(/```[ \t]*([\w+-]*)[ \t]*\r?\n?([\s\S]*?)```/g, (m, lang, body) => {
-      if (isDocFenceLang(lang) || isPdfFenceLang(lang) || isPptFenceLang(lang)) {
+      if (isDocFenceLang(lang) || isPdfFenceLang(lang)) {
         kept.push(m);
       }
       return m;
@@ -666,8 +619,6 @@
         // the document tool block: raw JSON, never rendered — not even while it streams
         if (isDocFenceLang(lang)) continue;
         if (isPdfFenceLang(lang)) continue;
-        // the deck block is machine data too — never shown as code
-        if (isPptFenceLang(lang) && looksLikeDeckPayload(code)) continue;
         // task / reminder tool blocks are tool data, never rendered
         if (isTaskToolFenceLang(lang)) continue;
         // tool calls are shown as system status only — never as code
@@ -778,9 +729,7 @@
     task: { state: "task", text: "Claude is setting up a task", sound: null },
     document: { state: "writing", text: "Creating your document", sound: null },
     pdf: { state: "writing", text: "Creating your PDF", sound: null },
-    pptx: { state: "writing", text: "Creating your PowerPoint deck", sound: null },
     pdferror: { state: "error", text: "The PDF could not be built", sound: null },
-    pptxerror: { state: "error", text: "The slide deck could not be built", sound: null },
     docerror: { state: "error", text: "The document could not be built", sound: null },
     docskip: { state: "error", text: "No file was built for this reply", sound: null },
     truncated: { state: "error", text: "The answer is incomplete", sound: null },
@@ -812,9 +761,7 @@
     saved: "i-check",
     document: "i-file",
     pdf: "i-file",
-    pptx: "i-file",
     pdferror: "i-x",
-    pptxerror: "i-x",
     docerror: "i-x",
     docskip: "i-file",
     truncated: "i-x",
@@ -911,24 +858,6 @@
         "Filled its tags with the values from the tool call.",
         "Assembled the file in the browser — nothing was uploaded.",
         "The card under the answer carries the Preview and the Download buttons.",
-      ],
-    },
-    pptx: {
-      info: "The PowerPoint deck is being built on this device.",
-      lines: [
-        "Your content and the chosen template are prepared in the background — none of it is shown in the chat.",
-        "Loaded the .pptx template that ships with this app.",
-        "Filled its placeholders with the values from the tool call, slide by slide.",
-        "Assembled the file in the browser — nothing was uploaded.",
-        "The card under the answer carries the Preview and the Download buttons.",
-      ],
-    },
-    pptxerror: {
-      info: "The PowerPoint deck could not be built.",
-      lines: [
-        "The tool module (js/ppt.js), the template, or the generator could not be reached — the app may be offline, or the server may be running an older copy of the app.",
-        "Nothing was uploaded: the file is always built on this device.",
-        "Restart the app server (stop it and run `node server.js` again), reload the page once with Ctrl+Shift+R, then ask again.",
       ],
     },
     truncated: {
@@ -1483,7 +1412,7 @@
      --------------------------------------------------------- */
 
   /* the row of buttons under a message. It is built again whenever the
-     message gains a file, so a document, PDF or deck finished after the
+     message gains a file, so a document or PDF finished after the
      reply was painted still gets its Download button here. */
   function buildActionRow(m) {
     const acts = document.createElement("div");
@@ -1507,10 +1436,6 @@
         acts.appendChild(b("i-download", "Download " + m.doc.filename, () => downloadDocx(m.doc)));
       if (m.pdf && m.pdf.filename)
         acts.appendChild(b("i-download", "Download " + m.pdf.filename, () => downloadPdf(m.pdf)));
-      // a deck built for this answer stays downloadable forever, exactly
-      // like the Word file and the PDF
-      if (m.pptx && m.pptx.filename && !m.pptx.previewOnly)
-        acts.appendChild(b("i-download", "Download " + m.pptx.filename, () => downloadPptx(m.pptx)));
     }
     return acts;
   }
@@ -1574,9 +1499,6 @@
     if (docCard) col.insertAdjacentHTML("beforeend", docCard);
     const pdfCard = m.role === "assistant" ? pdfCardHtml(m) : "";
     if (pdfCard) col.insertAdjacentHTML("beforeend", pdfCard);
-    // a filled template deck gets the same card: preview and download
-    const pptxCard = m.role === "assistant" ? pptxCardHtml(m) : "";
-    if (pptxCard) col.insertAdjacentHTML("beforeend", pptxCard);
     col.appendChild(meta);
     col.appendChild(acts);
     wrap.appendChild(av);
@@ -1668,14 +1590,9 @@
     parts.push(documentToolDoc());
     // the assistant can hand back a filled PDF form
     parts.push(pdfToolDoc());
-    // the assistant can hand back a filled PowerPoint template
-    parts.push(pptToolDoc());
     // only when this turn's message really asks for a file
     const docNote = documentRequestNote(chat);
     if (docNote) parts.push(docNote);
-    // only when this turn's message really asks for a slide deck
-    const pptNote = pptRequestNote(chat);
-    if (pptNote) parts.push(pptNote);
     if (taskNote) {
       parts.push(
         taskNote +
@@ -1877,8 +1794,8 @@ Never explain. Output only the JSON.`;
   /* ---------------------------------------------------------
      is the work actually finished?
      finish_reason alone is not enough: a provider reports "stop"
-     for a payload cut in half, a deck that only got some of its
-     slides, or an answer that ends inside a code block. The app
+     for a payload cut in half or an answer that ends inside
+     a code block. The app
      looks at what it has, so a long task only stops when the
      work itself is complete.
      Returns "" when the answer is finished, otherwise why not.
@@ -1889,30 +1806,12 @@ Never explain. Output only the JSON.`;
     /* an odd number of fences means a block was opened and never closed */
     const fences = (s.match(/```/g) || []).length;
     if (fences % 2 !== 0) return "a code or file block was left open";
-    /* a deck that is missing slides of the template it chose */
-    try {
-      if (typeof extractPptOps === "function" && typeof pptBuildPlan === "function") {
-        const ops = extractPptOps(s).ops;
-        const plan = ops.length ? pptBuildPlan(ops[ops.length - 1]) : null;
-        const entry = plan && typeof pptTemplateEntry === "function" ? pptTemplateEntry(plan.key) : null;
-        const want = entry && Array.isArray(entry.slides) ? entry.slides.length : 0;
-        if (want && plan.slides.length < want) return plan.slides.length + " of " + want + " slides written";
-      }
-    } catch {}
     return "";
   }
 
   /* what to say to a model that has to carry on: name what is still open,
      and never let it restart, apologise or write a second plan */
   function continuationNudge(reason) {
-    if (reason && /slides written$/.test(reason)) {
-      return (
-        "The deck is not finished: only " + reason +
-        ". Emit the whole deck again in ONE ```pptx payload, with every slide of that template in order, " +
-        "keeping the slides already written and adding the missing ones. " +
-        "Do not write a plan, do not apologise, and do not emit a second deck."
-      );
-    }
     if (reason) {
       return (
         "The reply was cut off — " + reason +
@@ -2062,32 +1961,22 @@ Never explain. Output only the JSON.`;
         // remains visible, while the skeleton replaces only the tool payload.
         if (!docTurn) {
           const detected = DOC_FENCE_RE.test(acc) || extractDocOps(acc).ops.length > 0 ||
-            typeof extractPdfOps === "function" && (PDF_FENCE_RE.test(acc) || extractPdfOps(acc).ops.length > 0) ||
-            (typeof PPT_FENCE_RE !== "undefined" && PPT_FENCE_RE.test(acc)) ||
-            (typeof extractPptOps === "function" && extractPptOps(acc).ops.length > 0);
+            typeof extractPdfOps === "function" && (PDF_FENCE_RE.test(acc) || extractPdfOps(acc).ops.length > 0);
           docTurn = detected;
         }
         const lb = live.querySelector(".body");
         if (docTurn) {
           const plan = condenseDocumentPlan(visibleDocumentPlan(acc));
-          const pptParsed = typeof extractPptOps === "function" ? extractPptOps(acc).ops : [];
           const pdfParsed = typeof extractPdfOps === "function" ? extractPdfOps(acc).ops : [];
           const parsed = extractDocOps(acc).ops;
-          /* a deck that arrives with no prose still says what is being built,
-             instead of leaving the reply looking empty while it streams */
-          const fallbackPlan = pptParsed.length
-            ? derivePptPlan(pptParsed[0])
-            : parsed.length
+          const fallbackPlan = parsed.length
             ? deriveDocumentPlan(parsed[0])
             : "";
           const visiblePlan = plan || fallbackPlan;
           if (lb) lb.innerHTML = visiblePlan ? md(visiblePlan) : "";
-          const pptDetected =
-            (typeof PPT_FENCE_RE !== "undefined" && PPT_FENCE_RE.test(acc)) || pptParsed.length > 0;
           const pdfDetected =
             (typeof PDF_FENCE_RE !== "undefined" && PDF_FENCE_RE.test(acc)) || pdfParsed.length > 0;
-          if (pptDetected) showPptxCreating(assistant, live, chat);
-          else if (pdfDetected) showPdfCreating(assistant, live, chat);
+          if (pdfDetected) showPdfCreating(assistant, live, chat);
           else showDocCreating(assistant, live, chat);
         } else if (lb) {
           lb.innerHTML = md(slice);
@@ -2179,7 +2068,6 @@ Never explain. Output only the JSON.`;
       let continuationRound = 0;
       let lastTruncatedLength = -1;
       let stalledTruncations = 0;
-      let shortDeckNudges = 0;
       /* a long task keeps going until it is finished; this ceiling only
          exists so a model that never finishes cannot run forever */
       const maxContinuations = 60;
@@ -2438,15 +2326,9 @@ Never explain. Output only the JSON.`;
         }
         /* Stop only when the work is finished: the provider ended the reply
            naturally AND the answer itself holds nothing half-written. A
-           truncated stream, an open fence and a half-filled deck are all
-           continuation signals, never a reason to abandon the task. */
-        let why = unfinishedWork(acc);
-        /* a deck may be deliberately shorter than its template, so that is
-           asked for once and then accepted as finished */
-        if (why && /slides written$/.test(why)) {
-          if (shortDeckNudges >= 1) why = "";
-          else shortDeckNudges += 1;
-        }
+           truncated stream and an open fence are continuation signals,
+           never a reason to abandon the task. */
+        const why = unfinishedWork(acc);
         if ((finishReason !== "length" && !why) || !acc) {
           if (!sawDone && acc && finishReason !== "length") {
             console.warn("[stream] ended without [DONE], kept", acc.length, "chars");
@@ -2489,8 +2371,7 @@ Never explain. Output only the JSON.`;
             : e.message || String(e);
         const hasPendingToolPayload =
           DOC_FENCE_RE.test(acc) ||
-          (typeof PDF_FENCE_RE !== "undefined" && PDF_FENCE_RE.test(acc)) ||
-          (typeof PPT_FENCE_RE !== "undefined" && PPT_FENCE_RE.test(acc));
+          (typeof PDF_FENCE_RE !== "undefined" && PDF_FENCE_RE.test(acc));
         if (!hasPendingToolPayload) acc += (acc ? "\n\n" : "") + `⚠︎ ${msg}`;
         assistant.retryable = true;
         toast("Request failed");
@@ -2520,23 +2401,8 @@ Never explain. Output only the JSON.`;
           const { ops: pdfOps, clean: afterPdf, summary: pdfSummary } = typeof extractPdfOps === "function"
             ? extractPdfOps(stripped)
             : { ops: [], clean: stripped, summary: "" };
-          const { ops: pptOps, clean: afterPptx, summary: pptSummary } = typeof extractPptOps === "function"
-            ? extractPptOps(afterPdf)
-            : { ops: [], clean: afterPdf, summary: "" };
-          const { ops: docOps, clean: afterDoc, summary: documentSummary } = extractDocOps(afterPptx);
+          const { ops: docOps, clean: afterDoc, summary: documentSummary } = extractDocOps(afterPdf);
           let clean = afterDoc;
-
-          // a deck-only answer still shows what was built, never raw JSON
-          if (pptOps.length && !clean.trim()) clean = derivePptPlan(pptOps[0]);
-          /* A deck reads the way a document does: the reply states what the
-             deck holds, and whatever the model wrote after the block is kept
-             as the note under the card — so the same words never appear
-             twice in a row. A reply with real substance in it is left as the
-             model wrote it; only the short plan-plus-note shape is restated. */
-          if (pptOps.length && !docOps.length && !pdfOps.length && clean.trim().length <= 600) {
-            const deckPlan = derivePptPlan(pptOps[0]);
-            if (String(deckPlan || "").trim()) clean = deckPlan;
-          }
 
           // Keep only a short plan from document turns; never expose internal
           // document-writing analysis or the payload as chat prose.
@@ -2598,19 +2464,13 @@ Never explain. Output only the JSON.`;
             if (typeof showPdfCreating === "function") showPdfCreating(assistant, null, chat);
             builtPdf = await runPdfOps(pdfOps, chat, assistant, pdfSummary);
           }
-          // the PowerPoint deck: the chosen template is filled on this device
-          let builtPptx = null;
-          if (pptOps.length) {
-            if (typeof showPptxCreating === "function") showPptxCreating(assistant, null, chat);
-            builtPptx = await runPptxOps(pptOps, chat, assistant, pptSummary);
-          }
-          if (!acc && (builtDoc || builtPdf || builtPptx)) acc = "";
+          if (!acc && (builtDoc || builtPdf)) acc = "";
         }
       } catch (e) {
         console.warn("[tool-ops]", (e && e.message) || e);
       }
 
-      if (!acc && reason && !(assistant.doc && assistant.doc.filename) && !(assistant.pdf && assistant.pdf.filename) && !(assistant.pptx && assistant.pptx.filename)) {
+      if (!acc && reason && !(assistant.doc && assistant.doc.filename) && !(assistant.pdf && assistant.pdf.filename)) {
         // Thinking output is never a substitute for the final answer. If an
         // Extended Thinking model stops without content, the turn reports that
         // instead of leaking its internal reasoning into the chat bubble.
@@ -2621,10 +2481,6 @@ Never explain. Output only the JSON.`;
       const lastKind = ((assistant.steps || []).slice(-1)[0] || {}).kind;
       const readyDoc = !failed && assistant.doc && assistant.doc.filename ? assistant.doc : null;
       const readyPdf = !failed && assistant.pdf && assistant.pdf.filename ? assistant.pdf : null;
-      /* a preview-only card is not a finished file: the failure status stays */
-      const readyPptx = !failed && assistant.pptx && assistant.pptx.filename && !assistant.pptx.previewOnly
-        ? assistant.pptx
-        : null;
       if (readyDoc) {
         setStatusFor(
           chat,
@@ -2637,14 +2493,8 @@ Never explain. Output only the JSON.`;
           "done",
           "Answer ready — " + readyPdf.filename + " was generated. Preview it on the card below, or press Download to save it."
         );
-      } else if (readyPptx) {
-        setStatusFor(
-          chat,
-          "done",
-          "Answer ready — " + readyPptx.filename + " was generated. Preview it on the card below, or press Download to save it."
-        );
         /* an answer the model never finished is never reported as complete */
-      } else if (!failed && !readyDoc && !readyPdf && !readyPptx && acc && lastKind !== "stopped" && lastKind !== "error" && lastKind !== "docerror" && lastKind !== "pdferror" && lastKind !== "pptxerror" && lastKind !== "truncated" && lastKind !== "docskip") {
+      } else if (!failed && !readyDoc && !readyPdf && acc && lastKind !== "stopped" && lastKind !== "error" && lastKind !== "docerror" && lastKind !== "pdferror" && lastKind !== "truncated" && lastKind !== "docskip") {
         const chars = acc.length;
         const words = acc.trim() ? acc.trim().split(/\s+/).length : 0;
         setStatusFor(chat, "done", "The reply is complete — " + chars + " characters, " + words + " word" + (words === 1 ? "" : "s") + ".");
@@ -3441,7 +3291,6 @@ Never explain. Output only the JSON.`;
   let currentArtifact = null;
   let currentDoc = null; // the Word file open in the side pane
   let currentPdf = null; // the PDF file open in the side pane
-  let currentPptx = null; // the slide deck open in the side pane
 
   async function openArtifact(id) {
     const a = S.artifacts.find((x) => x.id === id);
@@ -3492,7 +3341,7 @@ Never explain. Output only the JSON.`;
   }
 
   function stepArtifact(dir) {
-    if (currentDoc || currentPptx) return;
+    if (currentDoc) return;
     const a = S.artifacts.find((x) => x.id === currentArtifact);
     if (!a) return;
     const list = S.artifacts.filter((x) => x.chatId === a.chatId);
@@ -3511,7 +3360,6 @@ Never explain. Output only the JSON.`;
       try { URL.revokeObjectURL(currentPdf.url); } catch {}
     }
     currentPdf = null;
-    currentPptx = null;
   }
 
   /* ---------------------------------------------------------
@@ -4017,7 +3865,7 @@ Rules:
      --------------------------------------------------------- */
   const ARTIFACT_TOOL_DOC = `You can create interactive HTML artifacts (presentations, dashboards, calculators, games, documents, visualizations, etc.) that render directly in the chat.
 
-An artifact is an interactive page, never a file. When the user asks for a PowerPoint file — .pptx, PowerPoint, slides, a slide deck, a deck for a meeting — use the PowerPoint template tool instead, and never answer a request for a .pptx file with an HTML artifact, a Word document, a PDF, or hand-written instructions.
+An artifact is an interactive page, never a file. Never present an artifact as a downloadable document file.
 
 To create an artifact, output a fenced code block with "html" as the language. The artifact will appear as an interactive card the user can open, expand, and use.
 
@@ -4166,7 +4014,7 @@ Before generating the payload, design the document for its audience and purpose:
     return (
       "You have a real web tool linked to this chat: the web_search and web_fetch function tools, backed by a background search system that executes queries on the live internet and returns real titles, URLs, and snippets. Never say you have no web tool, no internet access, or no linked search capability - the tool is part of this app." +
       "\n\nHow to use it: call web_search with a short query (the user's own words work well) BEFORE answering anything that may have changed since your training data - news, prices, weather, scores, schedules, releases, availability, reviews, comparisons, the current state of a product, person, company, law or policy. Then answer from the real results and cite the URLs that came back. Call web_fetch with a full https URL from a search result (or from the user) to read one page in depth; the user is asked for permission first. If your channel cannot emit function calls, the same call as JSON text is executed identically: {\"name\": \"web_search\", \"arguments\": {\"query\": \"...\"}} or {\"name\": \"web_fetch\", \"arguments\": {\"url\": \"https://...\"}}." +
-      "\n\nResearch plus deliverables: when one request asks you to research a topic and then create documents, PDFs, presentations, or other files, treat it as one pipeline - run web_search FIRST, then build every deliverable from the real results and cite the URLs that came back. Never build the files from memory alone when the request asked for research." +
+      "\n\nResearch plus deliverables: when one request asks you to research a topic and then create documents, PDFs, or other files, treat it as one pipeline - run web_search FIRST, then build every deliverable from the real results and cite the URLs that came back. Never build the files from memory alone when the request asked for research." +
       "\n\nAvailability: when the Web switch (Settings) is on - the default - the two functions are in your request and you should use them freely. If they are NOT in your function list but the user explicitly asked for internet research, still make the call in JSON text form exactly as shown above - the system executes it in the background just like a function call. Only when that call comes back as switched off should you tell the user the web tool exists but the Web switch in Settings is off. In all cases: never invent search results, quotes, or URLs, and never claim a search was done unless a web tool actually returned results."
     );
   }
@@ -4230,157 +4078,6 @@ Before generating the payload, design the document for its audience and purpose:
 
   function pdfToolDoc() {
     return PDF_TOOL_DOC.replace("__PDF_CATALOG__", PDF_CATALOG_TEXT);
-  }
-
-  /* ---------------------------------------------------------
-     the PowerPoint tool — a designed template library that is
-     filled in the browser, exactly like the Word and PDF tools
-     --------------------------------------------------------- */
-  const PPT_TOOL_DOC = `You can generate real PowerPoint files (.pptx) for the user. A library of designed slide templates ships with this app — the catalog below lists every one of them: you choose the id whose purpose fits the request, write the content for each slide, and the app fills the template in the browser. The finished deck appears on a card under your reply with Preview and Download buttons — nothing downloads by itself; the user presses Download whenever they want it, and the card keeps the file for later. The user never has to copy, paste or open PowerPoint.
-
-=== WHEN TO USE IT ===
-Use it whenever a slide deck is the right deliverable: pitches, proposals, reviews, reports, lesson plans, training, research talks, portfolios, keynotes, and every "make a presentation / slides / deck / PowerPoint / .pptx" request, direct or indirect. Decide from intent, not from a keyword list. Ordinary conversation about presentations, slide design, or an existing topic does not require a file.
-
-=== HOW TO USE IT ===
-This is a single-turn workflow. In the same reply:
-1. Write a very short plan in normal chat prose (2-5 lines): deck purpose, audience, slide flow, filename when useful.
-2. Do not ask for a second confirmation. Infer sensible defaults for names, dates, tone and structure.
-3. Emit exactly ONE fenced pptx block containing the whole deck:
-
-\`\`\`pptx
-{"template":"pitch-deck","filename":"acme-pitch.pptx","slides":[{"index":0,"fields":{"title":"Acme Robotics","subtitle":"Seed round","date":"November 2026"}},{"index":1,"fields":{"text":"Inventory errors undermine every warehouse decision","attribution":"Quarterly inventory review","eyebrow":"THE PROBLEM"}}]}
-\`\`\`
-
-The plan stays visible; the block is stripped from chat and the deck appears on a card. After the card, add 1-3 concise sentences about the deck's content and value. Never repeat the JSON, never paste slide text into chat, never ask the user to confirm, and never explain how the file was built.
-
-=== SLIDE KINDS AND THEIR FIELD KEYS ===
-A template is a fixed sequence of slide kinds, listed in the catalog line for that template. Slide 0 is the first kind, slide 1 the second, and so on — write one entry per kind with "index" matching that position and "fields" holding exactly the keys the kind uses.
-
-- title    -> title, subtitle, date
-- section  -> section_title, section_note
-- bullets  -> heading, b1, b2, b3 (maximum three short supports; never send b4 or higher)
-- stats    -> heading, s1_label, s1_value, s2_label, s2_value, s3_label, s3_value
-- twoCol   -> heading, left_head, left_body, right_head, right_body
-- compare  -> heading, left_head, left_body, right_head, right_body
-- timeline -> heading, t1, t1_detail, t2, t2_detail, t3, t3_detail, t4, t4_detail
-- table    -> heading, col1, col2, col3, then r1c1, r1c2, r1c3, r2c1, ... (the catalog shows the row count)
-- quote    -> quote, author
-- closing  -> title, subtitle, contact
-- splitCallout -> heading, b1, b2, b3, callout_label (short bullets; callout_label at most four words)
-- gallery -> heading, cap1, cap2, cap3, cap4, cap5, cap6 (short captions; use only when documentation is explicitly requested)
-HONEST LIMIT — splitCallout and gallery: The filler replaces text only. These two kinds use colored placeholder blocks where a real image would go in a premium deck. A user who wants real photos must edit the downloaded .pptx in PowerPoint/Keynote/Google Slides. Do not describe these as photo-bearing layouts. Gallery: (visual placeholder — user edits pptx to add photos).
-- barChart -> heading, chart_title, c1, v1, c2, v2, c3, v3, c4, v4, c5, v5
-HONEST LIMIT: barChart is a designed mockup, NOT a live chart. Its bar heights and 0–100 ticks are fixed placeholder geometry; numeric strings are filled raw and do not scale bars. Fill all five category/value pairs. Keep categories short. Pair it with a table or a factual results slide when numeric accuracy matters. For real data-scaled bars the user must edit the PPTX or use the table kind. There is no barChart-fact kind.
-- pyramid -> heading, tier1, tier2, tier3, tier4 (top smallest, bottom widest; use short labels)
-- flow -> heading, s1, s1_detail, s2, s2_detail, s3, s3_detail, s4, s4_detail, s5, s5_detail
-Flow v1 displays s1 through s4 only. Omit all flow details and s5/s5_detail from payloads: these are reserved, not rendered.
-- statement -> text, attribution, eyebrow
-- heroNumber -> heading, value, label, s1_label, s1_value, s2_label, s2_value
-- agenda -> heading, a1, a1_detail, a2, a2_detail, a3, a3_detail, a4, a4_detail, a5, a5_detail, a6, a6_detail
-- qa -> question, note, contact
-- matrix2x2 -> heading, axis_x_left, axis_x_right, axis_y_top, axis_y_bottom, tl_head, tl_body, tr_head, tr_body, bl_head, bl_body, br_head, br_body
-Agenda detail fields are reserved and not displayed in v1; omit them from slide payloads to avoid unknown-token warnings. Use short axis labels, short hero values (e.g. 42%), and question="Q&A" for the Q&A headline. These kinds are available only when listed in the chosen template.
-
-The same key name appears on several slides (many slides have a "heading"). That is correct: every field belongs to the slide whose index you wrote.
-
-=== TEMPLATE CATALOG — choose ONE id ===
-Prefer a template whose archetype fits the deck type; do not default to bullets — use agenda for enumerable, statement for thesis, flow for process, pyramid for architecture, barChart for one chart, matrix2x2 for frameworks. Thesis templates have 11 slides, researchProject 9, and minimal 7. Treat barChart as a static mockup, not a live chart. Follow each catalog entry’s limitations.
-Each line is: id — name (what it is for) · its slide kinds in order.
-
-__PPT_CATALOG__
-
-=== RULES ===
-- Fill EVERY slide of the template, in order, from index 0 to the last kind in its list. Never leave a kind out and never add an index the template does not have.
-- Use only the keys the kind documents. Unknown keys are ignored, and a field left out is simply not replaced.
-- Write finished, specific content — no placeholder text, no "lorem", no "content here", no repeated filler, no slide that restates the title.
-- Bullet slides contain at most three short supports. Bullet lines are short: one idea each, under 14 words. Values on a stats slide are short numbers or amounts ("$4.2M", "31%", "2.1%").
-- Keep the deck's length to the template's own slide count. That is the design; do not ask for more slides.
-- filename ends in .pptx, contains no path, spaces become "-". Omit it and the app names the file after the template.
-- "index" is optional: slides are read in the order you write them, so a deck with no indexes still lands on the right slides. Keep them in the template's own order.
-- Emit the block whenever a deck is the right answer, even for a short or casual request.
-
-=== NEVER DO THIS ===
-- Never say you cannot create a PowerPoint file, and never send the user to PowerPoint, Keynote, Google Slides or another app to assemble it.
-- Never write "copy this into PowerPoint", "paste it into slides", "File > Save As", or any numbered steps to export by hand.
-- Never expose template-selection reasoning, chain-of-thought, or first-person debugging in chat; show only the short final plan.
-- Never answer with a Markdown table or a code block instead of the deck.
-- Never answer a .pptx, PowerPoint, slide or deck request with an HTML artifact, a PDF, or a Word document — those are different tools for different requests.`;
-
-  /* the catalog part of the instructions: every template with its slide map,
-     rebuilt once templates/ppt_catalog.json has loaded */
-  let PPT_CATALOG_TEXT =
-    "- pitch-deck — Pitch Deck (investor and stakeholder pitches) · title, statement, statement, stats, twoCol, stats, twoCol, compare, timeline, closing";
-  let PPT_CATALOG = null;
-  let PPT_TEMPLATES = { "pitch-deck": "pitch-deck.pptx" };
-
-  /** "Pitch Deck", "pitch_deck", "pitch-deck.pptx" -> "pitch-deck". */
-  function pptTemplateKey(raw) {
-    const want = String(raw == null ? "" : raw).toLowerCase().trim()
-      .replace(/^.*[\\/]/, "").replace(/\.pptx$/, "");
-    if (!want) return "pitch-deck";
-    if (PPT_TEMPLATES[want]) return want;
-    const ids = Object.keys(PPT_TEMPLATES);
-    const squash = (value) => String(value).replace(/[^a-z0-9]/g, "");
-    const key = squash(want);
-    if (!key) return "pitch-deck";
-    const exact = ids.find((id) => squash(id) === key);
-    if (exact) return exact;
-    const partial = ids.find((id) => squash(id).includes(key) || key.includes(squash(id)));
-    if (partial) return partial;
-    /* last resort: the id whose words overlap most with the request */
-    const words = want.split(/[^a-z0-9]+/).filter((w) => w.length > 2);
-    let best = null;
-    let bestScore = 0;
-    ids.forEach((id) => {
-      const idWords = id.split(/[^a-z0-9]+/).filter(Boolean);
-      const score = idWords.filter((w) => words.includes(w)).length;
-      if (score > bestScore) { bestScore = score; best = id; }
-    });
-    return best || "pitch-deck";
-  }
-
-  function pptTemplateEntry(id) {
-    return PPT_CATALOG && (PPT_CATALOG.templates || []).find((entry) => entry && entry.id === id) || null;
-  }
-
-  function pptTemplateName(id) {
-    const entry = pptTemplateEntry(id);
-    if (entry && entry.name) return entry.name;
-    return id === "pitch-deck" ? "Pitch Deck" : String(id || "Presentation");
-  }
-
-  async function loadPptCatalog() {
-    try {
-      const response = await fetch("./templates/ppt_catalog.json", { cache: "no-cache" });
-      if (!response.ok) return;
-      const catalog = await response.json();
-      if (!catalog || !Array.isArray(catalog.templates) || !catalog.templates.length) return;
-      PPT_CATALOG = catalog;
-      const map = {};
-      const lines = [];
-      catalog.templates.forEach((entry) => {
-        if (!entry || !entry.id) return;
-        map[entry.id] = entry.file;
-        const slideMap = (Array.isArray(entry.slides) ? entry.slides : [])
-          .map((slide) => {
-            const count = (slide.fields || []).filter((f) => /^b\d+$/.test(f)).length;
-            const rows = (slide.fields || []).filter((f) => /^r\d+c\d+$/.test(f)).length / 3;
-            if (count) return `${slide.kind}(${count})`;
-            if (rows) return `${slide.kind}(${rows}r)`;
-            return slide.kind;
-          })
-          .join(", ");
-        lines.push(`${entry.id} — ${entry.name} (${entry.useFor}) · ${slideMap}`);
-      });
-      PPT_TEMPLATES = map;
-      PPT_CATALOG_TEXT = lines.join("\n");
-    } catch (error) {
-      console.warn("[ppt-catalog]", error && error.message ? error.message : error);
-    }
-  }
-
-  function pptToolDoc() {
-    return PPT_TOOL_DOC.replace("__PPT_CATALOG__", PPT_CATALOG_TEXT);
   }
 
   /* ---------------------------------------------------------
@@ -4780,10 +4477,9 @@ __PPT_CATALOG__
   function visibleDocumentText(text) {
     // tool-call code is stripped first: it is shown as system status only
     const untooled = typeof stripToolCallCode === "function" ? stripToolCallCode(text) : String(text == null ? "" : text);
-    /* a deck or PDF payload is machine data too — strip it before it can
+    /* a PDF payload is machine data too — strip it before it can
        reach the clipboard, speech, or an export */
-    const afterPpt = typeof extractPptOps === "function" ? extractPptOps(untooled) : { ops: [], clean: untooled };
-    const afterPdfOps = typeof extractPdfOps === "function" ? extractPdfOps(afterPpt.clean) : { ops: [], clean: afterPpt.clean };
+    const afterPdfOps = typeof extractPdfOps === "function" ? extractPdfOps(untooled) : { ops: [], clean: untooled };
     const extracted = extractDocOps(afterPdfOps.clean);
     if (!extracted.ops.length) return extracted.clean || "";
     const plan = condenseDocumentPlan(extracted.clean);
@@ -6627,866 +6323,6 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     );
   }
 
-  /* Match the designer layouts in the compact card and full preview. */
-  /* designer decks use headingFont/bodyFont/colors{bg,ink,muted,accent,accent2};
-     map them onto the preview's legacy design keys (footer is always on) */
-  function normalizePptxDesign(design) {
-    const d = design && typeof design === "object" ? design : {};
-    if (!d.colors || typeof d.colors !== "object") return d;
-    return {
-      background: d.colors.bg,
-      titleColor: d.colors.ink,
-      textColor: d.colors.ink,
-      accent: d.colors.accent,
-      fontTitle: d.headingFont,
-      fontBody: d.bodyFont,
-      footer: "Confidential",
-    };
-  }
-
-  /* A filled template: the preview is drawn from the plan and the template's
-     own palette, so the card matches the deck the user downloads. */
-  /* One slide drawn from whatever it holds: the most title-like value leads,
-     every other value follows as its own line. Used whenever a slide's own
-     field names do not match the template's kind, so content the model did
-     write is never lost to a blank rectangle. */
-  function pptSlideFromFields(fields, bar, style) {
-    const v = (x) => esc(x == null ? "" : String(x));
-    const has = (x) => x != null && String(x).trim() !== "";
-    const pt = style.pt || ((size) => `font-size:max(6px,${((Number(size) || 14) * 100 / 960).toFixed(3)}cqw)`);
-    const source = fields && typeof fields === "object" ? fields : {};
-    const keys = Object.keys(source).filter((k) => has(source[k]));
-    if (!keys.length) return "";
-    const titleKeys = ["title", "heading", "section_title", "quote", "caption", "left_head", "subtitle", "name", "label"];
-    const lead = titleKeys.find((k) => keys.includes(k)) || keys[0];
-    const rest = keys.filter((k) => k !== lead);
-    const lines = rest
-      .map((k) => String(source[k]).split(/\r?\n/).filter((line) => line.trim()))
-      .reduce((all, part) => all.concat(part), []);
-    return (
-      `<div class="ps-title" style="color:#${style.ink};font-family:${v(style.heading)};${pt(24)};font-weight:700">${v(source[lead])}</div>` +
-      bar +
-      (lines.length
-        ? `<div class="ps-body" style="color:#${style.soft};font-family:${v(style.body)};${pt(13)}">` +
-          lines.map((line) => `<div class="ps-line">${v(line)}</div>`).join("") +
-          `</div>`
-        : "")
-    );
-  }
-
-  /* the words a piece of html actually puts on the screen */
-  function pptRenderedText(html) {
-    return String(html == null ? "" : html)
-      .replace(/<[^>]*>/g, " ")
-      .replace(/&[a-z#0-9]+;/gi, " ")
-      .replace(/\s+/g, " ")
-      .trim();
-  }
-
-  /* Models number slides both ways: the catalog starts at 0, plenty of
-     models start at 1. Which base this deck uses is read from the deck
-     itself, so a slide lands on the kind it was written for. */
-  function pptDeckIndexBase(plan) {
-    const indexes = plan
-      .map((slide) => Number(slide && slide.index))
-      .filter((n) => Number.isFinite(n));
-    if (!indexes.length) return 0;
-    if (indexes.includes(0)) return 0;
-    return Math.min.apply(null, indexes) === 1 ? 1 : 0;
-  }
-
-  /* Geometry mirror of the new generator builders. Units are cm/pt,
-     converted to slide-relative CSS; no dependency on legacy flex layouts. */
-  function pptNewKindPreviewHtml(kind, fields, p, f, slideFields) {
-    const W = 33.867, H = 19.05, M = 2.2, CW = W - M * 2;
-    const GUTTER = 1.2, COL = (CW - 11 * GUTTER) / 12;
-    const span = (n) => n * COL + (n - 1) * GUTTER;
-    const colX = (i) => M + i * (COL + GUTTER);
-    const token = (name) => fields[name] == null ? "" : String(fields[name]);
-    const pos = (x, y, w, h) => `position:absolute;left:${x/W*100}%;top:${y/H*100}%;width:${w/W*100}%;height:${h/H*100}%;box-sizing:border-box;`;
-    const box = ({x,y,w,h,fill,geometry="rect"}) => `<div style="${pos(x,y,w,h)}background:#${fill};${geometry === "roundRect" ? `border-radius:${Math.min(w,h)*0.16667/W*100}cqw` : ""}"></div>`;
-    const text = ({x,y,w,h,value,size,font,color,bold=false,italic=false,align="left"}) =>
-      `<div style="${pos(x,y,w,h)}padding:${0.127/W*100}% ${0.254/W*100}%;color:#${color};font-family:${esc(font)};font-size:${size*100/960}cqw;font-weight:${bold?700:400};font-style:${italic?"italic":"normal"};text-align:${align};line-height:1.2;white-space:pre-wrap;overflow-wrap:break-word">${esc(value)}</div>`;
-function statementSlide([statement, attribution, eyebrow], p, f) {
-  return { background: { fill: p.ink }, children: [
-    text({ x: colX(1), y: 4, w: span(10), h: 1, value: token(eyebrow), size: 12, font: f.body, color: p.bg, align: "center" }),
-    text({ x: colX(1), y: 6, w: span(10), h: 6, value: token(statement), size: 54, font: f.heading, color: p.bg, bold: true, align: "center" }),
-    text({ x: colX(1), y: 13.5, w: span(10), h: 1.5, value: token(attribution), size: 18, font: f.body, color: p.bg, align: "center" }),
-  ] };
-}
-
-function heroNumberSlide([heading, value, label, l1, v1, l2, v2], p, f) {
-  const children = [
-    text({ x: colX(0), y: 2.7, w: span(12), h: 2.1, value: token(heading), size: 26, font: f.heading, color: p.ink, bold: true }),
-    text({ x: colX(0), y: 6, w: span(5), h: 6.5, value: token(value), size: 128, font: f.heading, color: p.ink, bold: true }),
-    text({ x: colX(0), y: 13, w: span(5), h: 2, value: token(label), size: 13, font: f.body, color: p.ink }),
-  ];
-  // Three sizes only: support values share the 26 pt heading scale.
-  [[l1, v1], [l2, v2]].forEach(([labelName, valueName], i) => {
-    const x = colX(5), y = 5.5 + i * 5.8;
-    children.push(
-      box({ x, y, w: span(6), h: 5.5, fill: p.surface }),
-      text({ x: x + 0.7, y: y + 0.7, w: span(6) - 1.4, h: 1.8, value: token(valueName), size: 26, font: f.heading, color: p.ink, bold: true }),
-      text({ x: x + 0.7, y: y + 3, w: span(6) - 1.4, h: 1.6, value: token(labelName), size: 13, font: f.body, color: p.ink }),
-    );
-  });
-  return { background: { fill: p.bg }, children };
-}
-
-function agendaSlide([heading, ...items], p, f) {
-  const children = [text({ x: colX(0), y: 2.7, w: span(12), h: 2.1, value: token(heading), size: 32, font: f.heading, color: p.ink, bold: true })];
-  // Detail vocabulary is reserved; v1 deliberately renders titles only.
-  items.filter((_, i) => i % 2 === 0).slice(0, 6).forEach((name, i) => {
-    const y = 5.5 + i * 2.1;
-    children.push(
-      text({ x: colX(0), y, w: span(1), h: 1.8, value: String(i + 1), size: 26, font: f.heading, color: p.ink, bold: true }),
-      text({ x: colX(1), y, w: span(11), h: 1.8, value: token(name), size: 14, font: f.body, color: p.ink }),
-    );
-  });
-  return { background: { fill: p.bg }, children };
-}
-
-function qaSlide([question, note, contact], p, f) {
-  return { background: { fill: p.accent }, children: [
-    text({ x: colX(1), y: 6, w: span(10), h: 3, value: token(question), size: 72, font: f.heading, color: p.bg, bold: true, align: "center" }),
-    text({ x: colX(1), y: 9, w: span(10), h: 2, value: token(note), size: 18, font: f.body, color: p.bg, align: "center" }),
-    text({ x: colX(1), y: 15, w: span(10), h: 1.2, value: token(contact), size: 12, font: f.body, color: p.bg, align: "center" }),
-  ] };
-}
-
-function matrix2x2Slide([heading, xl, xr, yt, yb, ...cells], p, f) {
-  const children = [text({ x: colX(0), y: 2.7, w: span(12), h: 1.3, value: token(heading), size: 30, font: f.heading, color: p.ink, bold: true })];
-  // Axis labels use ink rather than low-contrast palette muted colors.
-  [xl, xr].forEach((name, i) => children.push(text({ x: colX(1 + i * 5), y: 4.3, w: span(5), h: 1, value: token(name), size: 13, font: f.body, color: p.ink, align: "center" })));
-  [yt, yb].forEach((name, i) => children.push(text({ x: colX(0), y: 7 + i * 5.8, w: span(1), h: 2.5, value: token(name), size: 13, font: f.body, color: p.ink })));
-  for (let i = 0; i < 4; i += 1) {
-    const x = colX(1 + (i % 2) * 5), y = 5.5 + Math.floor(i / 2) * 5.8;
-    children.push(
-      box({ x, y, w: span(5), h: 5.5, fill: p.surface }),
-      text({ x: x + 0.7, y: y + 0.5, w: span(5) - 1.4, h: 1.2, value: token(cells[i * 2]), size: 17, font: f.heading, color: p.ink, bold: true }),
-      text({ x: x + 0.7, y: y + 2, w: span(5) - 1.4, h: 3, value: token(cells[i * 2 + 1]), size: 13, font: f.body, color: p.ink }),
-    );
-  }
-  return { background: { fill: p.bg }, children };
-}
-
-function pyramidSlide([heading, ...tiers], p, f) {
-  const children = [text({ x: colX(0), y: 2.7, w: span(12), h: 2.1, value: token(heading), size: 32, font: f.heading, color: p.ink, bold: true })];
-  // Four tiers only; tier1 is the narrow surface layer, tier4 the foundation.
-  tiers.slice(0, 4).forEach((name, i) => {
-    const w = span(5 + 2 * i), x = M + (CW - w) / 2, y = 5.5 + i * 2.4;
-    const fill = i % 2 === 0 ? p.accent : p.surface;
-    children.push(
-      box({ x, y, w, h: 2.2, fill, geometry: "roundRect" }),
-      text({ x: x + 0.4, y: y + 0.5, w: w - 0.8, h: 1.2, value: token(name), size: 14, font: f.body, color: i % 2 === 0 ? p.bg : p.ink, align: "center" }),
-    );
-  });
-  return { background: { fill: p.bg }, children };
-}
-
-function flowSlide([heading, ...steps], p, f) {
-  const children = [text({ x: colX(0), y: 2.7, w: span(12), h: 2.1, value: token(heading), size: 32, font: f.heading, color: p.ink, bold: true })];
-  // Approved v1: four span(3) tracks, 1.2 cm gutters. Details and step5
-  // remain vocabulary-only; no fourth size or fractional grid tracks.
-  steps.filter((_, i) => i % 2 === 0).slice(0, 4).forEach((name, i) => {
-    const x = colX(i * 3), w = span(3);
-    children.push(
-      box({ x, y: 6.5, w, h: 2, fill: p.accent }),
-      text({ x: x + 0.4, y: 6.7, w: w - 0.8, h: 1.5, value: String(i + 1).padStart(2, "0"), size: 28, font: f.heading, color: p.bg, bold: true, align: "center" }),
-      text({ x, y: 9, w, h: 3, value: token(name), size: 14, font: f.body, color: p.ink, align: "center" }),
-    );
-    // Separate short bars, not a continuous timeline rule or connectors.
-    if (i < 3) children.push(box({ x: x + w + (GUTTER - 0.4) / 2, y: 7.425, w: 0.4, h: 0.15, fill: p.accent }));
-  });
-  return { background: { fill: p.bg }, children };
-}
-
-function barChartSlide([heading, chartTitle, ...pairs], p, f) {
-  // Designed mockup, NOT a live chart. Never parse the v1..v5 tokens: content
-  // arrives after build, and the filler must not alter this fixed geometry.
-  const heights = [4.4, 6.2, 8, 5.1, 3.3];
-  const plotX = colX(2), plotW = span(9), baseline = 15.5;
-  // Approved local exception: equal slots inside the grid-aligned plot.
-  const gap = 0.25, barW = (plotW - 4 * gap) / 5;
-  const children = [
-    text({ x: colX(0), y: 2.7, w: span(12), h: 2.1, value: token(heading), size: 30, font: f.heading, color: p.ink, bold: true }),
-    // Ink is used instead of low-contrast muted colors in some palettes.
-    text({ x: plotX, y: 5, w: plotW, h: 1, value: token(chartTitle), size: 13, font: f.body, color: p.ink }),
-    box({ x: plotX - 0.04, y: 7.5, w: 0.04, h: 8.04, fill: p.ink }),
-    box({ x: plotX, y: baseline, w: plotW, h: 0.04, fill: p.ink }),
-  ];
-  [0, 25, 50, 75, 100].forEach((tick, i) => {
-    const y = baseline - i * 2;
-    children.push(
-      text({ x: colX(0), y: y - 0.35, w: span(2), h: 0.7, value: String(tick), size: 10, font: f.body, color: p.ink, align: "right" }),
-      box({ x: plotX - 0.15, y, w: 0.15, h: 0.04, fill: p.ink }),
-    );
-  });
-  heights.forEach((h, i) => {
-    const x = plotX + i * (barW + gap), y = baseline - h;
-    // Ink backing gives even low-contrast accent2 a visible boundary.
-    children.push(
-      box({ x, y, w: barW, h, fill: p.ink }),
-      box({ x: x + 0.04, y: y + 0.04, w: barW - 0.08, h: h - 0.08, fill: i === 2 ? p.accent2 : p.accent }),
-      text({ x, y: y - 1, w: barW, h: 0.9, value: token(pairs[i * 2 + 1]), size: 13, font: f.body, color: p.ink, align: "center" }),
-      text({ x, y: baseline + 0.35, w: barW, h: 1.1, value: token(pairs[i * 2]), size: 10, font: f.body, color: p.ink, align: "center" }),
-    );
-  });
-  children.push(text({ x: plotX, y: 17.2, w: plotW, h: 0.9, value: "Illustrative bar heights — not scaled to values", size: 10, font: f.body, color: p.ink }));
-  return { background: { fill: p.bg }, children };
-}
-
-function splitCalloutSlide([heading, b1, b2, b3, calloutLabel], p, f) {
-  // Colored block only: the filler replaces text, never inserts photos.
-  const children = [
-    text({ x: colX(0), y: 2.7, w: span(7), h: 2.1, value: token(heading), size: 32, font: f.heading, color: p.ink, bold: true }),
-    box({ x: colX(7), y: 5.5, w: span(5), h: 10, fill: p.accent2, geometry: "roundRect" }),
-    text({ x: colX(7) + 0.7, y: 9.7, w: span(5) - 1.4, h: 1.6, value: token(calloutLabel), size: 14, font: f.heading, color: p.ink, align: "center" }),
-  ];
-  [b1, b2, b3].forEach((name, i) => {
-    const y = 5.5 + i * 3;
-    children.push(
-      text({ x: colX(0), y, w: 0.8, h: 2.2, value: "•", size: 14, font: f.body, color: p.ink }),
-      text({ x: colX(0) + 0.8, y, w: span(7) - 0.8, h: 2.2, value: token(name), size: 14, font: f.body, color: p.ink }),
-    );
-  });
-  return { background: { fill: p.bg }, children };
-}
-
-function gallerySlide([heading, ...captions], p, f) {
-  const children = [text({ x: colX(0), y: 2.7, w: span(12), h: 2.1, value: token(heading), size: 28, font: f.heading, color: p.ink, bold: true })];
-  // Approved grid positions take precedence over the conflicting 0.3 cm gap.
-  // These decorative blocks are not pictures or picture placeholders.
-  captions.slice(0, 6).forEach((name, i) => {
-    const x = colX((i % 3) * 4), y = i < 3 ? 5.5 : 11.5;
-    children.push(
-      box({ x, y, w: span(3), h: 4, fill: i % 2 === 0 ? p.surface : p.accent2, geometry: "roundRect" }),
-      // Ink keeps small captions readable across every palette.
-      text({ x, y: y + 4.8, w: span(3), h: 1.1, value: token(name), size: 12, font: f.body, color: p.ink }),
-    );
-  });
-  return { background: { fill: p.bg }, children };
-}
-
-    const kinds = { splitCallout: splitCalloutSlide, gallery: gallerySlide, barChart: barChartSlide, pyramid: pyramidSlide, flow: flowSlide, statement: statementSlide, heroNumber: heroNumberSlide, agenda: agendaSlide, qa: qaSlide, matrix2x2: matrix2x2Slide };
-    const names = {"statement": ["text", "attribution", "eyebrow"], "heroNumber": ["heading", "value", "label", "s1_label", "s1_value", "s2_label", "s2_value"], "agenda": ["heading", "a1", "a1_detail", "a2", "a2_detail", "a3", "a3_detail", "a4", "a4_detail", "a5", "a5_detail", "a6", "a6_detail"], "qa": ["question", "note", "contact"], "matrix2x2": ["heading", "axis_x_left", "axis_x_right", "axis_y_top", "axis_y_bottom", "tl_head", "tl_body", "tr_head", "tr_body", "bl_head", "bl_body", "br_head", "br_body"], "pyramid": ["heading", "tier1", "tier2", "tier3", "tier4"], "flow": ["heading", "s1", "s1_detail", "s2", "s2_detail", "s3", "s3_detail", "s4", "s4_detail", "s5", "s5_detail"], "barChart": ["heading", "chart_title", "c1", "v1", "c2", "v2", "c3", "v3", "c4", "v4", "c5", "v5"], "splitCallout": ["heading", "b1", "b2", "b3", "callout_label"], "gallery": ["heading", "cap1", "cap2", "cap3", "cap4", "cap5", "cap6"]};
-    if (kind === "agenda") {
-      const active = Array.isArray(slideFields) ? slideFields : Object.keys(fields);
-      const rows = Math.min(6, Math.max(4, ...active.filter((name) => /^a\d+$/.test(name)).map((name) => Number(name.slice(1)))));
-      names.agenda = names.agenda.slice(0, 1 + rows * 2);
-    }
-    return kinds[kind](names[kind], p, f).children.join("");
-  }
-
-  /* Existing content kinds: geometry and font sizes mirror the generator. */
-  function pptContentKindPreviewHtml(kind, fields, p, f) {
-    const W = 33.867, H = 19.05, M = 2.2, CW = W - M * 2;
-    const GUTTER = 1.2, COL = (CW - 11 * GUTTER) / 12;
-    const span = (n) => n * COL + (n - 1) * GUTTER;
-    const colX = (i) => M + i * (COL + GUTTER);
-    const corrected13 = {"7B8794":"1F2933", "5E8073":"062C22", "5A7F85":"062A2E", "5C7A99":"0B2545"};
-    const token = (name) => fields[name] == null ? "" : String(fields[name]);
-    const pos = (x,y,w,h) => `position:absolute;left:${x/W*100}%;top:${y/H*100}%;width:${w/W*100}%;height:${h/H*100}%;box-sizing:border-box;`;
-    const box = ({x,y,w,h,fill}) => `<div style="${pos(x,y,w,h)}background:#${fill}"></div>`;
-    const text = ({x,y,w,h,value,size,font,color,bold=false,italic=false,align="left"}) =>
-      `<div style="${pos(x,y,w,h)}padding:${0.127/W*100}% ${0.254/W*100}%;color:#${size===13 ? corrected13[color] || color : color};font-family:${esc(font)};font-size:${size*100/960}cqw;font-weight:${bold?700:400};font-style:${italic?"italic":"normal"};text-align:${align};line-height:1.2;white-space:pre-wrap;overflow-wrap:break-word">${esc(value)}</div>`;
-    const footer = (p) => box({x:0,y:H-.75,w:W,h:.75,fill:p.accent});
-function bulletsSlide([heading, ...bullets], p, f) {
-  const children = [
-    box({ x: M, y: 2.0, w: 5.4, h: 0.24, fill: p.accent2 }),
-    text({ x: M, y: 2.7, w: CW, h: 2.1, value: token(heading), size: 32, font: f.heading, color: p.ink, bold: true }),
-  ];
-  // Three short supports span y=5..17. The boxes are 2.4cm tall, separated
-  // by 2.4cm gaps; this avoids both a full-width oversized body box and the
-  // legacy bottom dead band. Step 7 handles warnings for extra payload keys.
-  bullets.slice(0, 3).forEach((name, i) => {
-    const y = 5 + i * 4.8;
-    children.push(
-      text({ x: M, y, w: 0.7, h: 2.4, value: "•", size: 14, font: f.body, color: p.ink }),
-      text({ x: M + 0.7, y, w: CW - 0.7, h: 2.4, value: token(name), size: 14, font: f.body, color: p.ink }),
-    );
-  });
-  children.push(footer(p));
-  return { background: { fill: p.bg }, children };
-}
-
-function twoColSlide([heading, lh, lb, rh, rb], p, f) {
-  const cardW = span(6);
-  const leftX = colX(0);
-  const rightX = colX(6);
-  return {
-    background: { fill: p.bg },
-    children: [
-      box({ x: M, y: 2.0, w: 5.4, h: 0.24, fill: p.accent2 }),
-      text({ x: M, y: 2.7, w: CW, h: 2.1, value: token(heading), size: 30, font: f.heading, color: p.ink, bold: true }),
-      box({ x: leftX, y: 5.6, w: cardW, h: 9.6, fill: p.surface }),
-      box({ x: rightX, y: 5.6, w: cardW, h: 9.6, fill: p.surface }),
-      text({ x: leftX + 0.7, y: 6.2, w: cardW - 1.4, h: 1.6, value: token(lh), size: 17, font: f.heading, color: p.accent, bold: true }),
-      text({ x: leftX + 0.7, y: 8.0, w: cardW - 1.4, h: 6.4, value: token(lb), size: 13, font: f.body, color: p.ink }),
-      text({ x: rightX + 0.7, y: 6.2, w: cardW - 1.4, h: 1.6, value: token(rh), size: 17, font: f.heading, color: p.accent, bold: true }),
-      text({ x: rightX + 0.7, y: 8.0, w: cardW - 1.4, h: 6.4, value: token(rb), size: 13, font: f.body, color: p.ink }),
-      footer(p),
-    ],
-  };
-}
-
-function statsSlide([heading, l1, v1, l2, v2, l3, v3], p, f) {
-  const cardW = span(4);
-  const rows = [
-    [l1, v1],
-    [l2, v2],
-    [l3, v3],
-  ];
-  const children = [
-    box({ x: M, y: 2.0, w: 5.4, h: 0.24, fill: p.accent2 }),
-    text({ x: M, y: 2.7, w: CW, h: 2.1, value: token(heading), size: 26, font: f.heading, color: p.ink, bold: true }),
-  ];
-  rows.forEach(([label, value], i) => {
-    const x = colX(i * 4);
-    children.push(
-      box({ x, y: 6.0, w: cardW, h: 7.4, fill: p.surface }),
-      box({ x, y: 6.0, w: cardW, h: 0.22, fill: p.accent }),
-      text({ x: x + 0.8, y: 7.2, w: cardW - 1.6, h: 3.2, value: token(value), size: 34, font: f.heading, color: p.accent, bold: true }),
-      text({ x: x + 0.8, y: 10.6, w: cardW - 1.6, h: 2.2, value: token(label), size: 13, font: f.body, color: p.muted })
-    );
-  });
-  children.push(footer(p));
-  return { background: { fill: p.bg }, children };
-}
-
-function compareSlide([heading, lh, lb, rh, rb], p, f) {
-  const cardW = span(6);
-  const leftX = colX(0);
-  const rightX = colX(6);
-  return {
-    background: { fill: p.bg },
-    children: [
-      box({ x: M, y: 2.0, w: 5.4, h: 0.24, fill: p.accent2 }),
-      text({ x: M, y: 2.7, w: CW, h: 2.1, value: token(heading), size: 30, font: f.heading, color: p.ink, bold: true }),
-      box({ x: leftX, y: 5.6, w: cardW, h: 9.6, fill: p.accent }),
-      box({ x: rightX, y: 5.6, w: cardW, h: 9.6, fill: p.surface }),
-      text({ x: leftX + 0.7, y: 6.2, w: cardW - 1.4, h: 1.8, value: token(lh), size: 18, font: f.heading, color: p.bg, bold: true }),
-      text({ x: leftX + 0.7, y: 8.2, w: cardW - 1.4, h: 6.2, value: token(lb), size: 13, font: f.body, color: p.bg }),
-      text({ x: rightX + 0.7, y: 6.2, w: cardW - 1.4, h: 1.8, value: token(rh), size: 18, font: f.heading, color: p.accent, bold: true }),
-      text({ x: rightX + 0.7, y: 8.2, w: cardW - 1.4, h: 6.2, value: token(rb), size: 13, font: f.body, color: p.ink }),
-      footer(p),
-    ],
-  };
-}
-
-function timelineSlide([heading, t1, d1, t2, d2, t3, d3, t4, d4], p, f) {
-  /* Legacy 4-card row: gap 1.0, card width 6.617. This row is NOT on the
-     uniform grid (span(3) would be 6.467 with the 1.2 gutter), so its track
-     values are kept verbatim for pixel identity; snapping to the grid would
-     change card widths and positions. */
-  const cardW = (CW - 3.0) / 4;
-  const rows = [
-    [t1, d1],
-    [t2, d2],
-    [t3, d3],
-    [t4, d4],
-  ];
-  const children = [
-    box({ x: M, y: 2.0, w: 5.4, h: 0.24, fill: p.accent2 }),
-    text({ x: M, y: 2.7, w: CW, h: 2.1, value: token(heading), size: 30, font: f.heading, color: p.ink, bold: true }),
-    box({ x: M, y: 7.4, w: CW, h: 0.18, fill: p.accent2 }),
-  ];
-  rows.forEach(([title, detail], i) => {
-    const x = M + i * (cardW + 1.0);
-    children.push(
-      box({ x, y: 6.2, w: cardW, h: 7.2, fill: p.surface }),
-      box({ x: x + 0.6, y: 6.9, w: 1.6, h: 1.6, fill: p.accent }),
-      text({ x: x + 0.7, y: 8.9, w: cardW - 1.4, h: 1.6, value: token(title), size: 15, font: f.heading, color: p.accent, bold: true }),
-      text({ x: x + 0.7, y: 10.6, w: cardW - 1.4, h: 2.4, value: token(detail), size: 12, font: f.body, color: p.ink })
-    );
-  });
-  children.push(footer(p));
-  return { background: { fill: p.bg }, children };
-}
-
-function tableSlide([heading, c1, c2, c3, ...cells], p, f) {
-  const rows = Math.max(1, Math.floor(cells.length / 3));
-  /* Legacy table columns: unequal widths (9.4/9.4/8.4) on 0.5 gaps — not
-     expressible on the uniform grid (span(4) would be 9.022 at colX(4i)),
-     so the track values are kept verbatim for pixel identity. The local is
-     named cellX so it cannot shadow the grid's colX(). */
-  const cellX = [M, M + 9.9, M + 19.8];
-  const colW = [9.4, 9.4, 8.4];
-  const top = 5.6;
-  const rowH = Math.min(1.9, (H - top - 1.6) / rows);
-  const children = [
-    box({ x: M, y: 2.0, w: 5.4, h: 0.24, fill: p.accent2 }),
-    text({ x: M, y: 2.7, w: CW, h: 2.1, value: token(heading), size: 30, font: f.heading, color: p.ink, bold: true }),
-    box({ x: M, y: top, w: CW, h: rowH, fill: p.accent }),
-  ];
-  [c1, c2, c3].forEach((name, i) => {
-    children.push(
-      text({ x: cellX[i] + 0.5, y: top + 0.35, w: colW[i] - 1, h: rowH - 0.6, value: token(name), size: 13, font: f.heading, color: p.bg, bold: true })
-    );
-  });
-  for (let r = 0; r < rows; r += 1) {
-    const y = top + rowH * (r + 1);
-    if (r % 2 === 0) children.push(box({ x: M, y, w: CW, h: rowH, fill: p.surface }));
-    for (let c = 0; c < 3; c += 1) {
-      const name = cells[r * 3 + c];
-      if (!name) continue;
-      children.push(
-        text({ x: cellX[c] + 0.5, y: y + 0.3, w: colW[c] - 1, h: rowH - 0.5, value: token(name), size: 12, font: f.body, color: p.ink })
-      );
-    }
-  }
-  children.push(footer(p));
-  return { background: { fill: p.bg }, children };
-}
-
-function quoteSlide([quote, author], p, f) {
-  return {
-    // off-grid: full-bleed panel — slide background, not grid-tracked.
-    background: { fill: p.accent },
-    children: [
-      box({ x: colX(0), y: 5.4, w: 0.32, h: 8.2, fill: p.accent2 }),
-      text({ x: colX(0) + 1.2, y: 5.4, w: span(12) - 2.4, h: 6.4, value: "“" + token(quote) + "”", size: 32, font: f.heading, color: p.bg, italic: true }),
-      text({ x: colX(0) + 1.2, y: 12.2, w: span(12) - 2.4, h: 1.6, value: token(author), size: 14, font: f.body, color: p.bg }),
-      box({ x: 0, y: H - 0.75, w: W, h: 0.75, fill: p.accent2 }),
-    ],
-  };
-}
-
-function titleSlide([title, subtitle, date], p, f) {
-  return {
-    background: { fill: p.accent },
-    children: [
-      box({ x: M, y: 5.9, w: 0.32, h: 5.6, fill: p.accent2 }),
-      text({ x: M + 1.1, y: 5.7, w: CW - 1.1, h: 4.6, value: token(title), size: 40, font: f.heading, color: p.bg, bold: true }),
-      text({ x: M + 1.1, y: 10.6, w: CW - 1.1, h: 1.8, value: token(subtitle), size: 18, font: f.body, color: p.bg }),
-      text({ x: M + 1.1, y: 12.9, w: CW - 1.1, h: 1.2, value: token(date), size: 12, font: f.body, color: p.bg }),
-      box({ x: 0, y: H - 0.75, w: W, h: 0.75, fill: p.accent2 }),
-    ],
-  };
-}
-
-function sectionSlide([title, subtitle], p, f) {
-  return {
-    background: { fill: p.ink },
-    children: [
-      box({ x: M, y: 8.4, w: 3.2, h: 0.22, fill: p.accent2 }),
-      text({ x: M, y: 9.0, w: CW, h: 3.4, value: token(title), size: 34, font: f.heading, color: p.bg, bold: true }),
-      text({ x: M, y: 12.4, w: CW, h: 1.6, value: token(subtitle), size: 15, font: f.body, color: p.bg }),
-      box({ x: 0, y: H - 0.75, w: W, h: 0.75, fill: p.accent2 }),
-    ],
-  };
-}
-
-function closingSlide([title, subtitle, contact], p, f) {
-  return {
-    background: { fill: p.ink },
-    children: [
-      box({ x: M, y: 6.2, w: 3.2, h: 0.22, fill: p.accent2 }),
-      text({ x: M, y: 6.9, w: CW, h: 3.6, value: token(title), size: 36, font: f.heading, color: p.bg, bold: true }),
-      text({ x: M, y: 10.8, w: CW, h: 1.8, value: token(subtitle), size: 16, font: f.body, color: p.bg }),
-      text({ x: M, y: 13.0, w: CW, h: 1.4, value: token(contact), size: 12, font: f.body, color: p.bg }),
-      box({ x: 0, y: H - 0.75, w: W, h: 0.75, fill: p.accent2 }),
-    ],
-  };
-}
-
-    const names = {
-      quote:["quote","author"], title:["title","subtitle","date"], section:["section_title","section_note"], closing:["title","subtitle","contact"],
-      bullets: ["heading", "b1", "b2", "b3"],
-      twoCol: ["heading", "left_head", "left_body", "right_head", "right_body"],
-      compare: ["heading", "left_head", "left_body", "right_head", "right_body"],
-      stats: ["heading", "s1_label", "s1_value", "s2_label", "s2_value", "s3_label", "s3_value"],
-      timeline: ["heading", "t1", "t1_detail", "t2", "t2_detail", "t3", "t3_detail", "t4", "t4_detail"],
-    };
-    if (kind === "table") {
-      const rows = Math.max(1, ...Object.keys(fields).filter((k)=>/^r\d+c[123]$/.test(k)).map((k)=>Number(k.match(/^r(\d+)/)[1])));
-      names.table = ["heading", "col1", "col2", "col3", ...Array.from({length:rows},(_,r)=>[1,2,3].map((c)=>`r${r+1}c${c}`)).flat()];
-    }
-    const kinds = { quote:quoteSlide, title:titleSlide, section:sectionSlide, closing:closingSlide, bullets:bulletsSlide, twoCol:twoColSlide, stats:statsSlide, compare:compareSlide, timeline:timelineSlide, table:tableSlide };
-    return kinds[kind](names[kind],p,f).children.join("");
-  }
-
-  function pptDeckPreviewHtml(pptx, limit) {
-    const entry = typeof pptTemplateEntry === "function" ? pptTemplateEntry(pptx && pptx.template) : null;
-    const c = (entry && entry.colors) ||
-      { bg: "FFFFFF", ink: "101828", muted: "667085", accent: "0F2A4A", accent2: "3B82F6", surface: "EEF2F7" };
-    const f = (entry && entry.fonts) || { heading: "Georgia", body: "Arial" };
-    const kinds = entry && Array.isArray(entry.slides) ? entry.slides : [];
-    const plan = pptx && pptx.plan && Array.isArray(pptx.plan.slides)
-      ? pptx.plan.slides.slice().sort((a, b) => Number(a.index) - Number(b.index))
-      : [];
-    const pt = (size) => `font-size:max(6px,${((Number(size) || 14) * 100 / 960).toFixed(3)}cqw)`;
-    const v = (x) => esc(x == null ? "" : String(x));
-    const has = (x) => x != null && String(x).trim() !== "";
-    const base = pptDeckIndexBase(plan);
-    const rendered = plan
-      .map((slide, i) => {
-        const fields = (slide && slide.fields && typeof slide.fields === "object") ? slide.fields : {};
-        const given = Number(slide && slide.index);
-        /* the kind comes from where the slide sits in the template, with the
-           deck's own numbering taken into account; a slide numbered past the
-           end of the template falls back to its position in the deck */
-        let index = Number.isFinite(given) ? given - base : i;
-        if (!(index >= 0 && index < kinds.length)) index = i < kinds.length ? i : kinds.length - 1;
-        const kind = (kinds[index] && kinds[index].kind) || (index === 0 ? "title" : "bullets");
-        const dark = kind === "statement" || kind === "qa" || kind === "title" || kind === "section" || kind === "quote" || kind === "closing";
-        const bg = dark ? (kind === "statement" || kind === "section" || kind === "closing" ? c.ink : c.accent) : c.bg;
-        const ink = dark ? c.bg : c.ink;
-        const soft = dark ? c.bg : c.muted;
-        const bar = `<div class="ps-accent" style="background:#${c.accent2}"></div>`;
-        let body = "";
-
-        if (["title", "section", "quote", "closing", "bullets", "twoCol", "stats", "compare", "timeline", "table"].includes(kind)) {
-          body = pptContentKindPreviewHtml(kind, fields, c, f);
-        } else if (["statement", "heroNumber", "agenda", "qa", "matrix2x2", "pyramid", "flow", "barChart", "splitCallout", "gallery"].includes(kind)) {
-          body = pptNewKindPreviewHtml(kind, fields, c, f, kinds[index] && kinds[index].fields);
-
-        }
-
-        /* The kind says how to lay a slide out; the words are whatever the
-           model wrote. When the kind's own keys are not the ones the model
-           used, the layout above comes out empty - so the slide is drawn
-           from the content it really carries instead of showing nothing. */
-        if (!pptRenderedText(body)) body = pptSlideFromFields(fields, bar, {
-          ink, soft, heading: f.heading, body: f.body, pt,
-        });
-
-        return (
-          `<div class="ps-slide" data-ps="${i + 1}" style="background:#${bg};font-family:${v(f.body)};${["statement", "heroNumber", "agenda", "qa", "matrix2x2", "pyramid", "flow", "barChart", "splitCallout", "gallery", "title", "section", "closing", "bullets", "twoCol", "stats", "compare", "timeline", "table"].includes(kind) ? "padding:0;display:block" : ""}">` +
-          body +
-          `</div>`
-        );
-      });
-
-    /* A sheet nothing was written on — or one whose fields do not match the
-       slide kind, so no text lands — would look like a broken preview. The
-       shortened card therefore leads with a slide that really shows text;
-       the full preview keeps every slide, blank ones included. */
-    const hasText = (html) => pptRenderedText(html) !== "";
-    const withText = rendered.filter(hasText);
-    const shown = typeof limit === "number" && limit > 0
-      ? (withText.length ? withText : rendered).slice(0, limit)
-      : rendered;
-
-    return shown.join("");
-  }
-
-  function pptxPreviewHtml(pptx, limit) {
-    /* a filled template renders from its plan; only the legacy
-       code-built deck uses the designer JSON below */
-    if (pptx && pptx.plan) return pptDeckPreviewHtml(pptx, limit);
-    const slides = pptx && Array.isArray(pptx.slides) ? pptx.slides : [];
-    const design = normalizePptxDesign((pptx && pptx.design) || {});
-    const has = (v) => v != null && String(v).trim() !== "";
-    const val = (v) => esc(v == null ? "" : String(v));
-    /* one point on the sheet: the sheet is 13.333in = 960pt wide and its
-       width is 100 container units, so pt -> cqw is a fixed ratio */
-    const pt = (size) => `font-size:max(6px,${((Number(size) || 14) * 100 / 960).toFixed(3)}cqw)`;
-    const lines = (v) =>
-      String(v == null ? "" : v)
-        .split(/\r?\n/)
-        .map((line) => `<div class="ps-line">${line.trim() ? val(line) : "<br>"}</div>`)
-        .join("");
-    const shown = typeof limit === "number" && limit > 0 ? slides.slice(0, limit) : slides;
-    return shown
-      .map((slide, i) => {
-        const s = slide && typeof slide === "object" ? slide : {};
-        /* layout slides carry placeholder values: show the most meaningful
-           one as the title and the rest as body lines */
-        const shownTitle = has(s.title) ? s.title
-          : has(s.quote) ? s.quote
-          : has(s.caption) ? s.caption
-          : has(s.subtitle) ? s.subtitle
-          : has(s.leftHead) ? s.leftHead
-          : s.layout ? String(s.layout)
-          : "Slide " + (i + 1);
-        const shownBody = has(s.body) ? s.body
-          : Object.keys(s).filter((k) => k !== "layout" && k !== "title" && has(s[k])).map((k) => s[k]).join("\n");
-        const bg = /^[\da-f]{6}$/i.test(String(design.background || "")) ? design.background : "F7F7F5";
-        const tc = /^[\da-f]{6}$/i.test(String(design.titleColor || "")) ? design.titleColor : "1A1A2E";
-        const bc = /^[\da-f]{6}$/i.test(String(design.textColor || "")) ? design.textColor : "333333";
-        const ac = /^[\da-f]{6}$/i.test(String(design.accent || "")) ? design.accent : "E94560";
-        return (
-          `<div class="ps-slide" data-ps="${i + 1}" style="background:#${bg}${design.fontBody ? ";font-family:" + val(design.fontBody) : ""}">` +
-          `<div class="ps-title" style="color:#${tc}${design.fontTitle ? ";font-family:" + val(design.fontTitle) : ""};${pt(s.titleSize || design.titleSize || 28)}">${val(shownTitle)}</div>` +
-          `<div class="ps-accent" style="background:#${ac}"></div>` +
-          (has(shownBody) ? `<div class="ps-body" style="color:#${bc};${pt(s.bodySize || design.bodySize || 15)}">${lines(shownBody)}</div>` : "") +
-          (design.footer ? `<div class="ps-foot">${val(design.footer)}</div>` : "") +
-          `</div>`
-        );
-      })
-      .join("");
-  }
-
-  function pptxReadySummary(m) {
-    const written = m && m.pptx ? String(m.pptx.summary || "").trim() : "";
-    if (written) return written;
-    const deck = m && m.pptx;
-    if (deck && deck.plan && Array.isArray(deck.plan.slides)) {
-      const ordered = deck.plan.slides.slice().sort((a, b) => Number(a.index) - Number(b.index));
-      const names = ordered
-        .map((slide) => String((slide.fields && (slide.fields.heading || slide.fields.section_title || slide.fields.title)) || "").trim())
-        .filter(Boolean);
-      if (!ordered.length) return "The slide deck has been created and is ready to download.";
-      const what = typeof pptTemplateName === "function" ? pptTemplateName(deck.template) : "deck";
-      return "A " + ordered.length + "-slide " + what + (names.length ? " covering " + names.slice(0, 4).join(", ") : "") + ".";
-    }
-    const slides = (m && m.pptx && Array.isArray(m.pptx.slides)) ? m.pptx.slides : [];
-    const titles = slides.map((s) => String(s && s.title || "").trim()).filter(Boolean);
-    if (!slides.length) return "The slide deck has been created and is ready to download.";
-    const head = "A " + slides.length + "-slide deck" + (titles.length ? " covering " + titles.slice(0, 4).join(", ") : "");
-    return head + ".";
-  }
-
-  /* the card under the answer: file badge, name, slide preview, buttons */
-  function pptxCardHtml(m) {
-    const pptx = m && m.pptx;
-    if (!pptx || !pptx.filename) return "";
-    const slides = Array.isArray(pptx.slides) ? pptx.slides : [];
-    const count = pptx.plan && Array.isArray(pptx.plan.slides) ? pptx.plan.slides.length : slides.length;
-    const kb = Number(pptx.size) > 0 ? Math.max(1, Math.round(Number(pptx.size) / 1024)) + " KB" : "";
-    return (
-      `<figure class="doc-card pptx-card" data-pptx-card="${esc(m.id || "")}">` +
-      `<figcaption class="doc-head">` +
-      `<span class="doc-badge">${icon("i-file", "ic sm")}</span>` +
-      `<span class="doc-id"><b>${esc(pptx.filename)}</b>` +
-      `<small>PowerPoint deck · ${count} slide${count === 1 ? "" : "s"}${kb ? " &middot; " + kb : ""}</small>` +
-      (pptx.previewOnly ? `<small>Preview only — no file could be built on this device</small>` : "") +
-      `</span>` +
-      `<span class="grow"></span>` +
-      `<button type="button" class="btn ghost" data-pptx-open>Preview</button>` +
-      (pptx.previewOnly ? "" : `<button type="button" class="btn" data-pptx-dl>Download</button>`) +
-      `</figcaption>` +
-      `<div class="doc-sheet pptx-sheet-preview" data-pptx-open title="Click to see the whole deck">` +
-      pptxCardPreviewHtml(pptx, 1) +
-      (count > 1 ? `<div class="ps-more">+ ${count - 1} more slide${count === 2 ? "" : "s"}</div>` : "") +
-      `</div>` +
-      `</figure>` +
-      pptxNoteHtml(m)
-    );
-  }
-
-  /* The note under the card repeats what the deck holds, or what the model
-     wrote after the block. When the reply above already ends with those very
-     words, printing them again is just noise — so it is left out. */
-  function pptxNoteHtml(m) {
-    const note = String(pptxReadySummary(m) || "").trim();
-    if (!note) return "";
-    const said = String((m && m.content) || "").replace(/\s+/g, " ").trim();
-    if (said === note || (said.length > note.length && said.slice(-note.length) === note)) return "";
-    return `<p class="body doc-after-summary" data-pptx-summary>${esc(note)}</p>`;
-  }
-
-  /* ---------------------------------------------------------
-     the PowerPoint block: a template id plus the content for
-     every slide of that template
-     --------------------------------------------------------- */
-
-  /* a name a filesystem accepts, always ending in .pptx */
-  function pptxFilename(raw, fallback) {
-    let n = String(raw == null ? "" : raw).trim().replace(/[\\/:*?"<>|]+/g, "-").replace(/\s+/g, "-");
-    /* never let a name walk out of the download folder */
-    while (/^\./.test(n)) n = n.slice(1);
-    n = n.replace(/^[-]+/, "");
-    if (!n) n = String(fallback || "presentation") + ".pptx";
-
-    if (!/\.pptx$/i.test(n)) n += ".pptx";
-    return n.slice(0, 80);
-  }
-
-  const PPT_FENCE_RE =
-    /(?:```[ \t]*(?:pptx|ppt|powerpoint|slides?|deck|presentation)\b|(?:^|\n)[ \t]*(?:pptx|powerpoint|slides?|deck)[ \t]*(?:\r?\n[ \t]*)?(?=[{\[]))/i;
-
-  /* field names that only ever belong to a slide: a block whose slides carry
-     them is a deck, even when the model forgot to name a template */
-  const PPT_SLIDE_FIELD_RE =
-    /^(title|heading|subtitle|body|quote|caption|section_title|section_note|left_head|left_body|right_head|right_body|col[1-3]|b\d+|s\d+_(?:label|value)|t\d+(?:_detail)?|r\d+c\d+|layout|notes|image|bullets?|points?|content|text)$/i;
-
-  function pptLooksLikeSlide(slide) {
-    if (!slide || typeof slide !== "object") return false;
-    if (slide.fields && typeof slide.fields === "object") return Object.keys(slide.fields).length > 0;
-    return Object.keys(slide).some((k) => PPT_SLIDE_FIELD_RE.test(k));
-  }
-
-  /* Is this JSON a deck? `mode` is "deck" when the block was written inside a
-     deck fence (```pptx and friends): there, slides alone are enough, because
-     the model has already said what it is writing. Inside any other fence the
-     block has to look unmistakably like a file before it is taken. */
-  function isPptOpPayload(o, mode) {
-    if (!o || typeof o !== "object" || Array.isArray(o)) return false;
-    const named = typeof o.template === "string" || typeof o.kind === "string" || typeof o.deck === "string";
-    const slides = pptSlidesArray(o.slides);
-    if (!slides.length) return false;
-    /* at least one slide has to carry real content, otherwise the block is
-       prose and must be left alone */
-    if (!slides.some((slide) => {
-      if (!slide || typeof slide !== "object") return false;
-      if (slide.fields && typeof slide.fields === "object") return Object.keys(slide.fields).length > 0;
-      return Object.keys(slide).filter((k) => k !== "index" && k !== "kind").length > 0;
-    })) return false;
-    if (named) return true;
-    const fileish = typeof o.filename === "string" || typeof o.file === "string" ||
-      typeof o.name === "string" || typeof o.title === "string";
-    const slideish = slides.some(pptLooksLikeSlide);
-    if (mode === "deck") return fileish || slideish;
-    return fileish && slideish;
-  }
-
-  /* slides may arrive as an array (normal), as an object keyed by number, or
-     as a single slide object — normalise all three before anything reads it */
-  function pptSlidesArray(raw) {
-    if (Array.isArray(raw)) return raw.filter((s) => s && typeof s === "object");
-    if (raw && typeof raw === "object") {
-      const values = Object.values(raw).filter((s) => s && typeof s === "object");
-      return values.length ? values : [raw];
-    }
-    return [];
-  }
-
-  function parsePptOpsBody(body) {
-    const raw = String(body == null ? "" : body).trim();
-    if (!raw) return [];
-    let value = null;
-    try {
-      value = JSON.parse(raw);
-    } catch {
-      const found = raw.match(/\[[\s\S]*\]|\{[\s\S]*\}/);
-      if (!found) return [];
-      try {
-        value = JSON.parse(found[0]);
-      } catch {
-        return [];
-      }
-    }
-    return (Array.isArray(value) ? value : [value]).filter((o) => o && typeof o === "object");
-  }
-
-  /* A deck the model never finished writing: keep every slide that is whole
-     and drop the half-written line at the end, so a cut-off stream still
-     produces the deck instead of a wall of JSON. */
-  function pptSalvageTruncated(body) {
-    const raw = String(body == null ? "" : body);
-    if (!raw.trim()) return raw;
-    try {
-      JSON.parse(raw);
-      return raw;
-    } catch {}
-    const start = raw.search(/[{[]/);
-    if (start < 0) return raw;
-    /* walk the JSON and remember where the last complete value ended; quotes
-       are skipped so braces inside text do not confuse the walk */
-    let depth = 0;
-    let inString = false;
-    let escaped = false;
-    let lastWhole = -1;
-    for (let i = start; i < raw.length; i += 1) {
-      const ch = raw[i];
-      if (inString) {
-        if (escaped) escaped = false;
-        else if (ch === "\\") escaped = true;
-        else if (ch === '"') inString = false;
-        continue;
-      }
-      if (ch === '"') { inString = true; continue; }
-      if (ch === "{" || ch === "[") depth += 1;
-      else if (ch === "}" || ch === "]") {
-        depth -= 1;
-        lastWhole = i;
-        if (depth <= 0) break;
-      }
-    }
-    if (lastWhole < 0) return raw;
-    const cut = raw.slice(0, lastWhole + 1);
-    /* close what is still open — the slides array, the deck object, maybe a
-       half-written string — and keep the first closing that parses */
-    for (const tail of ["", "]", "]}", '"]}', "}", '"}', "\"]}"]) {
-      try {
-        JSON.parse(cut + tail);
-        return cut + tail;
-      } catch {}
-    }
-    return raw;
-  }
-
-  function extractPptOps(text) {
-    const out = [];
-    const original = String(text == null ? "" : text);
-    let s = original;
-
-    /* the documented form: ```pptx ... ``` — inside a deck fence the slides
-       themselves are enough, a model that leaves out the template name still
-       gets its deck instead of its JSON printed on the screen */
-    s = s.replace(/```[ \t]*(?:pptx|ppt|powerpoint|slides?|deck|presentation)[ \t]*\r?\n?([\s\S]*?)```/gi, (m, body) => {
-      const ops = parsePptOpsBody(body).filter((o) => isPptOpPayload(o, "deck"));
-      if (!ops.length) return m; // prose, not a tool call -> leave the block alone
-      ops.forEach((o) => out.push(o));
-      return "";
-    });
-
-    /* a model that labels the fence ```json by accident */
-    s = s.replace(/```[^\r\n]*\r?\n([\s\S]*?)```/gi, (m, body) => {
-      const ops = parsePptOpsBody(body).filter((o) => isPptOpPayload(o));
-      if (!ops.length) return m;
-      ops.forEach((o) => out.push(o));
-      return "";
-    });
-
-    /* no fence at all: the marker alone on a line, then the JSON */
-    for (;;) {
-      const plain = /(?:^|\n)[ \t]*(?:pptx|slides|deck)[ \t]*(?:\r?\n[ \t]*)?(?=[{\[])/gi.exec(s);
-      if (!plain) break;
-      const start = plain.index + plain[0].length;
-      let end = typeof findJsonValueEnd === "function" ? findJsonValueEnd(s, start) : -1;
-      if (end < 0) end = s.length;
-      const ops = parsePptOpsBody(s.slice(start, end)).filter((o) => isPptOpPayload(o, "deck"));
-      if (!ops.length) break;
-      ops.forEach((o) => out.push(o));
-      s = s.slice(0, plain.index) + "\n" + s.slice(end);
-    }
-
-    /* A deck fence that never got closed: the reply was cut off, or the model
-       simply never wrote the last line. The slides that did arrive become the
-       deck, and the block is never printed as JSON on the screen. */
-    for (let guard = 0; guard < 20; guard += 1) {
-      const openFence = /```[ \t]*(?:pptx|ppt|powerpoint|slides?|deck|presentation)[ \t]*\r?\n?([\s\S]*)$/i.exec(s);
-      if (!openFence) break;
-      /* only what belongs to that block: a second fence means it ended there */
-      let body = openFence[1];
-      const nextFence = body.indexOf("```");
-      const closed = nextFence >= 0;
-      if (closed) body = body.slice(0, nextFence);
-      const ops = parsePptOpsBody(pptSalvageTruncated(body)).filter((o) => isPptOpPayload(o, "deck"));
-      /* A closed block that holds no deck is ordinary writing that happens
-         to carry a deck-ish label: it belongs to the reply and must stay.
-         An open one that is not a deck either is left alone as well - only
-         a block that really is a deck, finished or cut off, is taken out. */
-      if (!ops.length && closed) break;
-      ops.forEach((o) => out.push(o));
-      /* a half-written deck is not shown to the user either way: the words
-         before it stay, the JSON goes */
-      const consumed = openFence[0].length - (openFence[1].length - body.length);
-      s = (s.slice(0, openFence.index) + s.slice(openFence.index + consumed)).replace(/\s+$/, "");
-    }
-
-    /* what the model wrote after the block is the note on the card, the same
-       way the document and PDF tools read theirs */
-    let summary = "";
-    const fenceRe = /```[ \t]*(?:pptx|ppt|powerpoint|slides?|deck|presentation)[ \t]*\r?\n?[\s\S]*?```/gi;
-    let hit = null;
-    let found;
-    while ((found = fenceRe.exec(original)) !== null) hit = found;
-    if (hit) summary = original.slice(hit.index + hit[0].length).replace(/```[\s\S]*$/g, " ").replace(/\s+/g, " ").trim();
-    /* A model that was nudged to continue can leave a second block behind
-       the first one: what follows is then machine data again, not the note
-       it meant to write. Only real prose is kept as the card's note. */
-    if (summary && (/"(?:slides|template|kind|deck|fields)"\s*:/.test(summary) ||
-        /^\s*(?:pptx|ppt|powerpoint|slides?|deck|presentation)\b[\s\S]*$/i.test(summary))) {
-      summary = "";
-    }
-
-    return { ops: out, clean: s, summary };
-  }
-
   /* the message node is never rebuilt after the answer finishes, so the
      card is put into the live node once the file exists */
   function refreshDocCard(m, node) {
@@ -7496,21 +6332,18 @@ function closingSlide([title, subtitle, contact], p, f) {
     if (old) old.remove();
     const oldPdf = host.querySelector("[data-pdf-card]");
     if (oldPdf) oldPdf.remove();
-    const oldPptx = host.querySelector("[data-pptx-card]");
-    if (oldPptx) oldPptx.remove();
     host.querySelectorAll("[data-doc-summary]").forEach((el) => el.remove());
     host.querySelectorAll("[data-pdf-summary]").forEach((el) => el.remove());
-    host.querySelectorAll("[data-pptx-summary]").forEach((el) => el.remove());
     /* every file this answer carries gets its card, in the same order the
-       thread renders them: a reply that built a document and a deck shows
+       thread renders them: a reply that built a document and a PDF shows
        both, not just the first one */
-    const html = [docCardHtml(m), pdfCardHtml(m), pptxCardHtml(m)].filter(Boolean).join("");
+    const html = [docCardHtml(m), pdfCardHtml(m)].filter(Boolean).join("");
     if (html) {
       const body = host.querySelector(".body");
       if (body) body.insertAdjacentHTML("afterend", html);
     }
     /* the row under the message was built before the file existed: give it
-       the Download button now, so all three kinds behave the same */
+       the Download button now, so both kinds behave the same */
     refreshActionRow(m, host);
   }
 
@@ -7533,15 +6366,8 @@ function closingSlide([title, subtitle, contact], p, f) {
         break;
       }
     }
-    /* a PowerPoint block is hidden the same way: only the plan before it stays */
-    let pptFenceIndex = -1;
-    if (typeof PPT_FENCE_RE !== "undefined") {
-      const pptFence = PPT_FENCE_RE.exec(s);
-      if (pptFence) pptFenceIndex = pptFence.index;
-    }
     const candidates = [fence && fence.index, plain && plain.index]
       .concat(genericFenceIndex >= 0 ? [genericFenceIndex] : [])
-      .concat(pptFenceIndex >= 0 ? [pptFenceIndex] : [])
       .filter((v) => typeof v === "number");
     const index = candidates.length ? Math.min.apply(null, candidates) : -1;
     if (index < 0) return s.trim();
@@ -7586,21 +6412,6 @@ function closingSlide([title, subtitle, contact], p, f) {
     return s.length > 650 ? s.slice(0, 647).replace(/\s+\S*$/, "") + "..." : s;
   }
 
-  /* the model answered with nothing but the pptx block: say what was built */
-  function derivePptPlan(op) {
-    if (!op || typeof op !== "object") return "";
-    const key = pptTemplateKey(op.template || op.kind || op.deck || "pitch-deck");
-    const entry = pptTemplateEntry(key);
-    const slides = pptSlidesArray(op.slides);
-    const first = slides[0] || null;
-    const source = first && first.fields && typeof first.fields === "object" ? first.fields : first || {};
-    const title = String(source.title || source.heading || source.section_title || "").trim();
-    const lines = [`Deck: ${entry && entry.name ? entry.name : key}`];
-    if (title) lines.push(`Opens with: ${title}`);
-    lines.push(`${slides.length} slide${slides.length === 1 ? "" : "s"}, filled from the ${entry && entry.name ? entry.name : key} template.`);
-    return lines.join("\n");
-  }
-
   function deriveDocumentPlan(op) {
     if (!op || typeof op !== "object") return "";
     const data = op.data && typeof op.data === "object" ? op.data : op;
@@ -7640,11 +6451,9 @@ function closingSlide([title, subtitle, contact], p, f) {
     if (!m) return;
     const host = node || $("#threadInner").querySelector('[data-id="' + m.id + '"]');
     if (host) {
-      // Remove any accidental Word or deck skeleton from the same live message.
+      // Remove any accidental Word skeleton from the same live message.
       host.querySelectorAll("[data-doc-card]").forEach((el) => el.remove());
-      host.querySelectorAll("[data-pptx-card]").forEach((el) => el.remove());
       host.querySelectorAll("[data-doc-summary]").forEach((el) => el.remove());
-      host.querySelectorAll("[data-pptx-summary]").forEach((el) => el.remove());
       const body = host.querySelector(".body");
       if (body && !host.querySelector("[data-pdf-card]")) body.insertAdjacentHTML("afterend",
         `<figure class="doc-card is-skeleton" data-pdf-card="" aria-busy="true" aria-label="Creating your PDF">` +
@@ -7657,48 +6466,13 @@ function closingSlide([title, subtitle, contact], p, f) {
   }
 
   /* show the skeleton (once) and move the system indicator to "creating" */
-  function showPptxCreating(m, node, chat) {
-    if (!m) return;
-    const host = node || $("#threadInner").querySelector('[data-id="' + m.id + '"]');
-    if (host) {
-      // remove any Word or PDF skeleton the same live message picked up
-      host.querySelectorAll("[data-doc-card]").forEach((el) => el.remove());
-      host.querySelectorAll("[data-pdf-card]").forEach((el) => el.remove());
-      host.querySelectorAll("[data-doc-summary]").forEach((el) => el.remove());
-      host.querySelectorAll("[data-pdf-summary]").forEach((el) => el.remove());
-      host.querySelectorAll("[data-pptx-summary]").forEach((el) => el.remove());
-      const body = host.querySelector(".body");
-      if (body && !host.querySelector("[data-pptx-card]")) {
-        body.insertAdjacentHTML(
-          "afterend",
-          `<figure class="doc-card pptx-card is-skeleton" data-pptx-card="" aria-busy="true" aria-label="Creating your presentation">` +
-          `<figcaption class="doc-head"><span class="doc-badge">${icon("i-file", "ic sm")}</span>` +
-          `<span class="doc-id"><b class="sk-line" style="width:170px"></b><small>Creating your presentation…</small></span><span class="grow"></span></figcaption>` +
-          `<div class="doc-sheet pptx-sheet-preview">` +
-          `<span class="sk-block" style="width:58%;height:16px"></span><span class="sk-block" style="width:34%;height:11px"></span>` +
-          `<span class="sk-block" style="width:100%;height:96px;margin-top:12px"></span>` +
-          `<span class="sk-block" style="width:100%;height:52px;margin-top:10px"></span>` +
-          `</div></figure>`
-        );
-      }
-    }
-    const steps = m.steps || [];
-    const last = steps[steps.length - 1];
-    if (!last || last.kind !== "pptx") {
-      setStatusFor(chat || activeChat(), "pptx", "Filling the slide deck template with your content.");
-    }
-  }
-
-  /* show the skeleton (once) and move the system indicator to "creating" */
   function showDocCreating(m, node, chat) {
     if (!m) return;
     const host = node || $("#threadInner").querySelector('[data-id="' + m.id + '"]');
     if (host) {
-      // remove a PDF or deck skeleton the same live message picked up first
+      // remove a PDF skeleton the same live message picked up first
       host.querySelectorAll("[data-pdf-card]").forEach((el) => el.remove());
-      host.querySelectorAll("[data-pptx-card]").forEach((el) => el.remove());
       host.querySelectorAll("[data-pdf-summary]").forEach((el) => el.remove());
-      host.querySelectorAll("[data-pptx-summary]").forEach((el) => el.remove());
       host.querySelectorAll("[data-doc-summary]").forEach((el) => el.remove());
     }
     if (host && !host.querySelector("[data-doc-card]")) {
@@ -7809,403 +6583,6 @@ function closingSlide([title, subtitle, contact], p, f) {
     }
   }
 
-  /* one pptx call -> the chosen template, filled on this device.
-     Nothing downloads here: the file waits on the card until the user
-     presses Download. */
-  /* ---------------------------------------------------------
-     loading the PowerPoint filler
-     js/ppt.js is a separate module, so the deck tool stays out of
-     the app bundle. A server started before the file existed, or a
-     service worker holding an old entry, can refuse the first
-     request: it is retried with a cache-buster and then from the
-     site root. Nothing here guesses a different library — the same
-     pinned module is simply asked for again.
-     --------------------------------------------------------- */
-  async function loadPptFiller() {
-    const fresh = "?v=" + Date.now();
-    const attempts = ["./js/ppt.js", "./js/ppt.js" + fresh, "/js/ppt.js", "/js/ppt.js" + fresh];
-    let last = null;
-    for (const specifier of attempts) {
-      try {
-        const mod = await import(specifier);
-        if (mod && typeof mod.fillPptTemplate === "function") return { fillPptTemplate: mod.fillPptTemplate, warning: "" };
-        last = new Error("js/ppt.js did not export fillPptTemplate");
-      } catch (error) {
-        last = error;
-      }
-    }
-    return {
-      fillPptTemplate: null,
-      warning:
-        "the PowerPoint tool module (js/ppt.js) could not be loaded — restart the app server and reload the page (" +
-        ((last && last.message) || "unknown error") +
-        ")",
-    };
-  }
-
-  /* Last resort: the app's own deck generator. It cannot use the chosen
-     template, but it still hands the user a real .pptx, which is better
-     than failing a request they already made. The reason travels in the
-     warnings so the status line can say what happened. */
-  async function buildPptxInCode(op, key, slides, reason) {
-    const { generatePptx } = await import("./pptx.js");
-    const titleKeys = ["title", "heading", "section_title", "quote"];
-    const skip = new Set(titleKeys.concat(["author", "date", "subtitle", "contact", "left_head", "right_head", "col1", "col2", "col3"]));
-    const mapped = slides
-      .map((slide) => {
-        const fields = (slide && slide.fields) || {};
-        const title = titleKeys.map((k) => fields[k]).find((v) => v != null && String(v).trim() !== "") || "";
-        const body = Object.keys(fields)
-          .filter((k) => !skip.has(k))
-          .map((k) => String(fields[k]))
-          .filter((v) => String(v).trim())
-          .join("\n");
-        return { title: String(title), body };
-      })
-      .filter((slide) => slide.title || slide.body);
-    if (!mapped.length) throw new Error("the deck carried no slide content to fill");
-    const built = await generatePptx({ slides: mapped, design: {} });
-    const blob = built && built.blob;
-    if (!blob || !blob.size) throw new Error("the deck generator returned no file");
-    const warnings = [reason ? "built without the " + key + " template: " + reason : "built without a template"];
-    warnings.forEach((warning) => console.warn("[ppt]", warning));
-    return {
-      template: key,
-      filename: pptxFilename(op && op.filename, key),
-      plan: { template: PPT_TEMPLATES[key] || key + ".pptx", slides },
-      slideCount: mapped.length,
-      size: blob.size,
-      blob,
-      warnings,
-      fromTemplate: false,
-    };
-  }
-
-  /* The block -> { key, file, slides } step, shared by the builder and by the
-     code that draws the deck when no file could be assembled, so both agree
-     on what the model asked for. */
-  function pptBuildPlan(op) {
-    /* slides may arrive as an array, or as an object keyed by number;
-       pptSlidesArray accepts both, and the deck builder must accept what
-       the detector already recognised */
-    const raw = pptSlidesArray(op && op.slides);
-    const key = pptTemplateKey((op && op.template) || (op && op.kind) || (op && op.deck) || "pitch-deck");
-    const file = PPT_TEMPLATES[key] || key + ".pptx";
-    /* accept {index, fields} and a flat {index, ...values} shape, so a model
-       that forgets the "fields" wrapper still produces a deck */
-    const slides = pptSlidesArray(raw)
-      .map((entry, position) => {
-        if (!entry || typeof entry !== "object") return null;
-        /* a model that forgets "index" still gets a deck: slides in the order
-           they were written */
-        const given = Number(entry.index);
-        const index = Number.isInteger(given) && given >= 0 ? given : position;
-        const source = entry.fields && typeof entry.fields === "object" && !Array.isArray(entry.fields)
-          ? entry.fields
-          : entry;
-        const fields = {};
-        Object.keys(source).forEach((name) => {
-          if (name === "index" || name === "fields") return;
-          const value = source[name];
-          if (value == null) return;
-          fields[name] = Array.isArray(value) ? value.join("\n") : String(value);
-        });
-        return Object.keys(fields).length ? { index, fields } : null;
-      })
-      .filter(Boolean);
-    return { key, file, slides };
-  }
-
-  async function buildPptx(op) {
-    const { key, file, slides } = pptBuildPlan(op);
-    if (!slides.length) throw new Error("the deck carried no slide content to fill");
-
-    const { fillPptTemplate, warning } = await loadPptFiller();
-    if (!fillPptTemplate) return buildPptxInCode(op, key, slides, warning);
-
-    let result;
-    try {
-      result = await fillPptTemplate({ template: file, slides });
-    } catch (error) {
-      /* the template itself refused: the deck is still built, just not
-         from the design the model picked */
-      return buildPptxInCode(op, key, slides, (error && error.message) || String(error));
-    }
-    (result.warnings || []).forEach((warning) => console.warn("[ppt]", warning));
-
-    return {
-      template: key,
-      filename: pptxFilename(op && op.filename, key),
-      plan: { template: file, slides },
-      slideCount: slides.length,
-      size: result.blob.size,
-      blob: result.blob,
-      warnings: result.warnings || [],
-      fromTemplate: true,
-    };
-  }
-
-  async function runPptxOps(ops, chat, assistant, modelSummary) {
-    let built = null;
-    for (const op of ops) {
-      try {
-        const pptx = await buildPptx(op);
-        built = pptx;
-        if (assistant) {
-          assistant.pptx = {
-            template: pptx.template || "",
-            filename: pptx.filename,
-            /* the finished file is kept so Download works even when the
-               template or the tool module is gone by then */
-            blob: pptx.blob || null,
-            /* and it is written to the device, so it is still there after
-               a reload, when the file can no longer be rebuilt */
-            fileKey: pptx.blob ? "pptx:" + assistant.id : "",
-            fromTemplate: pptx.fromTemplate !== false,
-            plan: pptx.plan || null,
-            slideCount: pptx.slideCount || (Array.isArray(pptx.slides) ? pptx.slides.length : 0),
-            /* the built deck is described by its plan; keeping the same
-               slides here means anything that reads them — the preview
-               above all — always has the content to draw */
-            slides: pptx.plan && Array.isArray(pptx.plan.slides)
-              ? pptx.plan.slides
-              : Array.isArray(pptx.slides) ? pptx.slides : [],
-            size: pptx.size,
-            summary: typeof normalizeDocumentSummary === "function"
-              ? normalizeDocumentSummary(modelSummary)
-              : String(modelSummary || "").trim(),
-          };
-          if (pptx.blob) keepFile("pptx:" + assistant.id, pptx.blob);
-          const live = $("#threadInner").querySelector('[data-id="' + assistant.id + '"]');
-          if (live) refreshDocCard(assistant, live);
-        }
-        setStatusFor(chat, "pptx", "Built " + pptx.filename + " on this device — preview and download are available on the card.");
-        toast("Presentation ready — " + pptx.filename);
-      } catch (e) {
-        console.warn("[pptx-ops]", (e && e.message) || e);
-        const why = (e && e.message) || String(e);
-        setStatusFor(chat, "pptxerror", "The slide deck was not built: " + why);
-        toast("Couldn't build the slide deck — " + why);
-        /* No file, but the reply must not end blank: the deck the model
-           wrote is drawn from its plan anyway, marked as preview only so
-           the card never offers a download that would fail. */
-        if (assistant && !assistant.pptx) {
-          let plan = null;
-          try {
-            plan = pptBuildPlan(op);
-          } catch {}
-          if (plan && plan.slides.length) {
-            assistant.pptx = {
-              template: plan.key,
-              filename: pptxFilename(op && op.filename, plan.key),
-              plan: { template: plan.file, slides: plan.slides },
-              slideCount: plan.slides.length,
-              size: 0,
-              summary: "",
-              previewOnly: true,
-              error: why,
-            };
-            const live = $("#threadInner").querySelector('[data-id="' + assistant.id + '"]');
-            if (live) refreshDocCard(assistant, live);
-          }
-        }
-      }
-    }
-    return built;
-  }
-
-  /* ---------------------------------------------------------
-     the finished file: kept on the device so Download keeps
-     working after a reload, without rebuilding the deck
-     ---------------------------------------------------------
-     A built deck only lives in memory, and localStorage cannot hold file
-     bytes — so after a reload Download had to rebuild the deck from its
-     plan, which needs the PowerPoint tool again. The finished file is
-     therefore stored here, and Download takes it back from here. */
-  const FILE_DB = "openchat-files";
-  const FILE_STORE = "files";
-  let filesDbPromise = null;
-  /* IndexedDB keeps the bytes out of localStorage, whose budget is shared
-     with the whole conversation. Where it is unavailable (private
-     browsing) the deck is rebuilt from its plan, exactly as before. */
-  function filesDb() {
-    if (filesDbPromise) return filesDbPromise;
-    filesDbPromise = new Promise((resolve) => {
-      let done = false;
-      const finish = (value) => { if (!done) { done = true; resolve(value); } };
-      try {
-        if (typeof indexedDB === "undefined") return finish(null);
-        const req = indexedDB.open(FILE_DB, 1);
-        req.onupgradeneeded = () => { try { req.result.createObjectStore(FILE_STORE); } catch {} };
-        req.onsuccess = () => finish(req.result);
-        req.onerror = () => finish(null);
-        req.onblocked = () => finish(null);
-        setTimeout(() => finish(null), 4000);
-      } catch {
-        finish(null);
-      }
-    });
-    return filesDbPromise;
-  }
-
-  async function keepFile(key, blob) {
-    if (!key || !blob || !blob.size) return;
-    const db = await filesDb();
-    if (!db) return;
-    try {
-      /* bytes and type travel together: both survive being stored */
-      const bytes = await blob.arrayBuffer();
-      await new Promise((resolve) => {
-        let tx;
-        try { tx = db.transaction(FILE_STORE, "readwrite"); } catch { return resolve(); }
-        try { tx.objectStore(FILE_STORE).put({ type: blob.type || "", bytes }, key); } catch { return resolve(); }
-        tx.oncomplete = resolve;
-        tx.onerror = resolve;
-        tx.onabort = resolve;
-      });
-    } catch {}
-  }
-
-  async function storedFile(key) {
-    if (!key) return null;
-    const db = await filesDb();
-    if (!db) return null;
-    try {
-      const rec = await new Promise((resolve) => {
-        let tx;
-        try { tx = db.transaction(FILE_STORE, "readonly"); } catch { return resolve(null); }
-        const req = tx.objectStore(FILE_STORE).get(key);
-        req.onsuccess = () => resolve(req.result || null);
-        req.onerror = () => resolve(null);
-      });
-      if (!rec || !rec.bytes || !rec.bytes.byteLength) return null;
-      return new Blob([rec.bytes], { type: rec.type || "application/octet-stream" });
-    } catch {
-      return null;
-    }
-  }
-
-  /* One click saves one file. A repeated event for the same deck — the
-     browser firing the click twice, a card re-rendered under the pointer —
-     must never reach the disk twice, so a deck that is already being saved
-     is skipped instead of saved again. */
-  const pptxSaving = new Set();
-
-  async function downloadPptx(saved) {
-    if (!saved || !saved.filename) return toast("That presentation is no longer available");
-    const key = saved.filename;
-    if (pptxSaving.has(key)) {
-      console.warn("[pptx] duplicate download ignored for", key);
-      return;
-    }
-    pptxSaving.add(key);
-    try {
-      const { downloadBlob } = await import("./docx.js");
-      let blob = saved.blob && saved.blob.size ? saved.blob : null;
-      /* the file this page built is still in memory; after a reload it is
-         taken back from the device instead of being built again */
-      if (!blob && saved.fileKey) {
-        blob = await storedFile(saved.fileKey);
-        if (blob) saved.blob = blob;
-      }
-      if (!blob) {
-        if (!saved.plan) throw new Error("that deck no longer carries its content");
-        const { fillPptTemplate, warning } = await loadPptFiller();
-        if (!fillPptTemplate) throw new Error(warning || "the PowerPoint tool module is unavailable");
-        blob = (await fillPptTemplate(saved.plan)).blob;
-      }
-      await downloadBlob(blob, saved.filename);
-      toast("Presentation downloaded");
-    } catch (e) {
-      console.warn("[pptx]", (e && e.message) || e);
-      toast("Couldn't build the slide deck — " + ((e && e.message) || e));
-    } finally {
-      /* a short pause after the save, so the same file can still be saved
-         again on purpose but a repeated event cannot */
-      setTimeout(() => pptxSaving.delete(key), 1000);
-    }
-  }
-
-  /* The plainest way to show a deck: one card per slide with the words the
-     model wrote. It is only used when the sheet renderer cannot draw it, and
-     it is never allowed to raise — a deck that exists is always shown. */
-  function pptSlidesFallbackHtml(pptx, limit) {
-    try {
-      const all = pptx && pptx.plan && Array.isArray(pptx.plan.slides)
-        ? pptx.plan.slides.slice().sort((a, b) => Number(a.index) - Number(b.index))
-        : [];
-      const slides = typeof limit === "number" && limit > 0 ? all.slice(0, limit) : all;
-      return slides
-        .map((slide, i) => {
-          const fields = (slide && slide.fields && typeof slide.fields === "object") ? slide.fields : {};
-          const title = fields.heading || fields.title || fields.section_title || fields.quote || "Slide " + (i + 1);
-          const body = Object.keys(fields)
-            .filter((k) => !/^(heading|title|section_title|quote|index)$/.test(k))
-            .filter((k) => fields[k] != null && String(fields[k]).trim())
-            .map((k) => `<div class="ps-line">${esc(String(fields[k]))}</div>`)
-            .join("");
-          return (
-            `<div class="ps-slide" data-ps="${i + 1}">` +
-            `<div class="ps-title">${esc(String(title))}</div>` +
-            (body ? `<div class="ps-body">${body}</div>` : "") +
-            `</div>`
-          );
-        })
-        .join("");
-    } catch (e) {
-      console.warn("[pptx-preview-fallback]", (e && e.message) || e);
-      return "";
-    }
-  }
-
-  /* the card draws the first slide; a deck it cannot draw is still shown as
-     a plain list, so a rendering problem never breaks the whole answer */
-  function pptxCardPreviewHtml(pptx, limit) {
-    try {
-      const html = pptxPreviewHtml(pptx, limit);
-      if (String(html).trim()) return html;
-    } catch (e) {
-      console.warn("[pptx-card]", (e && e.message) || e);
-    }
-    return pptSlidesFallbackHtml(pptx, limit);
-  }
-
-  function openPptxPreview(saved) {
-    if (!saved || !saved.filename) return;
-    const setText = (sel, value) => { const el = $(sel); if (el) el.textContent = value; };
-    try {
-      currentPptx = { ...saved };
-      currentDoc = null;
-      currentArtifact = null;
-      const slides = Array.isArray(saved.slides) ? saved.slides : [];
-      const count = saved.plan && Array.isArray(saved.plan.slides) ? saved.plan.slides.length : slides.length;
-      setText("#apName", saved.filename);
-      setText("#apMeta", "PowerPoint deck · " + count + " slide" + (count === 1 ? "" : "s") +
-        (saved.template ? " · " + pptTemplateName(saved.template) : ""));
-      /* the deck is what the user asked to see: a sheet that fails to draw
-         falls back to the plain list instead of an error message */
-      let html = "";
-      try {
-        html = pptxPreviewHtml(saved);
-      } catch (e) {
-        console.warn("[pptx-preview]", (e && e.message) || e);
-      }
-      if (!String(html).trim()) html = pptSlidesFallbackHtml(saved);
-      /* a deck with nothing in it says so, instead of opening a blank pane */
-      if (!String(html).trim()) html = `<div class="card body">This deck carries no slides to show.</div>`;
-      const body = $("#apBody");
-      if (body) body.innerHTML = `<div class="doc-sheet doc-full pptx-full-preview">${html}</div>`;
-      ["#btnApPrev", "#btnApNext", "#btnApCopy"].forEach((sel) => { const el = $(sel); if (el) el.hidden = true; });
-      const pane = $("#artifactPane");
-      if (pane) pane.hidden = false;
-      const app = $("#app");
-      if (app) app.classList.add("has-artifact");
-    } catch (e) {
-      console.warn("[pptx-preview]", (e && e.message) || e);
-      toast("Couldn't preview the presentation — " + ((e && e.message) || e));
-    }
-  }
-
   /* one document call -> template filled, file downloaded */
   async function buildDocument(op) {
     const wanted = String(op.template || op.kind || "document");
@@ -8307,9 +6684,7 @@ function closingSlide([title, subtitle, contact], p, f) {
      --------------------------------------------------------- */
 
   /* ---------- what did the user actually ask for? ----------
-     One shared reader for "does this turn want a file, and which kind".
-     The deck test lives in pptRequestNote above and wins when it fires:
-     a request for slides is never a request for a Word document. */
+     One shared reader for "does this turn want a file, and which kind". */
 
   const DOC_FILE_HINT_RE =
     /\.(docx?|pdf)\b|\b(word\s+document|word\s+file|docx?|pdf|invoice|receipt|quotation|estimate|resume|cv|cover\s+letter|report|memo|letter|contract|agreement|minutes|proposal\s+document)\b/i;
@@ -8327,8 +6702,6 @@ function closingSlide([title, subtitle, contact], p, f) {
   function userWantsDocument(text) {
     const request = typeof text === "string" ? text : lastUserText();
     if (!request) return false;
-    if (PPT_QUESTION_RE.test(request)) return false; // advice, not a file
-    if (userWantsDeck({ msgs: [{ role: "user", content: request }] })) return false; // it's a deck
     if (!DOC_FILE_HINT_RE.test(request)) return false;
     return DOC_CREATE_RE.test(request) || /\.(docx?|pdf)\b/i.test(request);
   }
@@ -8351,44 +6724,13 @@ function closingSlide([title, subtitle, contact], p, f) {
     return /[A-Za-z0-9]/.test(cand) ? cand.slice(0, 60) + ".docx" : "";
   }
 
-  /* ---------- does this turn ask for a slide deck? ----------
-     The app decides, like the Word and PDF notes do: when the user's last
-     message asks for a deck file, the model is told so in one line, which
-     stops it answering with an HTML artifact or a Word document instead. */
-  const PPT_WORD_RE = /\b(pptx?|power\s?point|slide\s?deck|slides|deck|keynote|presentation)\b/i;
-  const PPT_HARD_RE = /\.(pptx?)\b|\bpower\s?point\b|\bslide\s?deck\b|\bpptx?\b/i;
-  const PPT_CREATE_RE =
-    /\b(make|create|build|generate|prepare|draft|design|produce|need|want|turn|convert|export|give me|write|put together)\b/i;
-  const PPT_QUESTION_RE =
-    /^\s*(how|why|what|when|who|which|where|is|are|do|does|can you explain|explain|advice|tips|best way)\b/i;
-
-  function userWantsDeck(chat) {
-    const messages = chat && Array.isArray(chat.msgs) ? chat.msgs : [];
-    const last = [...messages].reverse().find((m) => m && m.role === "user");
-    const text = last && typeof last.content === "string" ? last.content : "";
-    if (!text || text.length > 1200 || /```/.test(text)) return false;
-    if (PPT_QUESTION_RE.test(text)) return false; // advice, not a file request
-    if (!PPT_WORD_RE.test(text)) return false;
-    return PPT_HARD_RE.test(text) || PPT_CREATE_RE.test(text);
-  }
-
-  function pptRequestNote(chat) {
-    if (!userWantsDeck(chat)) return "";
-    return (
-      "The user is asking for a slide deck file right now. Answer with the PowerPoint tool: " +
-      "a short plan, then exactly one ```pptx block holding a template id from the PowerPoint catalog " +
-      "and the content for every slide of that template, in order. " +
-      "Do not substitute an HTML artifact, a Word document, a PDF, a Markdown outline, or steps to build it by hand — build the real .pptx in this reply."
-    );
-  }
-
   /* the extra line this turn's system prompt gets when a file was asked for */
   function documentRequestNote() {
     return (
-      "For each user message, choose the deliverable format from the user's explicit request and intent: .pdf means use the PDF tool and PDF catalog only; .docx or 'Word document' means use the Word document tool and Word catalog only; .pptx, PowerPoint, slides, or a slide deck means use the PowerPoint tool and PowerPoint catalog only. " +
-      "Never route a PDF request through the Word document tool, never route a slide deck through the PDF or Word tool, and never answer a request for a .pptx file with an HTML artifact, a Markdown outline, or instructions to build it by hand. An unspecified file request lets you decide from the purpose. " +
+      "For each user message, choose the deliverable format from the user's explicit request and intent: .pdf means use the PDF tool and PDF catalog only; .docx or 'Word document' means use the Word document tool and Word catalog only. " +
+      "Never route a PDF request through the Word document tool, and never answer a request for a file with an HTML artifact, a Markdown outline, or instructions to build it by hand. An unspecified file request lets you decide from the purpose. " +
       "If the user asks for ordinary conversation, explanation, comparison, rewriting, or code without requesting a file, answer normally without a file tool block. " +
-      "Use this skill-level judgment every turn. When you decide that a file is appropriate, complete planning and creation in one reply with exactly one tool block for that format, covering every page or slide of the template you chose. Keep the brief plan visible and let the application render the preview and summary."
+      "Use this skill-level judgment every turn. When you decide that a file is appropriate, complete planning and creation in one reply with exactly one tool block for that format, covering every page of the template you chose. Keep the brief plan visible and let the application render the preview and summary."
     );
   }
 
@@ -9309,11 +7651,6 @@ function closingSlide([title, subtitle, contact], p, f) {
     on($("#btnApDownload"), "click", () => {
       if (currentDoc) return downloadDocx(currentDoc);
       if (currentPdf) return downloadPdf(currentPdf);
-      /* a deck open in the pane downloads from here too, the same way the
-         Word file and the PDF do */
-      if (currentPptx && currentPptx.previewOnly)
-        return toast("That presentation has no file — it could not be built on this device");
-      if (currentPptx) return downloadPptx(currentPptx);
       const a = S.artifacts.find((x) => x.id === currentArtifact);
       if (!a) return toast("No artifact open");
       const ext = a.lang === "html" || a.lang === "htm" ? "html" : a.lang === "svg" || a.lang === "xml" ? "svg" : a.lang === "markdown" || a.lang === "md" ? "md" : "txt";
@@ -9402,20 +7739,6 @@ function closingSlide([title, subtitle, contact], p, f) {
         const chat = activeChat();
         const dm = card && chat ? chat.msgs.find((m) => m.id === card.getAttribute("data-pdf-card")) : null;
         if (dm && dm.pdf) openPdfPreview(dm.pdf);
-        return;
-      }
-      if (e.target.closest("[data-pptx-dl]")) {
-        const card = e.target.closest("[data-pptx-card]");
-        const chat = activeChat();
-        const dm = card && chat ? chat.msgs.find((m) => m.id === card.getAttribute("data-pptx-card")) : null;
-        if (dm && dm.pptx) downloadPptx(dm.pptx);
-        return;
-      }
-      if (e.target.closest("[data-pptx-open]")) {
-        const card = e.target.closest("[data-pptx-card]");
-        const chat = activeChat();
-        const dm = card && chat ? chat.msgs.find((m) => m.id === card.getAttribute("data-pptx-card")) : null;
-        if (dm && dm.pptx) openPptxPreview(dm.pptx);
         return;
       }
       const op = e.target.closest("[data-artifact]");
@@ -9589,7 +7912,6 @@ function closingSlide([title, subtitle, contact], p, f) {
 
     // the Word template catalog: which designs exist and what they are for
     loadDocCatalog();
-    loadPptCatalog();
     // the premium PDF template catalog: AI can select by intent, category, theme, and palette
     loadPdfCatalog();
 
@@ -9650,20 +7972,6 @@ function closingSlide([title, subtitle, contact], p, f) {
       PDF_CATALOG,
       pdfTemplateKey,
       pdfTemplateName,
-      PPT_TEMPLATES,
-      PPT_CATALOG,
-      pptTemplateKey,
-      pptTemplateName,
-      extractPptOps,
-      pptxCardHtml,
-      pptxPreviewHtml,
-      derivePptPlan,
-      buildPptx,
-      downloadPptx,
-      openPptxPreview,
-      userWantsDeck,
-      pptRequestNote,
-      showPptxCreating,
       extractFile,
       documentFromAnswer,
       userWantsDocument,
