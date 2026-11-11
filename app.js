@@ -1594,6 +1594,7 @@
   /* a deck's theme should follow the subject, not the first row of the
      matrix: the model defaults to Midnight whenever it is left to choose */
   let lastDeckTheme = "";
+  let lastForcedTheme = null;   // the palette handed to the model this turn
   function getRandomTheme(userPrompt) {
     const text = String(userPrompt || "").toLowerCase();
     const themes = [
@@ -1661,6 +1662,7 @@
       chat && Array.isArray(chat.msgs) ? [...chat.msgs].reverse().find((m) => m && m.role === "user") : null;
     if (lastUserMsg && /\b(?:pptx|powerpoint|ppt|deck|slides?|presentation)\b/i.test(String(lastUserMsg.content || ""))) {
       const forcedTheme = getRandomTheme(lastUserMsg.content);
+      lastForcedTheme = forcedTheme;
       parts.push(
         "CRITICAL INSTRUCTION: You MUST use exactly this theme for every slide: Background " + forcedTheme.bg + ", Text " + forcedTheme.text + ", Accent " + forcedTheme.accent + ", Font " + forcedTheme.font + ". Apply these exact hex codes to every single slide."
       );
@@ -4009,7 +4011,7 @@ You will be given a SPECIFIC Theme (Background color, Text color, Accent color, 
 Before the PPTX block, write a short 2-4 line plan describing the slide types and filename. Immediately emit exactly ONE fenced block using the label pptx.
 
 ${"```"}pptx
-{"filename": "my-deck.pptx", "html": "<div class='slide' style='width: 960px; height: 540px; background: var(--bg); color: var(--text); display: flex; flex-direction: column; justify-content: center; padding: 60px; font-family: var(--font); box-sizing: border-box;'><h1 style='font-size: 56px; margin: 0 0 20px 0; font-weight: bold; color: var(--accent);'>Deck Title</h1><p style='font-size: 24px; margin: 0;'>Subtitle here</p></div>"}
+{"filename": "my-deck.pptx", "html": "<div class='slide' style='width: 960px; height: 540px; background: #111827; color: #F9FAFB; display: flex; flex-direction: column; justify-content: center; padding: 60px; font-family: Arial; box-sizing: border-box;'><h1 style='font-size: 56px; margin: 0 0 20px 0; font-weight: bold; color: #3B82F6;'>Deck Title</h1><p style='font-size: 24px; margin: 0;'>Subtitle here</p></div>"}
 ${"```"}
 
 === THE 10 MASTER LAYOUTS ===
@@ -6843,6 +6845,18 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     return box;
   }
 
+  /* the model is told to substitute the theme values, but a deck that copies
+     the shorthand anyway would render transparent, so whatever variable
+     survives is swapped for the palette the app actually handed over */
+  function stripThemeVars(html, theme) {
+    const t = theme || { bg: "#111827", text: "#F9FAFB", accent: "#3B82F6", font: "Arial" };
+    return String(html == null ? "" : html)
+      .replace(/var\(--bg[^)]*\)/g, t.bg)
+      .replace(/var\(--text[^)]*\)/g, t.text)
+      .replace(/var\(--accent[^)]*\)/g, t.accent)
+      .replace(/var\(--font[^)]*\)/g, t.font);
+  }
+
   async function downloadPptx(pptx) {
     if (!pptx || !pptx.html || !pptx.filename) return toast("That presentation is no longer available");
     if (pptxBusy) return toast("The presentation is still being prepared");
@@ -6852,7 +6866,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       const exportToPptx = await loadPptxExporter();
 
       /* render off-screen: it must be laid out, but never seen */
-      container = sanitizeSlideHtml(pptx.html);
+      container = sanitizeSlideHtml(stripThemeVars(pptx.html, lastForcedTheme));
       container.style.position = "absolute";
       container.style.left = "-9999px";
       container.style.top = "0";
@@ -6873,6 +6887,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       const convertStart = performance.now();
       const blob = await exportToPptx(targets.length === 1 ? targets[0] : targets, {
         skipDownload: true,          // we save it ourselves, exactly once
+        autoEmbedFonts: false,       // the themes use system fonts: embedding costs a minute
         fileName: pptx.filename,
         layout: "LAYOUT_16x9",       // 10 x 5.625 in — 960x540 at 96 dpi
       });
