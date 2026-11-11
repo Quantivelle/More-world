@@ -194,7 +194,7 @@ console.log("\nthe builder (runPptxOps)");
   check("asks for the 16:9 layout", /layout:\s*"LAYOUT_16x9"/.test(dl));
   check("never passes inch-based width/height (960in is invalid)", !/\bwidth:\s*\d/.test(dl) && !/\bheight:\s*\d/.test(dl));
   check("sends one element per slide", /querySelectorAll\("\.slide"\)/.test(dl) && /Array\.isArray|targets\.length/.test(dl));
-  check("strips scripts before the HTML enters the page", /sanitizeSlideHtml\(stripThemeVars\(pptx\.html, lastForcedTheme\)\)/.test(dl));
+  check("strips scripts before the HTML enters the page", /sanitizeSlideHtml\(stripThemeVars\(pptx\.html\)\)/.test(dl));
   check("cleans the off-screen container in a finally", /finally\s*\{[\s\S]{0,200}removeChild/.test(dl));
   check("delays revokeObjectURL so Safari/Firefox keep the file", /setTimeout\(\(\)\s*=>\s*URL\.revokeObjectURL/.test(dl));
   check("guards against a second click mid-conversion", /pptxBusy/.test(dl));
@@ -219,15 +219,17 @@ console.log("\nthe builder (runPptxOps)");
   const docSrc = src.slice(docAt, src.indexOf("`;", docAt));
   const layoutNames = docSrc.match(/^\d{1,2}\. (?:COVER|AGENDA|SECTION DIVIDER|TWO-COLUMN|THREE-CARD|STATS\/HERO|QUOTE|TIMELINE|Q&A|CLOSING):/gm) || [];
   check("the tool doc ships all 10 master layouts", layoutNames.length === 10, layoutNames.length + " layouts");
-  check("the tool doc refuses to let the model pick colours", /Do not choose your own colou?rs/.test(docSrc) && /STRICT THEME/.test(docSrc));
+  const paletteLines = docSrc.match(/^- (?:Midnight|Obsidian|Ocean|Crimson|Minimal|Vintage|Pastel|Corporate|Nature|Slate): #[0-9A-F]{6} \/ #[0-9A-F]{6} \/ #[0-9A-F]{6}$/gm) || [];
+  check("the AI chooses from the full matrix", /=== THE THEME MATRIX ===/.test(docSrc) && /DO NOT default to the first theme/.test(docSrc) && paletteLines.length === 10, paletteLines.length + " palettes");
   check("the example is written with real hex codes", /background: #111827; color: #F9FAFB/.test(docSrc) && /color: #3B82F6/.test(docSrc) && /font-family: Arial;/.test(docSrc));
   check("the prompt mentions no CSS variables at all", !/var\(--/.test(docSrc) && !/CSS variables/.test(docSrc));
-  check("the layouts point at the system-instruction values", /Use the exact hex values and font family provided in your system instructions\./.test(docSrc));
+  check("the example still carries real hex codes", /background: #111827; color: #F9FAFB/.test(docSrc));
   check("no external assets are allowed in a deck", /NO EXTERNAL ASSETS/.test(docSrc) && /No <img>, no <svg>/.test(docSrc));
   const rulesBlock = docSrc.slice(docSrc.indexOf("=== RULES FOR PPTX HTML ==="));
   const ruleCount = (rulesBlock.match(/^\d\. /gm) || []).length;
-  check("the rules block is the strict six", ruleCount === 6, ruleCount + " rules");
-  check("the theme matrix is gone from the prompt", !/THEME MATRIX/.test(docSrc));
+  check("the rules block is the strict seven", ruleCount === 7, ruleCount + " rules");
+  check("repeating a heading inside its paragraph is banned", /DO NOT REPEAT HEADINGS/.test(docSrc) && (docSrc.match(/Do NOT repeat the h3 text inside the p\./g) || []).length === 2);
+  check("the plan must name the theme it chose", /MUST explicitly state the Theme you chose/.test(docSrc));
 
   /* ---------- 8. the streaming guard ----------
      The deck is written token by token, so its JSON never parses until the
@@ -323,18 +325,15 @@ console.log("\nthe builder (runPptxOps)");
   check("the forced palette wins over the default", stripThemeVars(shorthand, { bg: "#F0FDF4", text: "#14532D", accent: "#16A34A", font: "Verdana" }).includes("#F0FDF4"));
   check("a deck with no variables is left alone", stripThemeVars("<div class='slide' style='background: #fff'>x</div>", midnight) === "<div class='slide' style='background: #fff'>x</div>");
   check("a variable with a fallback is replaced too", stripThemeVars("<div style='background: var(--bg, #123456)'>x</div>", midnight).includes("#111827"));
-  check("the download resolves before it sanitises", /sanitizeSlideHtml\(stripThemeVars\(pptx\.html, lastForcedTheme\)\)/.test(src));
+  check("the download resolves before it sanitises", /sanitizeSlideHtml\(stripThemeVars\(pptx\.html\)\)/.test(src));
 
   /* ---------- 12. the theme the app hands over ---------- */
-  console.log("\nthe forced theme");
-  check(
-    "the instruction is the exact sentence",
-    /"CRITICAL INSTRUCTION: You MUST use exactly this theme for every slide: Background " \+ forcedTheme\.bg \+ ", Text " \+ forcedTheme\.text \+ ", Accent " \+ forcedTheme\.accent \+ ", Font " \+ forcedTheme\.font \+ "\. Apply these exact hex codes to every single slide\."/.test(src)
-  );
+  console.log("\nthe theme rotator (kept, no longer injected)");
+  check("systemPrompt forces no theme", !/CRITICAL INSTRUCTION/.test(src) && !/getRandomTheme\(lastUserMsg/.test(src));
   const spaceTheme = getRandomTheme("a presentation about space");
   check("the rotator hands over hex, not variables", spaceTheme.bg === "#0F172A" && spaceTheme.font === "Trebuchet MS", JSON.stringify(spaceTheme));
   check("no var() reaches the instruction string", !/var\(--/.test([spaceTheme.bg, spaceTheme.text, spaceTheme.accent, spaceTheme.font].join("")));
-  check("the theme line only rides on deck turns", /deck\|slides\?\|presentation/.test(src));
+  check("the palette is never remembered behind the model's back", !/lastForcedTheme/.test(src));
 
   const repeatRandom = Math.random;
   let pair;
