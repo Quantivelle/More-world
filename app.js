@@ -4019,12 +4019,11 @@ Guidelines:
 Before the PPTX block, write a short 2-4 line plan. Your plan MUST explicitly state the Theme you chose (e.g., "Theme: Nature Light, Font: Verdana"). Immediately emit exactly ONE fenced block using the label pptx.
 
 ${"```"}pptx
-{"filename": "my-deck.pptx", "html": "<div class='slide' style='width: 960px; height: 540px; background: #111827; color: #F9FAFB; display: flex; flex-direction: column; justify-content: center; padding: 60px; font-family: Arial; box-sizing: border-box;'><h1 style='font-size: 56px; margin: 0 0 20px 0; color: #3B82F6;'>Deck Title</h1><p style='font-size: 24px; margin: 0;'>Subtitle here</p></div>"}
+{"filename": "my-deck.pptx", "html": "<div class='slide' style='width: 960px; height: 540px; background: #111827; color: #F9FAFB; display: flex; flex-direction: column; justify-content: center; padding: 60px; font-family: Arial; box-sizing: border-box; overflow: hidden;'><h1 style='font-size: 56px; margin: 0 0 20px 0; color: #3B82F6;'>Deck Title</h1><p style='font-size: 24px; margin: 0;'>Subtitle here</p></div>"}
 ${"```"}
 
 === THE THEME MATRIX ===
-You must analyze the user's topic and deliberately choose ONE theme from this matrix that fits the mood. DO NOT default to the first theme. You MUST apply the chosen Background, Text, Accent, and Font to EVERY slide.
-Palettes (Background / Text / Accent):
+Choose ONE theme and apply the exact Background, Text, Accent, and Font to EVERY slide.
 - Midnight: #111827 / #F9FAFB / #3B82F6
 - Obsidian: #000000 / #FFFFFF / #FBBF24
 - Ocean: #0F172A / #E2E8F0 / #0EA5E9
@@ -4038,26 +4037,25 @@ Palettes (Background / Text / Accent):
 Fonts: Arial, Calibri, Georgia, Trebuchet MS, Verdana, Courier New.
 
 === THE 10 MASTER LAYOUTS ===
-Every .slide MUST have: width: 960px; height: 540px; box-sizing: border-box; padding: 60px; and your chosen theme colors.
+Every .slide MUST have: width: 960px; height: 540px; box-sizing: border-box; padding: 60px; overflow: hidden; and your chosen theme colors. Do NOT use <h1> for slide titles (use <h2>). 
 1. COVER: justify-content: center. h1 (56px, accent), p (24px, text).
-2. AGENDA: justify-content: flex-start. h2 (40px, accent). Numbered list using flex rows: large accent number (32px) next to 24px text.
+2. AGENDA: justify-content: flex-start. h2 (40px, accent). Each list item MUST be its own <div> with a flex row: huge number (32px) and 24px text.
 3. SECTION DIVIDER: justify-content: center; text-align: center. Massive number (96px, accent), h1 (48px, text).
-4. TWO-COLUMN: flex-direction: row; gap: 40px. Two divs (flex: 1). Inside each div: ONLY an h3 (28px, accent) and a p (18px, text). Do NOT repeat the h3 text inside the p.
-5. THREE-CARD: flex-direction: column; gap: 16px. Three divs with background slightly tinted by accent, padding: 20px, border-radius: 8px. Inside each: ONLY an h3 (24px, accent) and a p (18px, text). Do NOT repeat the h3 text inside the p.
+4. TWO-COLUMN: flex-direction: row; gap: 40px. Two divs (flex: 1). Inside each div: ONLY an h3 (28px, accent) and a p (18px, text).
+5. THREE-CARD: flex-direction: column; gap: 16px. Three divs with background slightly tinted by accent, padding: 20px, border-radius: 8px. Inside each: ONLY an h3 (24px, accent) and a p (18px, text).
 6. STATS/HERO: justify-content: center; text-align: center. One massive number (96px, bold, accent). One p (24px, text) below.
 7. QUOTE: justify-content: center. Italicized p (32px, text). Author p (20px, accent) below.
-8. TIMELINE: flex-direction: row; gap: 20px; align-items: flex-start. 3 or 4 vertical cards with a top border (4px solid accent). Inside each: h4 (20px, accent) + p (16px, text).
+8. TIMELINE: flex-direction: row; gap: 20px; align-items: flex-start. 3 or 4 vertical cards with a top border (4px solid accent). Inside each: h4 (20px, accent) + p (16px, text). DO NOT dump all timeline text into one paragraph. Put each event in its own card.
 9. Q&A: justify-content: center; text-align: center. Massive "Q&A" (72px, accent) + p (24px, text).
 10. CLOSING: justify-content: center; text-align: center. h1 (48px, accent) + p (24px, text).
 
-=== RULES FOR PPTX HTML ===
-1. Output ONLY valid JSON with "filename" and "html" keys.
-2. STRICT THEME: The font, background, text color, and accent color MUST be identical on every slide.
-3. NO EXTERNAL ASSETS: No <img>, no <svg>. Use CSS solid colors and border-radius.
-4. TEXT LIMITS: Max 15 words per bullet. Max 4 bullets per slide. 
-5. DO NOT REPEAT HEADINGS: Never write <h3>Title</h3><p>Title body text</p>. The paragraph must only contain the description, not the heading.
-6. Escape any double quotes inside the HTML string.
-7. After the JSON block, add 1-3 concise sentences explaining the slides.`;
+=== STRICT HTML RULES ===
+1. NO LATEX: Write plain text. Use % instead of \\( \\% \\).
+2. NO CONCATENATION: Do not mash sentences together. Each bullet point MUST be wrapped in its own <p> or <div>.
+3. NO WALLS OF TEXT: Max 15 words per paragraph. Max 3-4 cards per slide. If you have more content, split it into another slide.
+4. NO DUPLICATE HEADINGS: Never write <h3>Title</h3><p>Title description</p>. The paragraph must only contain the description.
+5. Escape any double quotes inside the HTML string.
+6. After the JSON block, add 1-3 concise sentences explaining the slides.`;
 
   const PDF_TOOL_DOC = `You can generate a real premium PDF (.pdf) for the user. Before the PDF block, write a short 2-5 line plan describing the PDF purpose, the document style, the visual theme, and the filename. Emit exactly one fenced block using the label pdf:
 
@@ -6974,6 +6972,23 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       if (/^\s/.test(rest)) return match;
       return hTag + "<p>" + rest;
     });
+    /* LaTeX is machine notation, never slide text: \(25\%\) -> 25% */
+    safeHtml = safeHtml.replace(/\\\((.*?)\\?\)/g, "$1").replace(/\\\[(.*?)\\?\]/g, "$1");
+    safeHtml = safeHtml.replace(/\\%/g, "%");
+    /* a slide is a fixed canvas: nothing may spill past its edge. The rule has
+       to land inside the style attribute — appended to the tag it would sit
+       outside the quotes and be ignored. */
+    safeHtml = safeHtml.replace(/<div class=(["'])slide\1([^>]*)>/g, (tag, styleQuote, rest) => {
+      const styleAt = rest.match(/style=(["'])([\s\S]*?)\1/);
+      if (!styleAt) return tag;
+      if (/overflow\s*:/.test(styleAt[2])) return tag; // already handled
+      const css = styleAt[2].replace(/\s*$/, "");
+      return tag.replace(styleAt[0], "style=" + styleAt[1] + css + " overflow: hidden;" + styleAt[1]);
+    });
+    /* sentences the model mashed together: "alliesReliant" -> "allies. Reliant".
+       Only text between tags is rewritten, so no attribute name, class or CSS
+       value can be damaged by the camel-case split. */
+    safeHtml = safeHtml.replace(/(^|>)([^<]+)(?=<|$)/g, (run, lead, text) => lead + text.replace(/([a-z])([A-Z])/g, "$1. $2"));
     const built = {
       filename,
       html: safeHtml,

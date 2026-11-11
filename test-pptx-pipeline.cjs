@@ -182,7 +182,7 @@ console.log("\nthe builder (runPptxOps)");
   const built = await runPptxOps([{ filename: "cats", html: SLIDE1 }], { id: "c1" }, assistant, "Two clean slides.");
   check("returns the built deck", built && built.filename === "cats.pptx", built && built.filename);
   check("adds the missing extension", built.filename === "cats.pptx");
-  check("stashes the html on the message", assistant.pptx && assistant.pptx.html === SLIDE1);
+  check("stashes the html on the message", !!(assistant.pptx && assistant.pptx.html.includes("<h1>Cats</h1>") && assistant.pptx.html.includes("class='slide'")));
   check("stashes the summary", assistant.pptx.summary === "Two clean slides.");
   check("moves the status to pptx", statuses.some(([k]) => k === "pptx"));
   check("toasts the filename", toasts.some((t) => t.includes("cats.pptx")));
@@ -224,22 +224,26 @@ console.log("\nthe builder (runPptxOps)");
   check("card preview button is wired", /data-pptx-open/.test(src));
   check("side-pane Download routes decks", /if \(currentPptx\) return downloadPptx\(currentPptx\)/.test(src));
   check("action row offers the deck download", /m\.pptx && m\.pptx\.filename/.test(src));
-  check("the tool doc demands JSON with filename + html", /valid JSON with "filename" and "html" keys/i.test(src));
+  check("the example shows the JSON keys the parser needs", (() => {
+    const example = (src.slice(src.indexOf("const PPT_TOOL_DOC = `"), src.indexOf("`;", src.indexOf("const PPT_TOOL_DOC = `"))).split("\n").find((l) => l.startsWith('{"filename"')) || "");
+    return /"filename"/.test(example) && /"html"/.test(example);
+  })());
 
   const docAt = src.indexOf("const PPT_TOOL_DOC = `");
   const docSrc = src.slice(docAt, src.indexOf("`;", docAt));
   const layoutNames = docSrc.match(/^\d{1,2}\. (?:COVER|AGENDA|SECTION DIVIDER|TWO-COLUMN|THREE-CARD|STATS\/HERO|QUOTE|TIMELINE|Q&A|CLOSING):/gm) || [];
   check("the tool doc ships all 10 master layouts", layoutNames.length === 10, layoutNames.length + " layouts");
   const paletteLines = docSrc.match(/^- (?:Midnight|Obsidian|Ocean|Crimson|Minimal|Vintage|Pastel|Corporate|Nature|Slate): #[0-9A-F]{6} \/ #[0-9A-F]{6} \/ #[0-9A-F]{6}$/gm) || [];
-  check("the AI chooses from the full matrix", /=== THE THEME MATRIX ===/.test(docSrc) && /DO NOT default to the first theme/.test(docSrc) && paletteLines.length === 10, paletteLines.length + " palettes");
+  check("the AI chooses from the full matrix", /=== THE THEME MATRIX ===/.test(docSrc) && /Choose ONE theme and apply the exact Background/.test(docSrc) && paletteLines.length === 10, paletteLines.length + " palettes");
   check("the example is written with real hex codes", /background: #111827; color: #F9FAFB/.test(docSrc) && /color: #3B82F6/.test(docSrc) && /font-family: Arial;/.test(docSrc));
   check("the prompt mentions no CSS variables at all", !/var\(--/.test(docSrc) && !/CSS variables/.test(docSrc));
   check("the example still carries real hex codes", /background: #111827; color: #F9FAFB/.test(docSrc));
-  check("no external assets are allowed in a deck", /NO EXTERNAL ASSETS/.test(docSrc) && /No <img>, no <svg>/.test(docSrc));
-  const rulesBlock = docSrc.slice(docSrc.indexOf("=== RULES FOR PPTX HTML ==="));
+  check("LaTeX is banned in the prompt", /NO LATEX/.test(docSrc) && /Use % instead of/.test(docSrc));
+  check("mashed sentences and walls of text are banned", /NO CONCATENATION/.test(docSrc) && /NO WALLS OF TEXT/.test(docSrc) && /Max 15 words per paragraph/.test(docSrc));
+  const rulesBlock = docSrc.slice(docSrc.indexOf("=== STRICT HTML RULES ==="));
   const ruleCount = (rulesBlock.match(/^\d\. /gm) || []).length;
-  check("the rules block is the strict seven", ruleCount === 7, ruleCount + " rules");
-  check("repeating a heading inside its paragraph is banned", /DO NOT REPEAT HEADINGS/.test(docSrc) && (docSrc.match(/Do NOT repeat the h3 text inside the p\./g) || []).length === 2);
+  check("the rules block is the strict six", ruleCount === 6, ruleCount + " rules");
+  check("repeating a heading inside its paragraph is banned", /NO DUPLICATE HEADINGS/.test(docSrc) && /The paragraph must only contain the description/.test(docSrc));
   check("the plan must name the theme it chose", /MUST explicitly state the Theme you chose/.test(docSrc));
 
   /* ---------- 8. the streaming guard ----------
@@ -355,6 +359,24 @@ console.log("\nthe builder (runPptxOps)");
     Math.random = repeatRandom;
   }
   check("the same pick never repeats back to back", pair[0] !== pair[1], pair.join(" then "));
+
+  /* ---------- 12b. the sanitizer that runs before the cleaner ---------- */
+  console.log("\nwhat the deck is scrubbed of (runPptxOps)");
+  const scrub = (html) => runPptxOps([{ filename: "s.pptx", html }], {}, { id: "m8" }, "");
+  const B = String.fromCharCode(92);
+  const latex = (await scrub("<div class='slide' style='width: 960px;'> <p>Growth is " + B + "(25" + B + "%) of the mix</p></div>")).html;
+  check("LaTeX markup is stripped to plain text", latex.includes("Growth is 25% of the mix"), latex);
+  const bracketed = (await scrub("<div class='slide' style='width: 960px;'><p>a " + B + "[x + y" + B + "] b</p></div>")).html;
+  check("display-maths brackets are stripped too", bracketed.includes("a x + y b"), bracketed);
+  const overflow = (await scrub("<div class='slide' style='width: 960px; height: 540px;'><p>plain</p></div>")).html;
+  check("the slide is told not to overflow", /style='[^']*overflow: hidden;'/.test(overflow), overflow);
+  check("the rule lands inside the style attribute, not after it", !/style='[^']*'\s*overflow/.test(overflow), overflow);
+  const already = (await scrub("<div class='slide' style='width: 960px; overflow: hidden;'><p>plain</p></div>")).html;
+  check("an existing overflow rule is not doubled", (already.match(/overflow: hidden/g) || []).length === 1, already);
+  const mashed = (await scrub("<div class='slide' style='width: 960px;'><p>alliesReliant on each other</p></div>")).html;
+  check("a mashed sentence gains its full stop", mashed.includes("allies. Reliant on each other"), mashed);
+  const attrs = (await scrub("<div class='slide' style='width: 960px;'><p data-x='fooBar'>plain</p></div>")).html;
+  check("camel case inside an attribute is never touched", attrs.includes("data-x='fooBar'"), attrs);
 
   /* ---------- 13. the runtime cleaner ----------
      The prompt bans a heading repeated at the head of its paragraph, but the
