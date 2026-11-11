@@ -215,6 +215,44 @@ console.log("\nthe builder (runPptxOps)");
   check("loads the library on demand from esm.sh", /esm\.sh\/dom-to-pptx@2\.1\.2/.test(load));
   check("falls back to the jsDelivr bundle", /cdn\.jsdelivr\.net\/npm\/dom-to-pptx@2\.1\.2/.test(src));
 
+  /* Exercise the actual download function with a deferred font load: without
+     this wait a first download can measure fallback fonts before the real
+     faces have arrived. The zero-dependency suite also covers browsers that
+     do not expose the Font Loading API. */
+  let finishFonts;
+  const fontReady = new Promise((resolve) => { finishFonts = resolve; });
+  const events = [];
+  const fakeDocument = {
+    fonts: { ready: fontReady },
+    body: {
+      appendChild(node) { node.parentNode = this; events.push("append"); },
+      removeChild() { events.push("remove"); },
+    },
+    createElement() { return { click() { events.push("download"); }, remove() {} }; },
+  };
+  const runDownload = new Function("document", "events", `
+let pptxBusy = false;
+const loadPptxExporter = async () => async () => { events.push("export"); return { size: 10 }; };
+const stripThemeVars = (html) => html;
+const sanitizeSlideHtml = () => ({ style: {}, querySelectorAll: () => [{}], getBoundingClientRect: () => events.push("layout") });
+const setStatusFor = () => {}, activeChat = () => null, toast = () => {};
+const performance = { now: () => 0 }, URL = { createObjectURL: () => "blob:test", revokeObjectURL: () => {} };
+const setTimeout = () => {}, console = { info: () => {}, error: () => events.push("error") };
+${dl}
+return downloadPptx;
+`)(fakeDocument, events);
+  const pendingDownload = runDownload({ filename: "font-test.pptx", html: "<div>test</div>" });
+  await Promise.resolve();
+  check("off-screen slides are laid out before waiting for fonts", events.includes("append") && events.includes("layout"));
+  check("conversion waits for the slide fonts", !events.includes("export"));
+  finishFonts();
+  await pendingDownload;
+  check("conversion resumes and downloads after fonts load", events.includes("export") && events.includes("download") && events.includes("remove") && !events.includes("error"));
+  events.length = 0;
+  fakeDocument.fonts = null;
+  await runDownload({ filename: "fallback.pptx", html: "<div>test</div>" });
+  check("conversion works without the Font Loading API", events.includes("export") && events.includes("download") && !events.includes("error"));
+
   check("preview tracks currentPptx", /currentPptx = \{ \.\.\.pptx \}/.test(pv));
   check("preview clears the doc/pdf state", /currentDoc = null/.test(pv) && /currentPdf = null/.test(pv));
   const paneShown = pv.indexOf('$("#artifactPane").hidden = false');
@@ -253,6 +291,15 @@ console.log("\nthe builder (runPptxOps)");
   check("a quoted family inside a single-quoted style is repaired", quoted.includes("font-family: Montserrat, sans-serif"), quoted);
   check("the rest of the style survives the repair", quoted.includes("color: #111827"), quoted);
   check("an unquoted style is left alone", normalizeSlideHtml("<div style='font-family: Inter, sans-serif;'>x</div>") === "<div style='font-family: Inter, sans-serif;'>x</div>");
+  const attributes = "<div style='color: red;' class='slide' title='keep' onclick='unsafe()'>x</div>";
+  check("unrelated attributes are not consumed by normalization", normalizeSlideHtml(attributes) === attributes);
+  const brokenWithAttributes = "<div style='font-family: 'Montserrat', sans-serif; color: red;' class='slide' title='keep' onclick='unsafe()'>x</div>";
+  const fixedWithAttributes = normalizeSlideHtml(brokenWithAttributes);
+  check("repair preserves attributes following the style", fixedWithAttributes === brokenWithAttributes.replace("'Montserrat'", "Montserrat"), fixedWithAttributes);
+  check("repair is idempotent", normalizeSlideHtml(fixedWithAttributes) === fixedWithAttributes);
+  const validDoubleQuotes = `<p style="font-family: 'Inter', sans-serif;" title='keep'>x</p>`;
+  check("valid double-quoted styles are left alone", normalizeSlideHtml(validDoubleQuotes) === validDoubleQuotes);
+  check("a quoted family at the end of a style is repaired", normalizeSlideHtml("<p style='font-family: 'Inter'' class='copy'>x</p>") === "<p style='font-family: Inter' class='copy'>x</p>");
   const rulesBlock = docSrc.slice(docSrc.indexOf("=== STRICT HTML RULES ==="));
   const ruleCount = (rulesBlock.match(/^\d\. /gm) || []).length;
   check("the rules block is the strict seven", ruleCount === 7, ruleCount + " rules");
@@ -263,27 +310,33 @@ console.log("\nthe builder (runPptxOps)");
   check("every slide must keep its margin and hide its overflow", /padding: 60px; overflow: hidden;/.test(docSrc));
   check("a timeline is a set of cards, not one paragraph", /DO NOT dump all timeline text into one paragraph/.test(docSrc));
   check("slide titles are not h1", /Do NOT use <h1> for slide titles \(use <h2>\)/.test(docSrc));
+  check("cover, divider and closing are allowed to use h1", /except the cover, section divider and closing, which use <h1>/.test(docSrc));
   check("the plan must name the theme it chose", /MUST explicitly state the Theme you chose/.test(docSrc));
 
   /* ---------- 7b. the design system: Montserrat, Inter, six palettes ---------- */
   console.log("\nthe design system (fonts + palettes)");
   check("the prompt pins the two fonts", /You MUST use 'Montserrat' for all headings and 'Inter' for all body text\. Do not use any other font\./.test(docSrc));
   check("the old font list is gone", !/Arial, Calibri, Georgia, Trebuchet MS, Verdana, Courier New/.test(docSrc) && !/font-family: Arial/.test(docSrc));
-  check("the headings carry the Montserrat spec", /Every heading \(h1, h2, h3, h4\) must carry: font-family: Montserrat, sans-serif; letter-spacing: -0\.02em; line-height: 1\.15;/.test(docSrc));
-  check("the body carries the Inter spec", /Every paragraph and body element must carry: font-family: Inter, sans-serif; letter-spacing: 0; line-height: 1\.45;/.test(docSrc));
-  check("the typography rule is in the strict rules", /7\. TYPOGRAPHY: Every heading must have font-family: Montserrat, sans-serif; letter-spacing: -0\.02em; line-height: 1\.15;\. Every paragraph must have font-family: Inter, sans-serif; letter-spacing: 0; line-height: 1\.45;\./.test(docSrc));
-  check("the example head uses Montserrat", /<h1 style='font-family: Montserrat, sans-serif; font-size: 56px; font-weight: 800; letter-spacing: -0\.02em; line-height: 1\.15;/.test(docSrc));
-  check("the example body uses Inter", /<p style='font-family: Inter, sans-serif; font-size: 24px; font-weight: 500; letter-spacing: 0; line-height: 1\.45;/.test(docSrc));
-  /* a quoted family inside a single-quoted style attribute ends the
-     attribute early: the browser drops the rule and the slide loses its
-     font, so the prompt asks for the bare name */
-  check("the prompt never quotes a family name", !/font-family: '/.test(docSrc), (docSrc.match(/font-family: '[^']*'/g) || []).join(" "));
-  check("the prompt says to write them without quotes", /Write the family names WITHOUT quotes/.test(docSrc));
+  check("the headings carry the Montserrat spec", /Every heading \(h1, h2, h3, h4\) must carry: font-family: 'Montserrat', sans-serif; letter-spacing: -0\.02em; line-height: 1\.15;/.test(docSrc));
+  check("the body carries the Inter spec", /Every paragraph and body element must carry: font-family: 'Inter', sans-serif; letter-spacing: 0; line-height: 1\.45;/.test(docSrc));
+  check("the typography rule is in the strict rules", /7\. TYPOGRAPHY: Every heading must have font-family: 'Montserrat', sans-serif; letter-spacing: -0\.02em; line-height: 1\.15;\. Every paragraph must have font-family: 'Inter', sans-serif; letter-spacing: 0; line-height: 1\.45;\./.test(docSrc));
+  /* Evaluate the actual template literal: the example must be valid JSON,
+     and its nested font quotes must not terminate its style attributes. */
+  const runtimeDoc = new Function(docSrc + "`;\nreturn PPT_TOOL_DOC;")();
+  const exampleText = (runtimeDoc.match(/```pptx\n([\s\S]*?)\n```/) || [])[1];
+  let example = {};
+  try { example = JSON.parse(exampleText); } catch (_) {}
+  check("the example is valid JSON containing HTML", example.filename === "my-deck.pptx" && typeof example.html === "string");
+  check("the example head uses Montserrat", /<h1 style="font-family: 'Montserrat', sans-serif; font-size: 56px; font-weight: 800; letter-spacing: -0\.02em; line-height: 1\.15;/.test(example.html || ""));
+  check("the example body uses Inter", /<p style="font-family: 'Inter', sans-serif; font-size: 24px; font-weight: 500; letter-spacing: 0; line-height: 1\.45;/.test(example.html || ""));
+  check("the example style quotes are valid HTML", /<div class="slide" style="[^"]+"/.test(example.html || "") && normalizeSlideHtml(example.html) === example.html);
+  check("the prompt explains how to quote styles safely", /Use double-quoted style attributes, escaped inside JSON/.test(docSrc));
   /* the layouts carry the guide's sizes and weights */
   check("the cover is 56px / 800", /1\. COVER:.*h1 56px \/ weight 800 \/ accent\. p 24px \/ weight 500 \/ secondary\./.test(docSrc));
   check("the agenda is 40px / 700 with 32px numbers", /2\. AGENDA:.*h2 40px \/ weight 700 \/ accent\..*number 32px \/ weight 700 \/ accent, text 22px \/ weight 400 \/ text\./.test(docSrc));
   check("the section divider is 96px / 800", /3\. SECTION DIVIDER:.*Number 96px \/ weight 800 \/ accent\. h1 48px \/ weight 700 \/ text\./.test(docSrc));
   check("the two-column cards are 28px / 600", /4\. TWO-COLUMN:.*gap: 40px.*h3 28px \/ weight 600 \/ accent and a p 18px \/ weight 400 \/ secondary/.test(docSrc));
+  check("the two-column title sits above a row of cards", /4\. TWO-COLUMN: outer slide flex-direction: column.*h2 40px.*above the columns.*inner flex-direction: row; gap: 40px/.test(docSrc));
   check("the three-card row is 24px padding, 12px radius", /5\. THREE-CARD:.*padding: 24px, border-radius: 12px.*h3 24px \/ weight 600 \/ accent and a p 18px \/ weight 400 \/ secondary/.test(docSrc));
   check("the hero number is 96px / 800", /6\. STATS\/HERO:.*number 96px \/ weight 800 \/ accent\. One p 24px \/ weight 500 \/ secondary below\./.test(docSrc));
   check("the quote is 32px italic", /7\. QUOTE:.*Italicized p 32px \/ weight 400 \/ text\. Author p 20px \/ weight 500 \/ accent below\./.test(docSrc));
@@ -414,6 +467,11 @@ console.log("\nthe builder (runPptxOps)");
   check("var(--font) becomes the font", resolved.includes("font-family: Arial"));
   check("no variable survives", !/var\(--/.test(resolved), resolved);
   check("the forced palette wins over the default", stripThemeVars(shorthand, { bg: "#F0FDF4", text: "#14532D", accent: "#16A34A", font: "Verdana" }).includes("#F0FDF4"));
+  const richerVars = "<p style='color: var(--secondary); border-color: var(--text-secondary); background: var(--support)'>x</p>";
+  const richerResolved = stripThemeVars(richerVars, THEME_MAP.academic);
+  check("secondary text variables use the chosen palette", (richerResolved.match(/#62596A/g) || []).length === 2, richerResolved);
+  check("support variables use the chosen palette", richerResolved.includes("background: #D6BFB5"), richerResolved);
+  check("missing secondary/support values fall back safely", stripThemeVars(richerVars, midnight).includes("#9CA3AF") && stripThemeVars(richerVars, midnight).includes("#1F2937"));
   check("a deck with no variables is left alone", stripThemeVars("<div class='slide' style='background: #fff'>x</div>", midnight) === "<div class='slide' style='background: #fff'>x</div>");
   check("a variable with a fallback is replaced too", stripThemeVars("<div style='background: var(--bg, #123456)'>x</div>", midnight).includes("#111827"));
   check("the download resolves before it sanitises", /sanitizeSlideHtml\(stripThemeVars\(pptx\.html, pptx\.palette\)\)/.test(src));

@@ -134,17 +134,25 @@ fill-from-template function, and the deck-only IndexedDB cache.
    `letter-spacing: -0.02em; line-height: 1.15`; body: `letter-spacing: 0;
    line-height: 1.45`) plus the size/weight of all ten master layouts.
    The same six palettes live in `THEME_MAP` in `app.js`, so the app
-   resolves the theme the plan named (`paletteFromSummary()`) and a stray
-   `var(--accent)` resolves to the deck's own colour. A test pins the
-   prompt and the app map together so they cannot drift apart.
-   The family names are written **without quotes**: a quoted name inside a
-   single-quoted style attribute ends the attribute early, the browser
-   drops the rule and the slide silently loses its font.
+   resolves the theme the plan named (`paletteFromSummary()`) and stray
+   background, text, secondary, accent and support variables resolve to
+   the deck's own colours. A test pins the prompt and the app map together
+   so they cannot drift apart.
+   The example uses single-quoted family names inside **double-quoted**
+   style attributes, with those outer quotes escaped in JSON. Using the
+   same quote for both ends the attribute early; `normalizeSlideHtml()`
+   repairs that specific mistake while preserving other attributes.
    `index.html` loads Montserrat + Inter from Google Fonts with
-   `crossorigin="anonymous"`, which is what lets `dom-to-pptx` read the
-   `@font-face` rules; `downloadPptx()` therefore runs with
-   `autoEmbedFonts: true`, so the two fonts travel inside the `.pptx` and
-   the deck looks the same on a machine that has neither installed.
+   `crossorigin="anonymous"`, which lets `dom-to-pptx` read the
+   `@font-face` rules. `downloadPptx()` waits for fonts used by the
+   off-screen slides before conversion and requests `autoEmbedFonts: true`.
+   Embedding requires the font assets to be reachable and the target
+   presentation viewer to support embedded fonts. In a local four-slide
+   fixture export, LibreOffice rendered the named faces when installed but
+   substituted them when they were absent, despite the embedded font parts;
+   do not assume every viewer consumes them. `dom-to-pptx` maps font weights
+   to PowerPoint's regular/bold slots: 400/500 and 600/700/800 do not remain
+   distinct embedded weights.
 1. `PPT_TOOL_DOC` (in `app.js`, next to `PDF_TOOL_DOC`) tells the model to
    write a short plan, then exactly ONE ` ```pptx ` fence holding
    `{"filename": "...", "html": "<div class='slide' …>…</div>"}`.
@@ -194,7 +202,7 @@ fill-from-template function, and the deck-only IndexedDB cache.
    in the browser; nothing is uploaded.
 
 **Statuses:** `pptx` / `pptxerror` in `STATUS`, `STATUS_ICON`, and
-`STEP_INFO`. **Tests:** `npm run test:pptx` (196 checks).
+`STEP_INFO`. **Tests:** `npm run test:pptx` (211 checks).
 
 ## 5. Rebuild seams for dom-to-pptx — all DONE
 

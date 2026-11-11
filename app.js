@@ -4021,7 +4021,7 @@ Guidelines:
 Before the PPTX block, write a short 2-4 line plan. Your plan MUST explicitly state the Theme you chose (e.g., "Theme: Academic Neutral, Font: Montserrat"). Immediately emit exactly ONE fenced block using the label pptx.
 
 ${"```"}pptx
-{"filename": "my-deck.pptx", "html": "<div class='slide' style='width: 960px; height: 540px; background: #111827; color: #F9FAFB; display: flex; flex-direction: column; justify-content: center; padding: 60px; font-family: Montserrat, sans-serif; box-sizing: border-box; overflow: hidden;'><h1 style='font-family: Montserrat, sans-serif; font-size: 56px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.15; margin: 0 0 20px 0; color: #3B82F6;'>Deck Title</h1><p style='font-family: Inter, sans-serif; font-size: 24px; font-weight: 500; letter-spacing: 0; line-height: 1.45; margin: 0; color: #9CA3AF;'>Subtitle here</p></div>"}
+{"filename": "my-deck.pptx", "html": "<div class=\\"slide\\" style=\\"width: 960px; height: 540px; background: #111827; color: #F9FAFB; display: flex; flex-direction: column; justify-content: center; padding: 60px; font-family: 'Inter', sans-serif; box-sizing: border-box; overflow: hidden;\\"><h1 style=\\"font-family: 'Montserrat', sans-serif; font-size: 56px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.15; margin: 0 0 20px 0; color: #3B82F6;\\">Deck Title</h1><p style=\\"font-family: 'Inter', sans-serif; font-size: 24px; font-weight: 500; letter-spacing: 0; line-height: 1.45; margin: 0; color: #9CA3AF;\\">Subtitle here</p></div>"}
 ${"```"}
 
 === THE THEME MATRIX ===
@@ -4041,15 +4041,15 @@ THEME 6 - Nature Green (fresh, organic, wellness):
 Fonts: You MUST use 'Montserrat' for all headings and 'Inter' for all body text. Do not use any other font.
 
 === TYPOGRAPHY ===
-Every heading (h1, h2, h3, h4) must carry: font-family: Montserrat, sans-serif; letter-spacing: -0.02em; line-height: 1.15;
-Every paragraph and body element must carry: font-family: Inter, sans-serif; letter-spacing: 0; line-height: 1.45;
+Every heading (h1, h2, h3, h4) must carry: font-family: 'Montserrat', sans-serif; letter-spacing: -0.02em; line-height: 1.15;
+Every paragraph and body element must carry: font-family: 'Inter', sans-serif; letter-spacing: 0; line-height: 1.45;
 
 === THE 10 MASTER LAYOUTS ===
-Every .slide MUST have: width: 960px; height: 540px; box-sizing: border-box; padding: 60px; overflow: hidden; and your chosen theme colours. Do NOT use <h1> for slide titles (use <h2>).
+Every .slide MUST have: width: 960px; height: 540px; box-sizing: border-box; padding: 60px; overflow: hidden; and your chosen theme colours. Do NOT use <h1> for slide titles (use <h2>), except the cover, section divider and closing, which use <h1> as specified below.
 1. COVER: justify-content: center. h1 56px / weight 800 / accent. p 24px / weight 500 / secondary.
 2. AGENDA: justify-content: flex-start. h2 40px / weight 700 / accent. Each list item MUST be its own <div> with a flex row: number 32px / weight 700 / accent, text 22px / weight 400 / text.
 3. SECTION DIVIDER: justify-content: center; text-align: center. Number 96px / weight 800 / accent. h1 48px / weight 700 / text.
-4. TWO-COLUMN: flex-direction: row; gap: 40px. Two divs (flex: 1). h2 40px / weight 700 / accent above the columns. Inside each div: ONLY an h3 28px / weight 600 / accent and a p 18px / weight 400 / secondary.
+4. TWO-COLUMN: outer slide flex-direction: column, with h2 40px / weight 700 / accent above the columns. Use an inner flex-direction: row; gap: 40px for two divs (flex: 1). Inside each div: ONLY an h3 28px / weight 600 / accent and a p 18px / weight 400 / secondary.
 5. THREE-CARD: flex-direction: column; gap: 16px. h2 40px / weight 700 / accent. Three divs with background: <support colour>, padding: 24px, border-radius: 12px. Inside each: ONLY an h3 24px / weight 600 / accent and a p 18px / weight 400 / secondary.
 6. STATS/HERO: justify-content: center; text-align: center. One number 96px / weight 800 / accent. One p 24px / weight 500 / secondary below.
 7. QUOTE: justify-content: center. Italicized p 32px / weight 400 / text. Author p 20px / weight 500 / accent below.
@@ -4064,7 +4064,7 @@ Every .slide MUST have: width: 960px; height: 540px; box-sizing: border-box; pad
 4. NO DUPLICATE HEADINGS: Never write <h3>Title</h3><p>Title description</p>. The paragraph must only contain the description.
 5. Escape any double quotes inside the HTML string.
 6. After the JSON block, add 1-3 concise sentences explaining the slides.
-7. TYPOGRAPHY: Every heading must have font-family: Montserrat, sans-serif; letter-spacing: -0.02em; line-height: 1.15;. Every paragraph must have font-family: Inter, sans-serif; letter-spacing: 0; line-height: 1.45;. Write the family names WITHOUT quotes - a quoted name inside a single-quoted style attribute ends the attribute early and the slide loses its font.`;
+7. TYPOGRAPHY: Every heading must have font-family: 'Montserrat', sans-serif; letter-spacing: -0.02em; line-height: 1.15;. Every paragraph must have font-family: 'Inter', sans-serif; letter-spacing: 0; line-height: 1.45;. Use double-quoted style attributes, escaped inside JSON as in the example, so the single-quoted family names do not terminate the style attribute.`;
 
   const PDF_TOOL_DOC = `You can generate a real premium PDF (.pdf) for the user. Before the PDF block, write a short 2-5 line plan describing the PDF purpose, the document style, the visual theme, and the filename. Emit exactly one fenced block using the label pdf:
 
@@ -6860,16 +6860,16 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     }
   }
 
-  /* A single-quoted style attribute cannot hold a quoted font family:
+  /* A single-quoted style attribute cannot hold a single-quoted family:
      <div style='font-family: 'Montserrat', sans-serif;'> ends at the
-     second quote, so the browser throws the rest of the rule away, the
-     slide silently falls back to the default font and nothing is embedded.
-     The family names are single words, so the inner quotes are dropped. */
+     second quote and the browser loses the rest of the style. Repair just
+     the two single-word deck fonts; do not consume subsequent attributes
+     such as class, title or event handlers that the sanitizer must inspect. */
   function normalizeSlideHtml(html) {
-    return String(html == null ? "" : html).replace(/style='((?:[^']|'[^'>]*')*)'/gi, (match, value) => {
-      const clean = value.replace(/'([^']*)'/g, "$1");
-      return "style='" + clean + "'";
-    });
+    return String(html == null ? "" : html).replace(
+      /(\bstyle\s*=\s*'[^'<>]*?\bfont-family\s*:\s*)'(Montserrat|Inter)'(?=\s*[,;'])/gi,
+      "$1$2"
+    );
   }
 
   /* The slide HTML comes from the model and is inserted into the live page,
@@ -6895,8 +6895,10 @@ Rules: only save personal, durable facts about the user — never secrets, crede
      the shorthand anyway would render transparent, so whatever variable
      survives is swapped for the palette the app actually handed over */
   function stripThemeVars(html, theme) {
-    const t = theme || { bg: "#111827", text: "#F9FAFB", accent: "#3B82F6", font: "Montserrat" };
+    const t = theme || THEME_MAP.midnight;
     return String(html == null ? "" : html)
+      .replace(/var\(--(?:secondary|text-secondary)[^)]*\)/g, t.secondary || THEME_MAP.midnight.secondary)
+      .replace(/var\(--support[^)]*\)/g, t.support || THEME_MAP.midnight.support)
       .replace(/var\(--bg[^)]*\)/g, t.bg)
       .replace(/var\(--text[^)]*\)/g, t.text)
       .replace(/var\(--accent[^)]*\)/g, t.accent)
@@ -6928,14 +6930,18 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       setStatusFor(activeChat(), "pptx", "Converting the slides into PowerPoint on this device…");
       toast("Building " + pptx.filename + "…");
 
-      /* one click, one conversion: the timing line makes a slow deck visible
-         in the console instead of only in the wait */
+      /* Wait for the fonts used by the attached slides before measuring them.
+         A first download need not have opened the preview, so the font files
+         may still be loading even though their CSS families are declared. */
       const convertStart = performance.now();
+      if (document.fonts && document.fonts.ready) {
+        container.getBoundingClientRect(); // start loads for off-screen text
+        await document.fonts.ready;
+      }
       const blob = await exportToPptx(targets.length === 1 ? targets[0] : targets, {
         skipDownload: true,          // we save it ourselves, exactly once
-        autoEmbedFonts: true,        // Montserrat + Inter travel inside the file,
-                                     // so the deck looks the same on a machine
-                                     // that has neither font installed
+        autoEmbedFonts: true,        // embed detected webfonts when their CSS
+                                     // and font files are reachable
         fileName: pptx.filename,
         layout: "LAYOUT_16x9",       // 10 x 5.625 in — 960x540 at 96 dpi
       });
