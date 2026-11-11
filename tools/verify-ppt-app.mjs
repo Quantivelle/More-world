@@ -66,8 +66,23 @@ const app = read("app.js");
 const server = read("server.js");
 const sw = read("sw.js");
 
-check("app.js: no ppt reference of any kind", /ppt/i.test(app), false);
-check("app.js: no PowerPoint / deck-card / filler references", /PowerPoint|data-pptx|js\/ppt\.js|ppt_catalog/i.test(app), false);
+/* The dom-to-pptx rebuild legitimately reintroduces the words pptx and
+   PowerPoint, so the old blanket "app.js must not contain 'ppt'" proxies are
+   retired. What must stay gone is the template/catalog machinery itself —
+   these checks now target the legacy identifiers directly, and assert that
+   the new HTML-based tool is defined and wired. */
+check(
+  "app.js: legacy template PPT system absent",
+  /ppt_catalog|PPT_TEMPLATES|pptTemplateName|buildPptFromTemplate|data-ppt-card|deck-card|make_pptx_templates|js\/ppt\.js/i.test(
+    app
+  ),
+  false
+);
+check(
+  "app.js: PPT_TOOL_DOC defined and wired into the prompt",
+  /const PPT_TOOL_DOC = `/.test(app) && /parts\.push\(PPT_TOOL_DOC\);/.test(app),
+  true
+);
 check("server.js: no ppt reference of any kind", /ppt/i.test(server), false);
 check("sw.js: no ppt reference of any kind", /ppt/i.test(sw), false);
 

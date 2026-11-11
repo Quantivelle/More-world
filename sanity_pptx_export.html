@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sanity 1 — dom-to-pptx converts a hidden HTML slide to .pptx</title>
+  <style>
+    body { font-family: sans-serif; max-width: 820px; margin: 32px auto; padding: 0 16px; line-height: 1.5; }
+    h1 { font-size: 20px; }
+    code { background: #f2f2f2; padding: 1px 4px; border-radius: 3px; }
+    #result {
+      border: 2px solid #ccc; border-radius: 4px; padding: 14px;
+      white-space: pre-wrap; font-weight: 700; font-size: 15px;
+    }
+    #result[data-state="pass"] { border-color: #1a7f37; background: #eafaef; color: #0b3d1c; }
+    #result[data-state="fail"] { border-color: #c62828; background: #fdecec; color: #6b1010; }
+    #log {
+      margin-top: 12px; border: 1px solid #ccc; border-radius: 4px; padding: 12px;
+      white-space: pre-wrap; font-family: monospace; font-size: 12.5px; color: #222;
+    }
+    #again { margin-top: 12px; padding: 7px 14px; font: inherit; cursor: pointer; }
+    .hint { color: #666; font-size: 13px; }
+  </style>
+</head>
+<body>
+  <h1>Sanity 1 — <code>dom-to-pptx</code> HTML → PPTX</h1>
+
+  <p>
+    Proves one thing only: a real browser can render a hidden 960&times;540 slide,
+    hand it to <code>dom-to-pptx</code>, and get back a downloadable
+    <code>.pptx</code> file. It does <b>not</b> touch <code>app.js</code>, does not
+    build any prompt, and does not parse chat output — that is the next step.
+  </p>
+  <p class="hint">
+    The slide lives off-screen (<code>left:&nbsp;-9999px</code>) so it renders with
+    real layout but never flashes on screen. One file should download:
+    <code>sanity-test.pptx</code>.
+  </p>
+
+  <div id="result" role="status" aria-live="polite">Running…</div>
+  <button id="again" type="button" hidden>Download again</button>
+  <div id="log"></div>
+
+  <!-- The slide under test. Off-screen, not display:none, so it has real
+       layout for the library's getBoundingClientRect() measurements.
+       960x540 == 16:9 at 96 DPI. -->
+  <div id="slide-container" style="width: 960px; height: 540px; position: absolute; left: -9999px;"></div>
+
+  <script type="module">
+    /* ---------------------------------------------------------------------
+       Verified API (dom-to-pptx@2.1.2, read from the published package, not
+       guessed):
+         dist/dom-to-pptx.mjs  ->  export { applyBrowserAnimations, exportToPptx }
+         exportToPptx(target, options) -> Promise<Blob>
+           target : HTMLElement | CSS selector | Array of either (multi-slide)
+           options.fileName     default "export.pptx"
+           options.skipDownload default false  -> when false it downloads itself
+         Browser bundle (jsDelivr) exposes the same API as window.domToPptx.
+       We pass skipDownload:true so the blob is validated BEFORE anything is
+       written to disk, and so exactly one download happens (ours).
+       --------------------------------------------------------------------- */
+
+    const ESM_SPECIFIER = "https://esm.sh/dom-to-pptx@2.1.2";
+    const UMD_SRC = "https://cdn.jsdelivr.net/npm/dom-to-pptx@2.1.2/dist/dom-to-pptx.bundle.js";
+
+    const IMPORT_TIMEOUT_MS = 20000;
+    const FALLBACK_TIMEOUT_MS = 30000;
+    const EXPORT_TIMEOUT_MS = 90000;
+    const FILE_NAME = "sanity-test.pptx";
+
+    const resultEl = document.getElementById("result");
+    const logEl = document.getElementById("log");
+    const againBtn = document.getElementById("again");
+    const slideEl = document.getElementById("slide-container");
+
+    const lines = [];
+    function log(line) {
+      lines.push(line);
+      logEl.textContent = lines.join("\n");
+    }
+    function pass(text) {
+      resultEl.dataset.state = "pass";
+      resultEl.textContent = text;
+    }
+    function fail(text) {
+      resultEl.dataset.state = "fail";
+      resultEl.textContent = text;
+    }
+
+    /* Every async step gets a ceiling: a hung CDN or a stuck export must
+       report FAIL instead of leaving the page on "Running…" forever. */
+    function withTimeout(promise, ms, label) {
+      let timer;
+      const timeout = new Promise((_resolve, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`${label} timed out after ${ms} ms`)),
+          ms
+        );
+      });
+      return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+    }
+
+    function loadScript(src, ms) {
+      return withTimeout(
+        new Promise((resolve, reject) => {
+          const s = document.createElement("script");
+          s.src = src;
+          s.async = true;
+          s.onload = () => resolve();
+          s.onerror = () => reject(new Error(`could not load ${src}`));
+          document.head.appendChild(s);
+        }),
+        ms,
+        `script load (${src})`
+      );
+    }
+
+    /* Primary path: the ESM CDN the app will use. */
+    async function loadViaEsm() {
+      const mod = await withTimeout(
+        import("https://esm.sh/dom-to-pptx@2.1.2"),
+        IMPORT_TIMEOUT_MS,
+        "esm.sh import"
+      );
+      const fn =
+        (mod && mod.exportToPptx) ||
+        (mod && mod.default && mod.default.exportToPptx);
+      if (typeof fn !== "function") {
+        throw new Error(
+          "module loaded but does not export exportToPptx() as a function"
+        );
+      }
+      return { fn, via: `ESM import — ${ESM_SPECIFIER}` };
+    }
+
+    /* Fallback path: the self-contained UMD bundle documented in the README.
+       Only used if esm.sh is blocked/unreachable. Same function, same blob. */
+    async function loadViaUmd() {
+      if (!(window.domToPptx && typeof window.domToPptx.exportToPptx === "function")) {
+        await loadScript(UMD_SRC, FALLBACK_TIMEOUT_MS);
+      }
+      const fn = window.domToPptx && window.domToPptx.exportToPptx;
+      if (typeof fn !== "function") {
+        throw new Error("bundle loaded but window.domToPptx.exportToPptx is missing");
+      }
+      return { fn, via: `UMD bundle — ${UMD_SRC}` };
+    }
+
+    async function loadLibrary() {
+      try {
+        return await loadViaEsm();
+      } catch (esmError) {
+        log(`· esm.sh path failed: ${esmError && esmError.message ? esmError.message : String(esmError)}`);
+        log("· retrying with the jsDelivr UMD bundle…");
+        try {
+          return await loadViaUmd();
+        } catch (umdError) {
+          const e = new Error(
+            `both CDN paths failed.\n` +
+              `  esm.sh : ${esmError && esmError.message ? esmError.message : String(esmError)}\n` +
+              `  jsDelivr: ${umdError && umdError.message ? umdError.message : String(umdError)}`
+          );
+          e.stage = "import";
+          throw e;
+        }
+      }
+    }
+
+    /* 960x540 dark slide, exactly the markup under test. */
+    function buildSlide() {
+      slideEl.innerHTML =
+        '<div style="width: 960px; height: 540px; background: #1A1A2E; color: white; ' +
+        "display: flex; flex-direction: column; justify-content: center; align-items: center; " +
+        'font-family: sans-serif;">' +
+        '<h1 style="font-size: 48px; margin: 0;">Sanity Check</h1>' +
+        '<p style="font-size: 24px;">If you see this in PowerPoint, dom-to-pptx works.</p>' +
+        "</div>";
+    }
+
+    function downloadBlob(blob, name) {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      /* Revoking immediately can cancel the download in Safari/Firefox. */
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    }
+
+    /* A .pptx is a ZIP: first four bytes must be "PK\x03\x04". Catches the
+       "returned a blob, but it is not a real file" failure mode. */
+    async function zipMagic(bytes) {
+      const head = bytes instanceof Uint8Array ? bytes.subarray(0, 4) : new Uint8Array(await bytes.slice(0, 4).arrayBuffer());
+      return Array.from(head)
+        .map((b) => b.toString(16).padStart(2, "0"))
+        .join(" ");
+    }
+
+    let lastBlob = null;
+    againBtn.addEventListener("click", () => {
+      if (lastBlob) downloadBlob(lastBlob, FILE_NAME);
+    });
+
+    async function run() {
+      const started = performance.now();
+
+      /* 1. Render the slide and wait for fonts, so measurement is final. */
+      buildSlide();
+      try {
+        await withTimeout(document.fonts.ready, 5000, "document.fonts.ready");
+      } catch (fontError) {
+        log(`· fonts.ready ignored: ${fontError.message}`);
+      }
+      const box = slideEl.getBoundingClientRect();
+      log(`slide root   : ${Math.round(box.width)}x${Math.round(box.height)} px (expected 960x540)`);
+
+      /* 2. Load the library (never throws out of here unclassified). */
+      const { fn, via } = await loadLibrary();
+      log(`library      : ${via}`);
+
+      /* 3. Convert. skipDownload keeps it a pure function call. */
+      let out;
+      try {
+        out = await withTimeout(
+          Promise.resolve().then(() =>
+            fn(slideEl, { fileName: FILE_NAME, skipDownload: true })
+          ),
+          EXPORT_TIMEOUT_MS,
+          "exportToPptx"
+        );
+      } catch (exportError) {
+        const e = new Error(exportError && exportError.message ? exportError.message : String(exportError));
+        e.stage = "export";
+        throw e;
+      }
+
+      /* 4. Validate the shape of the result before trusting it. */
+      const isBlob = out instanceof Blob;
+      const isBytes = out instanceof Uint8Array;
+      if (!isBlob && !isBytes) {
+        const e = new Error(`got ${Object.prototype.toString.call(out)} instead of a Blob/Uint8Array`);
+        e.stage = "not-blob";
+        throw e;
+      }
+
+      const size = isBlob ? out.size : out.byteLength;
+      if (!size) {
+        const e = new Error("output is 0 bytes");
+        e.stage = "export";
+        throw e;
+      }
+
+      const magic = await zipMagic(out);
+      if (magic !== "50 4b 03 04") {
+        const e = new Error(`output does not start with ZIP magic bytes (got ${magic})`);
+        e.stage = "export";
+        throw e;
+      }
+
+      const blob = isBlob ? out : new Blob([out], { type: "application/vnd.openxmlformats-officedocument.presentationml.presentation" });
+      lastBlob = blob;
+
+      /* 5. Download once, then report. */
+      downloadBlob(blob, FILE_NAME);
+
+      log(`output       : ${isBlob ? "Blob" : "Uint8Array"} · ${(size / 1024).toFixed(1)} KB · ZIP magic ${magic} OK`);
+      log(`file         : ${FILE_NAME}`);
+      log(`elapsed      : ${Math.round(performance.now() - started)} ms`);
+      log("open the .pptx in PowerPoint/LibreOffice and check the text, colors and layout.");
+
+      pass("PASS: dom-to-pptx export succeeded");
+      againBtn.hidden = false;
+    }
+
+    run().catch((error) => {
+      const message = error && error.message ? error.message : String(error);
+      const stage = error && error.stage;
+
+      if (stage === "import") {
+        fail("FAIL: CDN import failed");
+        log(message);
+      } else if (stage === "not-blob") {
+        fail("FAIL: Output is not a Blob");
+        log(message);
+      } else {
+        fail("FAIL: Export failed - " + message);
+      }
+
+      log("");
+      log(String((error && error.stack) || error || ""));
+      console.error("[sanity_pptx_export]", error);
+    });
+  </script>
+</body>
+</html>

@@ -525,6 +525,8 @@
     return l === "files" || /^(?:doc|docx|docu|document|word|worddoc|worddocument)$/.test(l);
   };
   const isPdfFenceLang = (lang) => /^(?:pdf|pdf-form|pdfform)$/.test(String(lang || "").toLowerCase().trim());
+  /* the HTML-to-PPTX tool block — JSON payload, machine data, never rendered */
+  const isPptxFenceLang = (lang) => /^(?:pptx|powerpoint)$/.test(String(lang || "").toLowerCase().trim());
   /* the task tool block — tool data, never rendered */
   const isTaskToolFenceLang = (lang) => /^(?:task|tasks|reminder|reminders|todo|todos|remind)$/.test(String(lang || "").toLowerCase().trim());
   /* true when some code or text is a tool call (web_search / web_fetch and
@@ -586,7 +588,7 @@
     const s = String(text == null ? "" : text);
     const kept = [];
     s.replace(/```[ \t]*([\w+-]*)[ \t]*\r?\n?([\s\S]*?)```/g, (m, lang, body) => {
-      if (isDocFenceLang(lang) || isPdfFenceLang(lang)) {
+      if (isDocFenceLang(lang) || isPdfFenceLang(lang) || isPptxFenceLang(lang)) {
         kept.push(m);
       }
       return m;
@@ -619,6 +621,7 @@
         // the document tool block: raw JSON, never rendered — not even while it streams
         if (isDocFenceLang(lang)) continue;
         if (isPdfFenceLang(lang)) continue;
+        if (isPptxFenceLang(lang)) continue;
         // task / reminder tool blocks are tool data, never rendered
         if (isTaskToolFenceLang(lang)) continue;
         // tool calls are shown as system status only — never as code
@@ -730,6 +733,8 @@
     document: { state: "writing", text: "Creating your document", sound: null },
     pdf: { state: "writing", text: "Creating your PDF", sound: null },
     pdferror: { state: "error", text: "The PDF could not be built", sound: null },
+    pptx: { state: "writing", text: "Creating your presentation", sound: null },
+    pptxerror: { state: "error", text: "The presentation could not be built", sound: null },
     docerror: { state: "error", text: "The document could not be built", sound: null },
     docskip: { state: "error", text: "No file was built for this reply", sound: null },
     truncated: { state: "error", text: "The answer is incomplete", sound: null },
@@ -762,6 +767,8 @@
     document: "i-file",
     pdf: "i-file",
     pdferror: "i-x",
+    pptx: "i-file",
+    pptxerror: "i-x",
     docerror: "i-x",
     docskip: "i-file",
     truncated: "i-x",
@@ -858,6 +865,15 @@
         "Filled its tags with the values from the tool call.",
         "Assembled the file in the browser — nothing was uploaded.",
         "The card under the answer carries the Preview and the Download buttons.",
+      ],
+    },
+    pptx: {
+      info: "The slide deck is being prepared on this device.",
+      lines: [
+        "Wrote every slide as HTML and CSS — a 960x540 page per slide — and kept the payload out of the chat.",
+        "Recorded the filename and the slide markup from the tool call.",
+        "The card under the answer carries the Preview and the Download buttons.",
+        "The .pptx itself is converted on demand, in your browser, when you ask for it.",
       ],
     },
     truncated: {
@@ -1436,6 +1452,8 @@
         acts.appendChild(b("i-download", "Download " + m.doc.filename, () => downloadDocx(m.doc)));
       if (m.pdf && m.pdf.filename)
         acts.appendChild(b("i-download", "Download " + m.pdf.filename, () => downloadPdf(m.pdf)));
+      if (m.pptx && m.pptx.filename)
+        acts.appendChild(b("i-download", "Download " + m.pptx.filename, () => downloadPptx(m.pptx)));
     }
     return acts;
   }
@@ -1499,6 +1517,9 @@
     if (docCard) col.insertAdjacentHTML("beforeend", docCard);
     const pdfCard = m.role === "assistant" ? pdfCardHtml(m) : "";
     if (pdfCard) col.insertAdjacentHTML("beforeend", pdfCard);
+    // a presentation built for this answer gets its own card too
+    const pptxCard = m.role === "assistant" ? pptxCardHtml(m) : "";
+    if (pptxCard) col.insertAdjacentHTML("beforeend", pptxCard);
     col.appendChild(meta);
     col.appendChild(acts);
     wrap.appendChild(av);
@@ -1584,12 +1605,14 @@
     parts.push(webToolDoc());
     // the assistant can always manage the task list
     parts.push(taskSystemBlock());
-    // the assistant can create HTML artifacts (presentations, dashboards, etc.)
+    // the assistant can create HTML artifacts (interactive dashboards, games, etc.)
     parts.push(ARTIFACT_TOOL_DOC);
     // the assistant can hand back a finished Word file
     parts.push(documentToolDoc());
     // the assistant can hand back a filled PDF form
     parts.push(pdfToolDoc());
+    // the assistant can hand back a real PowerPoint file via HTML
+    parts.push(PPT_TOOL_DOC);
     // only when this turn's message really asks for a file
     const docNote = documentRequestNote(chat);
     if (docNote) parts.push(docNote);
@@ -1961,7 +1984,8 @@ Never explain. Output only the JSON.`;
         // remains visible, while the skeleton replaces only the tool payload.
         if (!docTurn) {
           const detected = DOC_FENCE_RE.test(acc) || extractDocOps(acc).ops.length > 0 ||
-            typeof extractPdfOps === "function" && (PDF_FENCE_RE.test(acc) || extractPdfOps(acc).ops.length > 0);
+            typeof extractPdfOps === "function" && (PDF_FENCE_RE.test(acc) || extractPdfOps(acc).ops.length > 0) ||
+            typeof extractPptxOps === "function" && (PPTX_FENCE_RE.test(acc) || extractPptxOps(acc).ops.length > 0);
           docTurn = detected;
         }
         const lb = live.querySelector(".body");
@@ -1974,9 +1998,13 @@ Never explain. Output only the JSON.`;
             : "";
           const visiblePlan = plan || fallbackPlan;
           if (lb) lb.innerHTML = visiblePlan ? md(visiblePlan) : "";
+          const pptxDetected =
+            typeof extractPptxOps === "function" &&
+            ((typeof PPTX_FENCE_RE !== "undefined" && PPTX_FENCE_RE.test(acc)) || extractPptxOps(acc).ops.length > 0);
           const pdfDetected =
             (typeof PDF_FENCE_RE !== "undefined" && PDF_FENCE_RE.test(acc)) || pdfParsed.length > 0;
-          if (pdfDetected) showPdfCreating(assistant, live, chat);
+          if (pptxDetected) showPptxCreating(assistant, live, chat);
+          else if (pdfDetected) showPdfCreating(assistant, live, chat);
           else showDocCreating(assistant, live, chat);
         } else if (lb) {
           lb.innerHTML = md(slice);
@@ -2371,7 +2399,8 @@ Never explain. Output only the JSON.`;
             : e.message || String(e);
         const hasPendingToolPayload =
           DOC_FENCE_RE.test(acc) ||
-          (typeof PDF_FENCE_RE !== "undefined" && PDF_FENCE_RE.test(acc));
+          (typeof PDF_FENCE_RE !== "undefined" && PDF_FENCE_RE.test(acc)) ||
+          (typeof PPTX_FENCE_RE !== "undefined" && PPTX_FENCE_RE.test(acc));
         if (!hasPendingToolPayload) acc += (acc ? "\n\n" : "") + `⚠︎ ${msg}`;
         assistant.retryable = true;
         toast("Request failed");
@@ -2402,7 +2431,10 @@ Never explain. Output only the JSON.`;
             ? extractPdfOps(stripped)
             : { ops: [], clean: stripped, summary: "" };
           const { ops: docOps, clean: afterDoc, summary: documentSummary } = extractDocOps(afterPdf);
-          let clean = afterDoc;
+          const { ops: pptxOps, clean: afterPptx, summary: pptxSummary } = typeof extractPptxOps === "function"
+            ? extractPptxOps(afterDoc)
+            : { ops: [], clean: afterDoc, summary: "" };
+          let clean = afterPptx;
 
           // Keep only a short plan from document turns; never expose internal
           // document-writing analysis or the payload as chat prose.
@@ -2464,13 +2496,20 @@ Never explain. Output only the JSON.`;
             if (typeof showPdfCreating === "function") showPdfCreating(assistant, null, chat);
             builtPdf = await runPdfOps(pdfOps, chat, assistant, pdfSummary);
           }
-          if (!acc && (builtDoc || builtPdf)) acc = "";
+          // the presentation: the HTML is stashed on the message, the file
+          // itself is only built when the user presses Download (step 4)
+          let builtPptx = null;
+          if (pptxOps.length) {
+            if (typeof showPptxCreating === "function") showPptxCreating(assistant, null, chat);
+            builtPptx = await runPptxOps(pptxOps, chat, assistant, pptxSummary);
+          }
+          if (!acc && (builtDoc || builtPdf || builtPptx)) acc = "";
         }
       } catch (e) {
         console.warn("[tool-ops]", (e && e.message) || e);
       }
 
-      if (!acc && reason && !(assistant.doc && assistant.doc.filename) && !(assistant.pdf && assistant.pdf.filename)) {
+      if (!acc && reason && !(assistant.doc && assistant.doc.filename) && !(assistant.pdf && assistant.pdf.filename) && !(assistant.pptx && assistant.pptx.filename)) {
         // Thinking output is never a substitute for the final answer. If an
         // Extended Thinking model stops without content, the turn reports that
         // instead of leaking its internal reasoning into the chat bubble.
@@ -2481,6 +2520,7 @@ Never explain. Output only the JSON.`;
       const lastKind = ((assistant.steps || []).slice(-1)[0] || {}).kind;
       const readyDoc = !failed && assistant.doc && assistant.doc.filename ? assistant.doc : null;
       const readyPdf = !failed && assistant.pdf && assistant.pdf.filename ? assistant.pdf : null;
+      const readyPptx = !failed && assistant.pptx && assistant.pptx.filename ? assistant.pptx : null;
       if (readyDoc) {
         setStatusFor(
           chat,
@@ -2493,8 +2533,14 @@ Never explain. Output only the JSON.`;
           "done",
           "Answer ready — " + readyPdf.filename + " was generated. Preview it on the card below, or press Download to save it."
         );
+      } else if (readyPptx) {
+        setStatusFor(
+          chat,
+          "done",
+          "Answer ready — " + readyPptx.filename + " was generated. Preview it on the card below, or press Download to save it."
+        );
         /* an answer the model never finished is never reported as complete */
-      } else if (!failed && !readyDoc && !readyPdf && acc && lastKind !== "stopped" && lastKind !== "error" && lastKind !== "docerror" && lastKind !== "pdferror" && lastKind !== "truncated" && lastKind !== "docskip") {
+      } else if (!failed && !readyDoc && !readyPdf && !readyPptx && acc && lastKind !== "stopped" && lastKind !== "error" && lastKind !== "docerror" && lastKind !== "pdferror" && lastKind !== "truncated" && lastKind !== "docskip") {
         const chars = acc.length;
         const words = acc.trim() ? acc.trim().split(/\s+/).length : 0;
         setStatusFor(chat, "done", "The reply is complete — " + chars + " characters, " + words + " word" + (words === 1 ? "" : "s") + ".");
@@ -3291,11 +3337,13 @@ Never explain. Output only the JSON.`;
   let currentArtifact = null;
   let currentDoc = null; // the Word file open in the side pane
   let currentPdf = null; // the PDF file open in the side pane
+  let currentPptx = null; // the presentation open in the side pane
 
   async function openArtifact(id) {
     const a = S.artifacts.find((x) => x.id === id);
     if (!a) return;
     currentDoc = null;
+    currentPptx = null;
     ["#btnApPrev", "#btnApNext", "#btnApCopy"].forEach((s) => { $(s).hidden = false; });
     currentArtifact = a.id;
     const list = S.artifacts.filter((x) => x.chatId === a.chatId);
@@ -3356,6 +3404,7 @@ Never explain. Output only the JSON.`;
     $("#app").classList.remove("has-artifact");
     currentArtifact = null;
     currentDoc = null;
+    currentPptx = null;
     if (currentPdf && currentPdf.url) {
       try { URL.revokeObjectURL(currentPdf.url); } catch {}
     }
@@ -3860,12 +3909,14 @@ Rules:
 
   /* ---------------------------------------------------------
      the assistant's HTML artifact capability — it can create
-     presentations, dashboards, calculators, games, documents
-     as interactive HTML artifacts that render in the chat
+     interactive dashboards, calculators, games and tools as HTML
+     artifacts that render in the chat (NOT slide decks or files)
      --------------------------------------------------------- */
-  const ARTIFACT_TOOL_DOC = `You can create interactive HTML artifacts (presentations, dashboards, calculators, games, documents, visualizations, etc.) that render directly in the chat.
+  const ARTIFACT_TOOL_DOC = `You can create interactive HTML artifacts (dashboards, calculators, games, visualizations, tools) that render directly in the chat.
 
 An artifact is an interactive page, never a file. Never present an artifact as a downloadable document file.
+
+Use HTML artifacts ONLY for interactive dashboards, games, or tools that the user should interact with inside the chat. NEVER use an HTML artifact for a PowerPoint presentation, slide deck, or document. If the user asks for slides to download, you MUST use the \`\`\`pptx tool instead.
 
 To create an artifact, output a fenced code block with "html" as the language. The artifact will appear as an interactive card the user can open, expand, and use.
 
@@ -3889,12 +3940,36 @@ To create an artifact, output a fenced code block with "html" as the language. T
 \`\`\`
 
 Guidelines:
-- Use HTML artifacts for: interactive experiences in the chat, data dashboards, interactive calculators, games, forms, documents with formatting, visualizations, prototypes, or any self-contained web experience.
+- Use HTML artifacts for: interactive experiences in the chat, data dashboards, interactive calculators, games, forms, visualizations, prototypes, or any self-contained web experience.
 - The artifact runs in a sandboxed iframe — include all CSS/JS inline or via CDN links.
-- For interactive slides inside the chat, use Reveal.js via CDN or simple slide navigation with CSS/JS.
 - For charts: use Chart.js, D3.js, or simple CSS/SVG.
 - Keep artifacts self-contained and working offline when possible (use CDN with fallbacks).
-- The artifact is NOT a replacement for answering — use it when the user explicitly asks for a presentation, dashboard, tool, or interactive experience, or when a visual/interactive format is clearly better than text.`;
+- The artifact is NOT a replacement for answering — use it when the user explicitly asks for an interactive dashboard, tool, or interactive experience, or when a visual/interactive format is clearly better than text.`;
+
+  /* the assistant's PPTX capability — it writes the HTML/CSS of every slide
+     and the app converts that HTML into native, editable PowerPoint shapes
+     with dom-to-pptx. Same single-turn contract as the other file tools:
+     short visible plan -> exactly ONE fenced block -> 1-3 sentence note. */
+  const PPT_TOOL_DOC = `You can generate a real, downloadable PowerPoint presentation (.pptx) for the user. Because you have full control over HTML and CSS, you can create incredibly professional, custom layouts. 
+
+Before the PPTX block, write a short 2-4 line plan describing the visual theme, the slide types, and the filename. Immediately emit exactly ONE fenced block using the label pptx.
+
+${"```"}pptx
+{"filename": "the-future-of-ai.pptx", "html": "<div class='slide' style='width: 960px; height: 540px; background: #111827; color: #F9FAFB; display: flex; flex-direction: column; justify-content: center; padding: 80px; font-family: system-ui, sans-serif; box-sizing: border-box;'><h1 style='font-size: 64px; margin: 0 0 20px 0; font-weight: 800;'>The Future of AI</h1><p style='font-size: 28px; color: #9CA3AF;'>A brief overview</p></div><div class='slide' style='width: 960px; height: 540px; background: #FFFFFF; color: #111827; display: flex; flex-direction: row; align-items: stretch; padding: 60px; font-family: system-ui, sans-serif; box-sizing: border-box; gap: 40px;'><div style='flex: 1; display: flex; flex-direction: column; justify-content: center;'><h2 style='font-size: 48px; margin: 0 0 20px 0; color: #3B82F6;'>The Shift</h2><p style='font-size: 24px; line-height: 1.5;'>AI is moving from text to execution.</p></div><div style='flex: 1; background: #F3F4F6; border-radius: 16px; display: flex; align-items: center; justify-content: center; font-size: 96px; font-weight: bold; color: #E5E7EB;'>03</div></div>"}
+${"```"}
+
+=== RULES FOR PPTX HTML ===
+1. Output ONLY valid JSON with "filename" and "html" keys. The HTML value must be a string of one or more <div> elements.
+2. Every slide MUST have exactly: width: 960px; height: 540px; box-sizing: border-box; and use inline styles.
+3. PREMIUM DESIGN STANDARDS:
+   - Use a sophisticated color palette (e.g., dark mode with vibrant accents, or clean minimalist white with deep text colors). 
+   - DO NOT use default bullet points. Use flexbox grids, large typography, and generous whitespace.
+   - Every slide should have a dominant visual element (a huge number, a bold quote, a split-screen layout).
+   - Limit text: max 3-4 bullet points per slide, max 15 words per bullet.
+   - Use standard system fonts (system-ui, -apple-system, Segoe UI). Do not rely on external fonts or images.
+4. No external assets (no <img>, no <link>). Use CSS gradients, border-radius, and SVG shapes (inline) for visual interest.
+5. Escape any double quotes inside the HTML string.
+6. After the JSON block, add 1-3 concise sentences explaining the slides.`;
 
   const PDF_TOOL_DOC = `You can generate a real premium PDF (.pdf) for the user. Before the PDF block, write a short 2-5 line plan describing the PDF purpose, the document style, the visual theme, and the filename. Emit exactly one fenced block using the label pdf:
 
@@ -4480,7 +4555,9 @@ Before generating the payload, design the document for its audience and purpose:
     /* a PDF payload is machine data too — strip it before it can
        reach the clipboard, speech, or an export */
     const afterPdfOps = typeof extractPdfOps === "function" ? extractPdfOps(untooled) : { ops: [], clean: untooled };
-    const extracted = extractDocOps(afterPdfOps.clean);
+    /* a PPTX payload is machine data too */
+    const afterPptxOps = typeof extractPptxOps === "function" ? extractPptxOps(afterPdfOps.clean) : { ops: [], clean: afterPdfOps.clean };
+    const extracted = extractDocOps(afterPptxOps.clean);
     if (!extracted.ops.length) return extracted.clean || "";
     const plan = condenseDocumentPlan(extracted.clean);
     return plan || deriveDocumentPlan(extracted.ops[0]);
@@ -6001,6 +6078,61 @@ Rules: only save personal, durable facts about the user — never secrets, crede
 
   const PDF_FENCE_RE = /```[ \t]*(?:pdf|pdf-form|pdfform)\b/i;
 
+  /* the HTML-to-PPTX tool: same shape as extractPdfOps, but the payload is
+     {filename, html} — only a payload carrying real slide HTML counts, so a
+     stray ```pptx block of prose is left alone instead of being swallowed */
+  const isPptxOpPayload = (o) =>
+    !!o &&
+    typeof o === "object" &&
+    typeof o.html === "string" &&
+    o.html.trim().length > 0;
+
+  /* a deck payload is recognisable by its filename or by real slide markup —
+     this gate keeps an ordinary ```json blob that happens to carry an "html"
+     key from being turned into a presentation */
+  const looksLikeSlideDeck = (o) =>
+    /\.pptx$/i.test(String(o.filename || "").trim()) ||
+    /class\s*=\s*["']slide["']/i.test(String(o.html || "")) ||
+    /width:\s*960px/i.test(String(o.html || ""));
+
+  function extractPptxOps(text) {
+    const original = String(text == null ? "" : text);
+    let s = original;
+    const out = [];
+    s = s.replace(/```[ \t]*(?:pptx|powerpoint)[ \t]*\r?\n?([\s\S]*?)```/gi, (m, body) => {
+      const ops = parseOpsBody(body).filter(isPptxOpPayload);
+      ops.forEach((o) => out.push(o));
+      return ops.length ? "" : m; // prose, not a tool call -> leave the block alone
+    });
+    /* Accept a model that emits the payload under a generic fence label
+       (e.g. ```json). Narrow on purpose: only a payload that looks like a deck
+       qualifies, so a fenced JSON blob in ordinary chat is left alone. */
+    if (!out.length) {
+      s = s.replace(/```[^\r\n]*\r?\n([\s\S]*?)```/gi, (m, body) => {
+        const ops = parseOpsBody(body).filter(isPptxOpPayload).filter(looksLikeSlideDeck);
+        if (!ops.length) return m;
+        ops.forEach((o) => out.push(o));
+        return "";
+      });
+    }
+    if (!out.length) {
+      const open = original.match(/```[ \t]*(?:pptx|powerpoint)[ \t]*\r?\n/i);
+      if (open) {
+        const payload = original.slice(open.index + open[0].length).replace(/```[\s\S]*$/, "");
+        parseOpsBody(payload).filter(isPptxOpPayload).forEach((o) => out.push(o));
+        if (out.length) s = s.slice(0, open.index).trim();
+      }
+    }
+    const payloadEnd = out.length ? (() => {
+      const m = original.match(/```[ \t]*(?:pptx|powerpoint)[ \t]*\r?\n?([\s\S]*?)```/i);
+      return m ? (m.index + m[0].length) : original.length;
+    })() : -1;
+    const summary = payloadEnd >= 0 ? original.slice(payloadEnd).replace(/```[\s\S]*$/g, "").replace(/\s+/g, " ").trim() : "";
+    return { ops: out, clean: s.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim(), summary };
+  }
+
+  const PPTX_FENCE_RE = /```[ \t]*(?:pptx|powerpoint)\b/i;
+
   function extractDocOps(text) {
     const out = [];
     const original = String(text == null ? "" : text);
@@ -6323,6 +6455,28 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     );
   }
 
+  function pptxCardHtml(m) {
+    const pptx = m && m.pptx;
+    if (!pptx || !pptx.filename) return "";
+    const slides = pptx.html ? (String(pptx.html).match(/class\s*=\s*["']slide["']/g) || []).length : 0;
+    const meta = "PowerPoint presentation" + (slides ? " &middot; " + slides + " slide" + (slides === 1 ? "" : "s") : "");
+    return (
+      `<figure class="doc-card" data-pptx-card="${esc(m.id || "")}">` +
+      `<figcaption class="doc-head">` +
+      `<span class="doc-badge">${icon("i-file", "ic sm")}</span>` +
+      `<span class="doc-id"><b>${esc(pptx.filename)}</b><small>${meta}</small></span>` +
+      `<span class="grow"></span>` +
+      `<button type="button" class="btn ghost" data-pptx-open>Preview</button>` +
+      `<button type="button" class="btn" data-pptx-dl>Download</button>` +
+      `</figcaption>` +
+      `<div class="doc-sheet" data-pptx-open title="Click to preview">` +
+      `<div style="padding: 40px; text-align: center; color: var(--muted); font-style: italic;">Presentation generated. Click to preview slides.</div>` +
+      `</div>` +
+      `</figure>` +
+      `<p class="body doc-after-summary" data-pptx-summary>${esc((pptx && pptx.summary) || m.summary || "Your presentation is ready to download.")}</p>`
+    );
+  }
+
   /* the message node is never rebuilt after the answer finishes, so the
      card is put into the live node once the file exists */
   function refreshDocCard(m, node) {
@@ -6332,12 +6486,15 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     if (old) old.remove();
     const oldPdf = host.querySelector("[data-pdf-card]");
     if (oldPdf) oldPdf.remove();
+    const oldPptx = host.querySelector("[data-pptx-card]");
+    if (oldPptx) oldPptx.remove();
     host.querySelectorAll("[data-doc-summary]").forEach((el) => el.remove());
     host.querySelectorAll("[data-pdf-summary]").forEach((el) => el.remove());
+    host.querySelectorAll("[data-pptx-summary]").forEach((el) => el.remove());
     /* every file this answer carries gets its card, in the same order the
        thread renders them: a reply that built a document and a PDF shows
        both, not just the first one */
-    const html = [docCardHtml(m), pdfCardHtml(m)].filter(Boolean).join("");
+    const html = [docCardHtml(m), pdfCardHtml(m), pptxCardHtml(m)].filter(Boolean).join("");
     if (html) {
       const body = host.querySelector(".body");
       if (body) body.insertAdjacentHTML("afterend", html);
@@ -6361,7 +6518,8 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     const genericFence = /```[^\r\n]*\r?\n([\s\S]*?)(?:```|$)/gi;
     let genericMatch;
     while ((genericMatch = genericFence.exec(s))) {
-      if (typeof extractDocOps === "function" && extractDocOps(genericMatch[0]).ops.length) {
+      const isDeck = typeof extractPptxOps === "function" && extractPptxOps(genericMatch[0]).ops.length > 0;
+      if (isDeck || (typeof extractDocOps === "function" && extractDocOps(genericMatch[0]).ops.length)) {
         genericFenceIndex = genericMatch.index;
         break;
       }
@@ -6451,9 +6609,11 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     if (!m) return;
     const host = node || $("#threadInner").querySelector('[data-id="' + m.id + '"]');
     if (host) {
-      // Remove any accidental Word skeleton from the same live message.
+      // Remove any accidental Word/PPT skeleton from the same live message.
       host.querySelectorAll("[data-doc-card]").forEach((el) => el.remove());
       host.querySelectorAll("[data-doc-summary]").forEach((el) => el.remove());
+      host.querySelectorAll("[data-pptx-card]").forEach((el) => el.remove());
+      host.querySelectorAll("[data-pptx-summary]").forEach((el) => el.remove());
       const body = host.querySelector(".body");
       if (body && !host.querySelector("[data-pdf-card]")) body.insertAdjacentHTML("afterend",
         `<figure class="doc-card is-skeleton" data-pdf-card="" aria-busy="true" aria-label="Creating your PDF">` +
@@ -6465,6 +6625,28 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     setStatusFor(chat || activeChat(), "pdf", "Authoring the PDF document and preparing its preview.");
   }
 
+  /* the model is writing its deck: the JSON never renders (md skips the
+     fence) — a skeleton card stands in until the card is ready */
+  function showPptxCreating(m, node, chat) {
+    if (!m) return;
+    const host = node || $("#threadInner").querySelector('[data-id="' + m.id + '"]');
+    if (host) {
+      // one skeleton per live message: drop the other tools' skeletons
+      host.querySelectorAll("[data-doc-card]").forEach((el) => el.remove());
+      host.querySelectorAll("[data-doc-summary]").forEach((el) => el.remove());
+      host.querySelectorAll("[data-pdf-card]").forEach((el) => el.remove());
+      host.querySelectorAll("[data-pdf-summary]").forEach((el) => el.remove());
+      const body = host.querySelector(".body");
+      if (body && !host.querySelector("[data-pptx-card]")) body.insertAdjacentHTML("afterend",
+        `<figure class="doc-card is-skeleton" data-pptx-card="" aria-busy="true" aria-label="Creating your presentation">` +
+        `<figcaption class="doc-head"><span class="doc-badge">${icon("i-file", "ic sm")}</span>` +
+        `<span class="doc-id"><b class="sk-line" style="width:190px"></b><small>Creating your presentation…</small></span><span class="grow"></span></figcaption>` +
+        `<div class="doc-sheet"><span class="sk-block" style="width:55%;height:16px"></span><span class="sk-block" style="width:100%;height:11px"></span><span class="sk-block" style="width:92%;height:11px"></span><span class="sk-block" style="width:100%;height:92px;margin-top:14px"></span></div></figure>`
+      );
+    }
+    setStatusFor(chat || activeChat(), "pptx", "Laying out the slides and preparing the presentation card.");
+  }
+
   /* show the skeleton (once) and move the system indicator to "creating" */
   function showDocCreating(m, node, chat) {
     if (!m) return;
@@ -6473,6 +6655,8 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       // remove a PDF skeleton the same live message picked up first
       host.querySelectorAll("[data-pdf-card]").forEach((el) => el.remove());
       host.querySelectorAll("[data-pdf-summary]").forEach((el) => el.remove());
+      host.querySelectorAll("[data-pptx-card]").forEach((el) => el.remove());
+      host.querySelectorAll("[data-pptx-summary]").forEach((el) => el.remove());
       host.querySelectorAll("[data-doc-summary]").forEach((el) => el.remove());
     }
     if (host && !host.querySelector("[data-doc-card]")) {
@@ -6491,6 +6675,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     const doc = m && m.doc;
     if (!doc || !doc.filename) return;
     currentDoc = doc;
+    currentPptx = null;
     currentArtifact = null;
     $("#apName").textContent = doc.filename;
     $("#apMeta").textContent = docTemplateName(doc.template) + " · Word file";
@@ -6518,6 +6703,142 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     const { generateFilledPdf } = await import("./pdf.js");
     const result = await generateFilledPdf(templateUrl, data);
     return { template: templateKey, filename, data, size: result.blob.size };
+  }
+
+  /* ---------------------------------------------------------
+     the presentation engine — dom-to-pptx turns the model's HTML
+     into native, editable PowerPoint shapes, in this browser
+     --------------------------------------------------------- */
+  const PPTX_CDN_ESM = "https://esm.sh/dom-to-pptx@2.1.2";
+  const PPTX_CDN_UMD = "https://cdn.jsdelivr.net/npm/dom-to-pptx@2.1.2/dist/dom-to-pptx.bundle.js";
+  let pptxExportFn = null;   // resolved converter, kept for the session
+  let pptxBusy = false;      // one conversion at a time
+
+  /* Loaded on demand: nothing is fetched until the first download. esm.sh
+     first (the specifier sanity_pptx_export.html proved), then the
+     self-contained jsDelivr bundle. Both expose exportToPptx(). */
+  async function loadPptxExporter() {
+    if (typeof pptxExportFn === "function") return pptxExportFn;
+    try {
+      const mod = await import("https://esm.sh/dom-to-pptx@2.1.2");
+      const fn = (mod && mod.exportToPptx) || (mod && mod.default && mod.default.exportToPptx);
+      if (typeof fn !== "function") throw new Error("the module carries no exportToPptx()");
+      pptxExportFn = fn;
+      return fn;
+    } catch (esmError) {
+      console.warn("[pptx] esm.sh unavailable, trying jsDelivr:", (esmError && esmError.message) || esmError);
+      await new Promise((resolve, reject) => {
+        const tag = document.createElement("script");
+        tag.src = PPTX_CDN_UMD;
+        tag.async = true;
+        tag.onload = () => resolve();
+        tag.onerror = () => reject(new Error("the slide engine could not be loaded from either CDN"));
+        document.head.appendChild(tag);
+      });
+      const fn = window.domToPptx && window.domToPptx.exportToPptx;
+      if (typeof fn !== "function") throw new Error("the library loaded but exportToPptx() is missing");
+      pptxExportFn = fn;
+      return fn;
+    }
+  }
+
+  /* The slide HTML comes from the model and is inserted into the live page,
+     so it is neutralised first: a deck is markup, not code. The converter
+     only reads geometry, so stripping these changes nothing it can see. */
+  function sanitizeSlideHtml(html) {
+    const box = document.createElement("div");
+    box.innerHTML = String(html == null ? "" : html);
+    box.querySelectorAll("script, iframe, object, embed, link, meta, base").forEach((el) => el.remove());
+    box.querySelectorAll("*").forEach((el) => {
+      for (const attr of Array.from(el.attributes)) {
+        if (/^on/i.test(attr.name)) el.removeAttribute(attr.name);
+        if (/^javascript:/i.test(String(attr.value || "").trim())) el.removeAttribute(attr.name);
+      }
+    });
+    return box;
+  }
+
+  async function downloadPptx(pptx) {
+    if (!pptx || !pptx.html || !pptx.filename) return toast("That presentation is no longer available");
+    if (pptxBusy) return toast("The presentation is still being prepared");
+    pptxBusy = true;
+    let container = null;
+    try {
+      const exportToPptx = await loadPptxExporter();
+
+      /* render off-screen: it must be laid out, but never seen */
+      container = sanitizeSlideHtml(pptx.html);
+      container.style.position = "absolute";
+      container.style.left = "-9999px";
+      container.style.top = "0";
+      container.style.width = "960px";
+      document.body.appendChild(container);
+
+      /* one element per slide — handing over the wrapper would flatten the
+         whole deck into a single slide */
+      const slides = Array.from(container.querySelectorAll(".slide"));
+      const targets = slides.length ? slides : Array.from(container.children);
+      if (!targets.length) throw new Error("the deck contains no slides");
+
+      setStatusFor(activeChat(), "pptx", "Converting the slides into PowerPoint on this device…");
+      toast("Building " + pptx.filename + "…");
+
+      const blob = await exportToPptx(targets.length === 1 ? targets[0] : targets, {
+        skipDownload: true,          // we save it ourselves, exactly once
+        fileName: pptx.filename,
+        layout: "LAYOUT_16x9",       // 10 x 5.625 in — 960x540 at 96 dpi
+      });
+      if (!blob || typeof blob.size !== "number" || !blob.size) throw new Error("the converter returned an empty file");
+
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = pptx.filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      /* revoking at once cancels the download in Safari and Firefox */
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+
+      setStatusFor(activeChat(), "pptx", "Saved " + pptx.filename + " — open it in PowerPoint to edit the slides.");
+      toast("Presentation downloaded — " + pptx.filename);
+    } catch (err) {
+      console.error("[pptx] export failed", err);
+      toast("Couldn't build the presentation: " + ((err && err.message) || err));
+      setStatusFor(activeChat(), "pptxerror", "The presentation could not be built: " + ((err && err.message) || err));
+    } finally {
+      if (container && container.parentNode) container.parentNode.removeChild(container);
+      pptxBusy = false;
+    }
+  }
+
+  /* the deck is NOT converted here — this only records the filename and the
+     slide HTML on the message, so the card can render and a reload keeps it.
+     The .pptx is built on demand when the user downloads (step 4) */
+  async function runPptxOps(ops, chat, assistant, modelSummary) {
+    if (!ops.length) return null;
+    const op = ops[0];
+    const raw = String(op.filename || "presentation")
+      .trim()
+      .replace(/[\\/:*?"<>|]+/g, "-") // never a path
+      .replace(/^[.\-\s]+/, "")        // no leading dots or dashes
+      .replace(/-{2,}/g, "-")
+      .replace(/\.pptx?$/i, "")         // exactly one extension, added below
+      .trim();
+    const filename = (raw || "presentation") + ".pptx";
+    const built = {
+      filename,
+      html: String(op.html || ""),
+      summary: String(modelSummary || "").trim() || "Your presentation is ready to download.",
+    };
+    if (assistant) {
+      assistant.pptx = built;
+      const live = $("#threadInner").querySelector('[data-id="' + assistant.id + '"]');
+      if (live) refreshDocCard(assistant, live);
+    }
+    setStatusFor(chat, "pptx", "Prepared " + built.filename + " — preview and download are on the card.");
+    toast("Presentation ready — " + built.filename);
+    return built;
   }
 
   async function runPdfOps(ops, chat, assistant, modelSummary) {
@@ -6568,6 +6889,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     try {
       currentPdf = { ...saved };
       currentDoc = null;
+      currentPptx = null;
       currentArtifact = null;
       $("#apName").textContent = saved.filename;
       $("#apMeta").textContent = "Document-style PDF · AI-authored · Unlimited pages";
@@ -6580,6 +6902,51 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     } catch (e) {
       console.warn("[pdf-preview]", (e && e.message) || e);
       toast("Couldn't preview the PDF — " + ((e && e.message) || e));
+    }
+  }
+
+  function openPptxPreview(m) {
+    const pptx = m && m.pptx;
+    if (!pptx || !pptx.filename) return;
+    try {
+      currentPptx = { ...pptx };
+      currentDoc = null;
+      currentPdf = null;
+      currentArtifact = null;
+      $("#apName").textContent = pptx.filename;
+      $("#apMeta").textContent = "PowerPoint presentation · converted in your browser";
+
+      /* the slides are real 960x540 pages: they are laid out at full size and
+         then scaled down to the pane, the way a thumbnail strip reads */
+      const wrap = document.createElement("div");
+      wrap.className = "pptx-preview-container";
+      wrap.style.cssText = "display:flex;flex-direction:column;gap:24px;align-items:center;padding:20px;background:#333;border-radius:10px;";
+      const inner = sanitizeSlideHtml(pptx.html);
+      while (inner.firstChild) wrap.appendChild(inner.firstChild);
+      $("#apBody").innerHTML = "";
+      $("#apBody").appendChild(wrap);
+
+      $("#btnApPrev").hidden = true;
+      $("#btnApNext").hidden = true;
+      $("#btnApCopy").hidden = true;
+      $("#artifactPane").hidden = false;
+      $("#app").classList.add("has-artifact");
+
+      /* measure only once the pane is visible, or clientWidth reads 0 */
+      const paneWidth = ($("#apBody").clientWidth || 420) - 40;
+      const scale = Math.min(1, Math.max(0.15, paneWidth / 960));
+      wrap.querySelectorAll(".slide").forEach((slide) => {
+        slide.style.transform = `scale(${scale})`;
+        slide.style.transformOrigin = "top center";
+        slide.style.marginBottom = `${-540 * (1 - scale)}px`;
+        slide.style.borderRadius = "8px";
+        slide.style.boxShadow = "0 4px 12px rgba(0,0,0,0.2)";
+        slide.style.overflow = "hidden";
+      });
+      blip("tick");
+    } catch (e) {
+      console.warn("[pptx-preview]", (e && e.message) || e);
+      toast("Couldn't preview the presentation — " + ((e && e.message) || e));
     }
   }
 
@@ -6727,10 +7094,10 @@ Rules: only save personal, durable facts about the user — never secrets, crede
   /* the extra line this turn's system prompt gets when a file was asked for */
   function documentRequestNote() {
     return (
-      "For each user message, choose the deliverable format from the user's explicit request and intent: .pdf means use the PDF tool and PDF catalog only; .docx or 'Word document' means use the Word document tool and Word catalog only. " +
+      "For each user message, choose the deliverable format from the user's explicit request and intent: .pdf means use the PDF tool and PDF catalog only; .docx or 'Word document' means use the Word document tool and Word catalog only; .pptx or 'PowerPoint' or 'Presentation' means use the PPTX HTML tool only. " +
       "Never route a PDF request through the Word document tool, and never answer a request for a file with an HTML artifact, a Markdown outline, or instructions to build it by hand. An unspecified file request lets you decide from the purpose. " +
       "If the user asks for ordinary conversation, explanation, comparison, rewriting, or code without requesting a file, answer normally without a file tool block. " +
-      "Use this skill-level judgment every turn. When you decide that a file is appropriate, complete planning and creation in one reply with exactly one tool block for that format, covering every page of the template you chose. Keep the brief plan visible and let the application render the preview and summary."
+      "Use this skill-level judgment every turn. When you decide that a file is appropriate, complete planning and creation in one reply with exactly one tool block for that format. Keep the brief plan visible and let the application render the preview and summary."
     );
   }
 
@@ -7643,12 +8010,13 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     on($("#btnApPrev"), "click", () => stepArtifact(-1));
     on($("#btnApNext"), "click", () => stepArtifact(1));
     on($("#btnApCopy"), "click", () => {
-      if (currentDoc) return;
+      if (currentDoc || currentPptx) return;
       const a = S.artifacts.find((x) => x.id === currentArtifact);
       if (a) copyText(a.code);
       else toast("No artifact open");
     });
     on($("#btnApDownload"), "click", () => {
+      if (currentPptx) return downloadPptx(currentPptx);
       if (currentDoc) return downloadDocx(currentDoc);
       if (currentPdf) return downloadPdf(currentPdf);
       const a = S.artifacts.find((x) => x.id === currentArtifact);
@@ -7739,6 +8107,21 @@ Rules: only save personal, durable facts about the user — never secrets, crede
         const chat = activeChat();
         const dm = card && chat ? chat.msgs.find((m) => m.id === card.getAttribute("data-pdf-card")) : null;
         if (dm && dm.pdf) openPdfPreview(dm.pdf);
+        return;
+      }
+      // the presentation card: build the .pptx, or preview the slides
+      if (e.target.closest("[data-pptx-dl]")) {
+        const card = e.target.closest("[data-pptx-card]");
+        const chat = activeChat();
+        const dm = card && chat ? chat.msgs.find((m) => m.id === card.getAttribute("data-pptx-card")) : null;
+        if (dm && dm.pptx) downloadPptx(dm.pptx);
+        return;
+      }
+      if (e.target.closest("[data-pptx-open]")) {
+        const card = e.target.closest("[data-pptx-card]");
+        const chat = activeChat();
+        const dm = card && chat ? chat.msgs.find((m) => m.id === card.getAttribute("data-pptx-card")) : null;
+        if (dm && dm.pptx) openPptxPreview(dm);
         return;
       }
       const op = e.target.closest("[data-artifact]");
