@@ -1594,7 +1594,29 @@
   /* a deck's theme should follow the subject, not the first row of the
      matrix: the model defaults to Midnight whenever it is left to choose */
   let lastDeckTheme = "";
-  let lastForcedTheme = null;   // the palette handed to the model this turn
+  /* the ten palettes the prompt offers, so a stray variable can be resolved
+     to whatever the model said it chose */
+  const THEME_MAP = {
+    midnight: { bg: "#111827", text: "#F9FAFB", accent: "#3B82F6" },
+    obsidian: { bg: "#000000", text: "#FFFFFF", accent: "#FBBF24" },
+    ocean: { bg: "#0F172A", text: "#E2E8F0", accent: "#0EA5E9" },
+    crimson: { bg: "#2A0A0A", text: "#FEF2F2", accent: "#EF4444" },
+    minimal: { bg: "#FFFFFF", text: "#111827", accent: "#6366F1" },
+    vintage: { bg: "#FDF6E3", text: "#334155", accent: "#D97706" },
+    pastel: { bg: "#FDF2F8", text: "#4C0519", accent: "#EC4899" },
+    corporate: { bg: "#F3F4F6", text: "#111827", accent: "#0284C7" },
+    nature: { bg: "#F0FDF4", text: "#14532D", accent: "#16A34A" },
+    slate: { bg: "#1E293B", text: "#F1F5F9", accent: "#10B981" },
+  };
+
+  /* the plan names its theme ("Theme: Nature Light, Font: Verdana"): read it
+     back so a fallback colour matches the deck instead of guessing */
+  function paletteFromSummary(text) {
+    const m = /Theme:\s*([A-Za-z]+)/i.exec(String(text || ""));
+    const key = m ? m[1].toLowerCase() : "";
+    return (key && THEME_MAP[key]) || THEME_MAP.midnight;
+  }
+
   function getRandomTheme(userPrompt) {
     const text = String(userPrompt || "").toLowerCase();
     const themes = [
@@ -1655,18 +1677,6 @@
     parts.push(pdfToolDoc());
     // the assistant can hand back a real PowerPoint file via HTML
     parts.push(PPT_TOOL_DOC);
-    /* the palette is chosen here, from the request, and handed over as hex:
-       left to itself the model opens every deck with the same dark theme.
-       Only deck turns get the line — it means nothing in a maths answer. */
-    const lastUserMsg =
-      chat && Array.isArray(chat.msgs) ? [...chat.msgs].reverse().find((m) => m && m.role === "user") : null;
-    if (lastUserMsg && /\b(?:pptx|powerpoint|ppt|deck|slides?|presentation)\b/i.test(String(lastUserMsg.content || ""))) {
-      const forcedTheme = getRandomTheme(lastUserMsg.content);
-      lastForcedTheme = forcedTheme;
-      parts.push(
-        "CRITICAL INSTRUCTION: You MUST use exactly this theme for every slide: Background " + forcedTheme.bg + ", Text " + forcedTheme.text + ", Accent " + forcedTheme.accent + ", Font " + forcedTheme.font + ". Apply these exact hex codes to every single slide."
-      );
-    }
     // only when this turn's message really asks for a file
     const docNote = documentRequestNote(chat);
     if (docNote) parts.push(docNote);
@@ -4006,24 +4016,37 @@ Guidelines:
      short visible plan -> exactly ONE fenced block -> 1-3 sentence note. */
   const PPT_TOOL_DOC = `You can generate a real, downloadable PowerPoint presentation (.pptx) for the user. You are a world-class presentation designer.
 
-You will be given a SPECIFIC Theme (Background color, Text color, Accent color, and Font) in the system instructions. You MUST apply this exact theme to EVERY slide. Do not choose your own colors.
-
-Before the PPTX block, write a short 2-4 line plan describing the slide types and filename. Immediately emit exactly ONE fenced block using the label pptx.
+Before the PPTX block, write a short 2-4 line plan. Your plan MUST explicitly state the Theme you chose (e.g., "Theme: Nature Light, Font: Verdana"). Immediately emit exactly ONE fenced block using the label pptx.
 
 ${"```"}pptx
-{"filename": "my-deck.pptx", "html": "<div class='slide' style='width: 960px; height: 540px; background: #111827; color: #F9FAFB; display: flex; flex-direction: column; justify-content: center; padding: 60px; font-family: Arial; box-sizing: border-box;'><h1 style='font-size: 56px; margin: 0 0 20px 0; font-weight: bold; color: #3B82F6;'>Deck Title</h1><p style='font-size: 24px; margin: 0;'>Subtitle here</p></div>"}
+{"filename": "my-deck.pptx", "html": "<div class='slide' style='width: 960px; height: 540px; background: #111827; color: #F9FAFB; display: flex; flex-direction: column; justify-content: center; padding: 60px; font-family: Arial; box-sizing: border-box;'><h1 style='font-size: 56px; margin: 0 0 20px 0; color: #3B82F6;'>Deck Title</h1><p style='font-size: 24px; margin: 0;'>Subtitle here</p></div>"}
 ${"```"}
 
+=== THE THEME MATRIX ===
+You must analyze the user's topic and deliberately choose ONE theme from this matrix that fits the mood. DO NOT default to the first theme. You MUST apply the chosen Background, Text, Accent, and Font to EVERY slide.
+Palettes (Background / Text / Accent):
+- Midnight: #111827 / #F9FAFB / #3B82F6
+- Obsidian: #000000 / #FFFFFF / #FBBF24
+- Ocean: #0F172A / #E2E8F0 / #0EA5E9
+- Crimson: #2A0A0A / #FEF2F2 / #EF4444
+- Minimal: #FFFFFF / #111827 / #6366F1
+- Vintage: #FDF6E3 / #334155 / #D97706
+- Pastel: #FDF2F8 / #4C0519 / #EC4899
+- Corporate: #F3F4F6 / #111827 / #0284C7
+- Nature: #F0FDF4 / #14532D / #16A34A
+- Slate: #1E293B / #F1F5F9 / #10B981
+Fonts: Arial, Calibri, Georgia, Trebuchet MS, Verdana, Courier New.
+
 === THE 10 MASTER LAYOUTS ===
-You MUST use these specific blueprints. Do NOT invent new layouts. Use the exact hex values and font family provided in your system instructions. Every slide must have \`width: 960px; height: 540px; box-sizing: border-box; padding: 60px;\`.
+Every .slide MUST have: width: 960px; height: 540px; box-sizing: border-box; padding: 60px; and your chosen theme colors.
 1. COVER: justify-content: center. h1 (56px, accent), p (24px, text).
 2. AGENDA: justify-content: flex-start. h2 (40px, accent). Numbered list using flex rows: large accent number (32px) next to 24px text.
 3. SECTION DIVIDER: justify-content: center; text-align: center. Massive number (96px, accent), h1 (48px, text).
-4. TWO-COLUMN: flex-direction: row; gap: 40px. Two divs (flex: 1). h3 (28px, accent) + p (18px, text).
-5. THREE-CARD: flex-direction: column; gap: 16px. Three divs with background slightly tinted by accent, padding: 20px, border-radius: 8px. h3 (24px, accent) + p (18px, text).
+4. TWO-COLUMN: flex-direction: row; gap: 40px. Two divs (flex: 1). Inside each div: ONLY an h3 (28px, accent) and a p (18px, text). Do NOT repeat the h3 text inside the p.
+5. THREE-CARD: flex-direction: column; gap: 16px. Three divs with background slightly tinted by accent, padding: 20px, border-radius: 8px. Inside each: ONLY an h3 (24px, accent) and a p (18px, text). Do NOT repeat the h3 text inside the p.
 6. STATS/HERO: justify-content: center; text-align: center. One massive number (96px, bold, accent). One p (24px, text) below.
 7. QUOTE: justify-content: center. Italicized p (32px, text). Author p (20px, accent) below.
-8. TIMELINE: flex-direction: row; gap: 20px; align-items: flex-start. 3 or 4 vertical cards with a top border (4px solid accent). h4 (20px, accent) + p (16px, text).
+8. TIMELINE: flex-direction: row; gap: 20px; align-items: flex-start. 3 or 4 vertical cards with a top border (4px solid accent). Inside each: h4 (20px, accent) + p (16px, text).
 9. Q&A: justify-content: center; text-align: center. Massive "Q&A" (72px, accent) + p (24px, text).
 10. CLOSING: justify-content: center; text-align: center. h1 (48px, accent) + p (24px, text).
 
@@ -4031,9 +4054,10 @@ You MUST use these specific blueprints. Do NOT invent new layouts. Use the exact
 1. Output ONLY valid JSON with "filename" and "html" keys.
 2. STRICT THEME: The font, background, text color, and accent color MUST be identical on every slide.
 3. NO EXTERNAL ASSETS: No <img>, no <svg>. Use CSS solid colors and border-radius.
-4. TEXT LIMITS: Max 15 words per bullet. Max 4 bullets per slide. If a slide needs more, create another slide of the same type.
-5. Escape any double quotes inside the HTML string.
-6. After the JSON block, add 1-3 concise sentences explaining the slides.`;
+4. TEXT LIMITS: Max 15 words per bullet. Max 4 bullets per slide. 
+5. DO NOT REPEAT HEADINGS: Never write <h3>Title</h3><p>Title body text</p>. The paragraph must only contain the description, not the heading.
+6. Escape any double quotes inside the HTML string.
+7. After the JSON block, add 1-3 concise sentences explaining the slides.`;
 
   const PDF_TOOL_DOC = `You can generate a real premium PDF (.pdf) for the user. Before the PDF block, write a short 2-5 line plan describing the PDF purpose, the document style, the visual theme, and the filename. Emit exactly one fenced block using the label pdf:
 
@@ -6854,7 +6878,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       .replace(/var\(--bg[^)]*\)/g, t.bg)
       .replace(/var\(--text[^)]*\)/g, t.text)
       .replace(/var\(--accent[^)]*\)/g, t.accent)
-      .replace(/var\(--font[^)]*\)/g, t.font);
+      .replace(/var\(--font[^)]*\)/g, t.font || "Arial");
   }
 
   async function downloadPptx(pptx) {
@@ -6866,7 +6890,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       const exportToPptx = await loadPptxExporter();
 
       /* render off-screen: it must be laid out, but never seen */
-      container = sanitizeSlideHtml(stripThemeVars(pptx.html, lastForcedTheme));
+      container = sanitizeSlideHtml(stripThemeVars(pptx.html, pptx.palette));
       container.style.position = "absolute";
       container.style.left = "-9999px";
       container.style.top = "0";
@@ -6930,10 +6954,26 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       .replace(/\.pptx?$/i, "")         // exactly one extension, added below
       .trim();
     const filename = (raw || "presentation") + ".pptx";
+    /* the model sometimes writes the heading twice — once in an <h3> and
+       again at the head of the paragraph. Obedience is not a guarantee, and
+       a repeated word on a slide is always wrong, so strip it here. */
+    let safeHtml = String(op.html || "");
+    /* the trailing \s* matters: without it the space after the repeated word
+       survives and the paragraph starts with a gap */
+    safeHtml = safeHtml.replace(/<h([23])>([^<]+)<\/h\1>\s*<p>\s*\2\s*/gi, "<h$1>$2</h$1><p>");
+    safeHtml = safeHtml.replace(/(<h[23]>[^<]+<\/h[23]>)\s*<p>\s*([^<]+?)\s*(?=<\/p>)/gi, (match, hTag, pText) => {
+      const hText = hTag.replace(/<[^>]+>/g, "").trim();
+      if (!hText) return match;
+      if (!pText.trim().toLowerCase().startsWith(hText.toLowerCase())) return match;
+      return hTag + "<p>" + pText.trim().substring(hText.length).trim();
+    });
     const built = {
       filename,
-      html: String(op.html || ""),
+      html: safeHtml,
       summary: String(modelSummary || "").trim() || "Your presentation is ready to download.",
+      /* the closing note does not always carry the plan, so the reply text is
+         read too: whichever mentions the theme wins */
+      palette: paletteFromSummary(String(modelSummary || "") + " " + String((assistant && assistant.content) || "")),
     };
     if (assistant) {
       assistant.pptx = built;
