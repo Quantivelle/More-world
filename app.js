@@ -3950,26 +3950,27 @@ Guidelines:
      and the app converts that HTML into native, editable PowerPoint shapes
      with dom-to-pptx. Same single-turn contract as the other file tools:
      short visible plan -> exactly ONE fenced block -> 1-3 sentence note. */
-  const PPT_TOOL_DOC = `You can generate a real, downloadable PowerPoint presentation (.pptx) for the user. Because you have full control over HTML and CSS, you can create incredibly professional, custom layouts. 
+  const PPT_TOOL_DOC = `You can generate a real, downloadable PowerPoint presentation (.pptx) for the user. Because you have full control over HTML and CSS, you will create professional, visually consistent slide decks. 
 
 Before the PPTX block, write a short 2-4 line plan describing the visual theme, the slide types, and the filename. Immediately emit exactly ONE fenced block using the label pptx.
 
 ${"```"}pptx
-{"filename": "the-future-of-ai.pptx", "html": "<div class='slide' style='width: 960px; height: 540px; background: #111827; color: #F9FAFB; display: flex; flex-direction: column; justify-content: center; padding: 80px; font-family: system-ui, sans-serif; box-sizing: border-box;'><h1 style='font-size: 64px; margin: 0 0 20px 0; font-weight: 800;'>The Future of AI</h1><p style='font-size: 28px; color: #9CA3AF;'>A brief overview</p></div><div class='slide' style='width: 960px; height: 540px; background: #FFFFFF; color: #111827; display: flex; flex-direction: row; align-items: stretch; padding: 60px; font-family: system-ui, sans-serif; box-sizing: border-box; gap: 40px;'><div style='flex: 1; display: flex; flex-direction: column; justify-content: center;'><h2 style='font-size: 48px; margin: 0 0 20px 0; color: #3B82F6;'>The Shift</h2><p style='font-size: 24px; line-height: 1.5;'>AI is moving from text to execution.</p></div><div style='flex: 1; background: #F3F4F6; border-radius: 16px; display: flex; align-items: center; justify-content: center; font-size: 96px; font-weight: bold; color: #E5E7EB;'>03</div></div>"}
+{"filename": "the-future-of-ai.pptx", "html": "<div class='slide' style='width: 960px; height: 540px; background: #111827; color: #F9FAFB; display: flex; flex-direction: column; justify-content: center; padding: 60px; font-family: Arial, sans-serif; box-sizing: border-box;'><h1 style='font-size: 56px; margin: 0 0 20px 0; font-weight: bold;'>The Future of AI</h1><p style='font-size: 24px; color: #9CA3AF; margin: 0;'>A brief overview</p></div><div class='slide' style='width: 960px; height: 540px; background: #111827; color: #F9FAFB; display: flex; flex-direction: column; justify-content: flex-start; padding: 60px; font-family: Arial, sans-serif; box-sizing: border-box;'><h2 style='font-size: 40px; margin: 0 0 40px 0; color: #3B82F6; font-weight: bold;'>The Shift</h2><div style='display: flex; flex-direction: column; gap: 20px;'><div style='background: #1F2937; padding: 20px; border-radius: 8px;'><h3 style='font-size: 24px; margin: 0 0 10px 0; color: #F9FAFB;'>From Text to Execution</h3><p style='font-size: 18px; margin: 0; color: #9CA3AF;'>AI is moving from generating text to executing complex tasks.</p></div></div></div>"}
 ${"```"}
 
 === RULES FOR PPTX HTML ===
-1. Output ONLY valid JSON with "filename" and "html" keys. The HTML value must be a string of one or more <div> elements.
-2. Every slide MUST have exactly: width: 960px; height: 540px; box-sizing: border-box; and use inline styles.
-3. PREMIUM DESIGN STANDARDS:
-   - Use a sophisticated color palette (e.g., dark mode with vibrant accents, or clean minimalist white with deep text colors). 
-   - DO NOT use default bullet points. Use flexbox grids, large typography, and generous whitespace.
-   - Every slide should have a dominant visual element (a huge number, a bold quote, a split-screen layout).
-   - Limit text: max 3-4 bullet points per slide, max 15 words per bullet.
-   - Use standard system fonts (system-ui, -apple-system, Segoe UI). Do not rely on external fonts or images.
-4. No external assets (no <img>, no <link>). Use CSS gradients, border-radius, and SVG shapes (inline) for visual interest.
-5. Escape any double quotes inside the HTML string.
-6. After the JSON block, add 1-3 concise sentences explaining the slides.`;
+1. Output ONLY valid JSON with "filename" and "html" keys. The HTML must be a string of <div> elements.
+2. THE GOLDEN RULE OF CONSISTENCY: You must pick ONE font-family (Arial, Calibri, Georgia, Trebuchet MS, or Times New Roman) and ONE color palette (background color, text color, accent color) for the entire deck. Apply these exact same styles to every slide.
+3. THE GOLDEN RULE OF SAFE ZONES: Every .slide div MUST have exactly: width: 960px; height: 540px; box-sizing: border-box; padding: 60px;. Never use margins on the outer slide.
+4. THE LAYOUT DICTIONARY: You may ONLY use these 4 layouts. Do not invent others:
+   - LAYOUT A (Cover): justify-content: center. Large h1 (56px), sub-p (24px).
+   - LAYOUT B (Bullets): justify-content: flex-start. h2 (40px) at top. List of items, each inside a div with background: #1F2937 (or a light grey if the background is white), padding: 20px, border-radius: 8px. Gap: 20px. Text size 18px.
+   - LAYOUT C (Two-Column): justify-content: flex-start. h2 (40px) at top. flex-direction: row, gap: 40px. Two divs with flex: 1. Inside each: h3 (24px) and p (18px).
+   - LAYOUT D (Quote): justify-content: center. Large italic p (32px). Author p (20px) below it.
+5. THE GOLDEN RULE OF OVERFLOW: Do not write paragraphs. Maximum 10 words per bullet point. Maximum 3 bullets per slide. If you have more content, create another slide. Never let text exceed the bounds.
+6. NO EXTERNAL ASSETS: Do NOT use <img>, <svg>, or base64 strings. Use ONLY solid colors, linear-gradients, and border-radius.
+7. Escape any double quotes inside the HTML string.
+8. After the JSON block, add 1-3 concise sentences explaining the slides.`;
 
   const PDF_TOOL_DOC = `You can generate a real premium PDF (.pdf) for the user. Before the PDF block, write a short 2-5 line plan describing the PDF purpose, the document style, the visual theme, and the filename. Emit exactly one fenced block using the label pdf:
 
