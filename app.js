@@ -607,6 +607,12 @@
     };
     while (i < lines.length) {
       const line = lines[i];
+      // a compact deck fence can arrive as ```pptx {json} on one line, which
+      // the branch below cannot see: hide it and everything after it
+      if (/^\s*```+\s*(?:pptx|powerpoint)\b\s*\S/i.test(line)) {
+        closeLists(0);
+        break;
+      }
       // fenced code
       const fence = line.match(/^\s*```+\s*([\w+-]*)\s*$/);
       if (fence) {
@@ -1583,6 +1589,34 @@
 
   function projectOf(chat) {
     return chat && chat.project ? S.projects.find((p) => p.id === chat.project) : null;
+  }
+
+  /* a deck's theme should follow the subject, not the first row of the
+     matrix: the model defaults to Midnight whenever it is left to choose */
+  function getRandomTheme(userPrompt) {
+    const text = String(userPrompt || "").toLowerCase();
+    const themes = [
+      { name: "Midnight", bg: "#111827", text: "#F9FAFB", accent: "#3B82F6", font: "Arial" },
+      { name: "Obsidian", bg: "#000000", text: "#FFFFFF", accent: "#FBBF24", font: "Georgia" },
+      { name: "Ocean", bg: "#0F172A", text: "#E2E8F0", accent: "#0EA5E9", font: "Trebuchet MS" },
+      { name: "Crimson", bg: "#2A0A0A", text: "#FEF2F2", accent: "#EF4444", font: "Verdana" },
+      { name: "Minimal", bg: "#FFFFFF", text: "#111827", accent: "#6366F1", font: "Calibri" },
+      { name: "Vintage", bg: "#FDF6E3", text: "#334155", accent: "#D97706", font: "Georgia" },
+      { name: "Pastel", bg: "#FDF2F8", text: "#4C0519", accent: "#EC4899", font: "Arial" },
+      { name: "Corporate", bg: "#F3F4F6", text: "#111827", accent: "#0284C7", font: "Calibri" },
+      { name: "Nature", bg: "#F0FDF4", text: "#14532D", accent: "#16A34A", font: "Verdana" },
+      { name: "Slate", bg: "#1E293B", text: "#F1F5F9", accent: "#10B981", font: "Courier New" }
+    ];
+
+    // Try to match based on keywords
+    if (/tech|ai|future|space|cyber|data/.test(text)) return themes[2]; // Ocean
+    if (/nature|bio|health|earth|green|eco/.test(text)) return themes[8]; // Nature
+    if (/business|corporate|finance|money|professional/.test(text)) return themes[7]; // Corporate
+    if (/art|history|psychology|philosophy|classic/.test(text)) return themes[5]; // Vintage
+    if (/luxury|premium|elegant|dark/.test(text)) return themes[1]; // Obsidian
+
+    // Otherwise, pick a random theme so it's never the same twice in a row
+    return themes[Math.floor(Math.random() * themes.length)];
   }
 
   function systemPrompt(chat, extra, taskNote) {
@@ -3959,7 +3993,9 @@ ${"```"}pptx
 ${"```"}
 
 === THE 70+ THEME MATRIX ===
-You must choose ONE theme from this matrix and apply it consistently to EVERY slide.
+You MUST analyze the user's topic and deliberately choose a theme that fits the mood (e.g., Nature for biology, Obsidian for luxury, Pastel for lifestyle, Corporate for business). DO NOT default to the first theme. 
+
+Before generating the HTML, your visible plan MUST state your chosen Theme and Font (e.g., 'Theme: Vintage Light, Font: Georgia'). Then apply that exact theme to every slide.
 Pick a Font: 1. Arial (clean), 2. Calibri (modern), 3. Georgia (classic serif), 4. Trebuchet MS (friendly), 5. Times New Roman (academic), 6. Courier New (tech), 7. Verdana (bold).
 Pick a Palette (Background / Text / Accent):
 1. Midnight (Dark) #111827 / #F9FAFB / #3B82F6
@@ -3995,7 +4031,8 @@ LAYOUT 10 (Closing): justify-content: center; text-align: center. h1 (48px) + p 
 4. NO EXTERNAL ASSETS: No <img>, no <svg>. Use CSS solid colors, linear-gradients, and border-radius.
 5. TEXT LIMITS: Max 15 words per bullet. Max 4 bullets per slide. If you have more content, use another slide.
 6. Escape any double quotes inside the HTML string.
-7. After the JSON block, add 1-3 concise sentences explaining the slides.`;
+7. After the JSON block, add 1-3 concise sentences explaining the slides.
+8. COMPACT HTML: Do not use extra spaces or line breaks inside the HTML string. Write the HTML as a single, compact line. Do not repeat inline styles if they are on the parent. Use \`flex: 1\` instead of repeating widths.`;
 
   const PDF_TOOL_DOC = `You can generate a real premium PDF (.pdf) for the user. Before the PDF block, write a short 2-5 line plan describing the PDF purpose, the document style, the visual theme, and the filename. Emit exactly one fenced block using the label pdf:
 
@@ -4573,6 +4610,20 @@ Before generating the payload, design the document for its audience and purpose:
     return { ops: out, clean: s.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim() };
   }
 
+  /* An auto-continuation can stop mid-deck, so the fence stays open for a
+     whole round trip. Everything from the label to the end of the buffer is
+     payload, never prose: cut it. A closed block keeps whatever follows it. */
+  function stripPptxPayload(text) {
+    const s = String(text == null ? "" : text);
+    const open = /```[ \t]*(?:pptx|powerpoint)\b/i.exec(s);
+    if (!open) return s;
+    const rest = s.slice(open.index + open[0].length);
+    const close = rest.indexOf("```");
+    const head = s.slice(0, open.index);
+    const joined = close < 0 ? head : head + rest.slice(close + 3);
+    return joined.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+  }
+
   /* One message-level boundary: document JSON is machine data and is never
      allowed to become clipboard, speech, export, rendering, or model context text. */
   function visibleDocumentText(text) {
@@ -4583,7 +4634,10 @@ Before generating the payload, design the document for its audience and purpose:
     const afterPdfOps = typeof extractPdfOps === "function" ? extractPdfOps(untooled) : { ops: [], clean: untooled };
     /* a PPTX payload is machine data too */
     const afterPptxOps = typeof extractPptxOps === "function" ? extractPptxOps(afterPdfOps.clean) : { ops: [], clean: afterPdfOps.clean };
-    const extracted = extractDocOps(afterPptxOps.clean);
+    /* a deck cut short by an auto-continuation never parses, so whatever
+       extractPptxOps could not strip is removed here by label alone */
+    const afterDeck = stripPptxPayload(afterPptxOps.clean);
+    const extracted = extractDocOps(afterDeck);
     if (!extracted.ops.length) return extracted.clean || "";
     const plan = condenseDocumentPlan(extracted.clean);
     return plan || deriveDocumentPlan(extracted.ops[0]);

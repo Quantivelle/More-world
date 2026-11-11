@@ -46,10 +46,12 @@ const sandbox = new Function(
   `
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const icon = (id, cls) => '<svg class="' + (cls || "ic") + '"><use href="#' + id + '"/></svg>';
-const visibleDocumentText = (t) => String(t == null ? "" : t);
 const looksLikeToolCallCode = () => false;
 const isTaskToolFenceLang = (l) => /^(?:task|tasks|reminder|todo|todos)$/.test(String(l || "").toLowerCase().trim());
-const extractDocOps = () => ({ ops: [], clean: "" });
+const extractDocOps = (t) => ({ ops: [], clean: String(t == null ? "" : t) });
+const extractPdfOps = (t) => ({ ops: [], clean: String(t == null ? "" : t) });
+const stripToolCallCode = (t) => String(t == null ? "" : t);
+const deriveDocumentPlan = () => "";
 const inlineMd = (t) => String(t == null ? "" : t);
 ${[
   "isDocFenceLang",
@@ -64,15 +66,18 @@ ${[
   "extractPptxOps",
   "visibleDocumentPlan",
   "condenseDocumentPlan",
+  "stripPptxPayload",
+  "visibleDocumentText",
+  "getRandomTheme",
   "md",
   "pptxCardHtml",
   "runPptxOps",
 ].map(extract).join("\n")}
-return { isPptxFenceLang, extractPptxOps, visibleDocumentPlan, condenseDocumentPlan, md, pptxCardHtml, runPptxOps };
+return { isPptxFenceLang, extractPptxOps, visibleDocumentPlan, condenseDocumentPlan, stripPptxPayload, visibleDocumentText, getRandomTheme, md, pptxCardHtml, runPptxOps };
 `
 )(() => ({ querySelector: () => null }), (c, k, t) => statuses.push([k, t]), (t) => toasts.push(t), () => {}, {});
 
-const { isPptxFenceLang, extractPptxOps, visibleDocumentPlan, condenseDocumentPlan, md, pptxCardHtml, runPptxOps } = sandbox;
+const { isPptxFenceLang, extractPptxOps, visibleDocumentPlan, condenseDocumentPlan, stripPptxPayload, visibleDocumentText, getRandomTheme, md, pptxCardHtml, runPptxOps } = sandbox;
 
 /* ---------- fixtures ---------- */
 const SLIDE1 = "<div class='slide' style='width: 960px; height: 540px; background: #111827;'><h1>Cats</h1></div>";
@@ -217,6 +222,13 @@ console.log("\nthe builder (runPptxOps)");
   check("the tool doc ships the 10 master layouts", /=== THE 10 MASTER LAYOUTS ===/.test(docSrc) && layouts.length === 10, layouts.length + " layouts");
   check("no external assets are allowed in a deck", /NO EXTERNAL ASSETS/.test(docSrc) && /No <img>, no <svg>/.test(docSrc));
 
+  check("the tool doc forbids defaulting to the first theme", /DO NOT default to the first theme/i.test(docSrc));
+  check("the plan must name the theme and the font", /visible plan MUST state your chosen Theme and Font/i.test(docSrc), "example: 'Theme: Vintage Light, Font: Georgia'");
+  const rulesBlock = docSrc.slice(docSrc.indexOf("=== RULES FOR PPTX HTML ==="));
+  const ruleCount = (rulesBlock.match(/^\d\. /gm) || []).length;
+  check("the tool doc asks for compact HTML", /COMPACT HTML/.test(rulesBlock) && ruleCount === 8, ruleCount + " rules");
+  check("compact HTML closes the rules block", /instead of repeating widths\./.test(rulesBlock));
+
   /* ---------- 8. the streaming guard ----------
      The deck is written token by token, so its JSON never parses until the
      last brace lands. The guard must key off the fence label alone: a
@@ -225,6 +237,7 @@ console.log("\nthe builder (runPptxOps)");
   const PLAN = "Minimalist Luxury: Georgia serif, dark background, 6 slides, colour-psychology.pptx.";
   const streamView = (acc) => condenseDocumentPlan(visibleDocumentPlan(acc));
   const half = PLAN + "\n\n```pptx\n{\n  \"filename\": \"colour-psychology.pptx\",\n  \"html\": \"<div class='slide' style='width: 960px; height: 540px;'><h1>Colour is emotion</h1></div>";
+  const newPlan = "Theme: Minimalist, Font: Calibri. Six slides, cats.pptx.";
 
   const mid = streamView(half);
   check("an unclosed ```pptx block is cut", !/```pptx/.test(mid), JSON.stringify(mid));
@@ -234,6 +247,51 @@ console.log("\nthe builder (runPptxOps)");
   check("a finished deck is hidden too", !/filename/.test(streamView(deck(""))));
   check("```powerpoint is cut the same way", !/filename/.test(streamView(half.replace("```pptx", "```powerpoint"))));
   check("an answer with no deck is left alone", streamView("Just a plain answer, no deck.") === "Just a plain answer, no deck.");
+  /* the frame that flips the turn has to test the deck fence on `acc`, or the
+     skeleton card never replaces the raw text */
+  check("streaming turns the deck on the moment the fence lands", /PPTX_FENCE_RE\.test\(acc\)/.test(src));
+
+  /* ---------- 9. a deck cut short by an auto-continuation ----------
+     The model hits its token limit mid-deck and the app asks it to carry on,
+     so the fence can stay open for a whole round trip. Nothing in that
+     payload may reach the clipboard, speech, an export or the chat. */
+  console.log("\nan unclosed deck (auto-continuation)");
+  const clipboard = visibleDocumentText(half);
+  check("the visible text drops the payload", !/filename|"html"|<div/.test(clipboard), JSON.stringify(clipboard));
+  check("the visible text keeps the plan", clipboard === PLAN, JSON.stringify(clipboard));
+  check("no fence marker survives", !/```/.test(clipboard) && !stripPptxPayload(half).includes("```"));
+  check("the sentences after a finished deck survive", visibleDocumentText(newPlan + "\n\n" + deck("\nSlide one is warm; slide two is cool.")) === newPlan + "\n\nSlide one is warm; slide two is cool.", JSON.stringify(visibleDocumentText(newPlan + "\n\n" + deck("\nSlide one is warm; slide two is cool."))));
+
+  const inline = newPlan + "\n\n```pptx {\"filename\": \"x.pptx\", \"html\": \"<div class='slide'>hi</div>\"}";
+  check("a deck fence with its payload on one line is hidden", !/filename|<div/.test(md(inline)), JSON.stringify(md(inline)));
+  check("md hides an unclosed deck block", !/filename|<div|```/.test(md(half)), JSON.stringify(md(half).slice(0, 120)));
+  check("md still shows the plan above it", /Minimalist Luxury/.test(md(half)), JSON.stringify(md(half)));
+  check("md keeps the note after a finished deck", /Slide one is warm/.test(md(newPlan + "\n\n" + deck("\nSlide one is warm; slide two is cool."))));
+
+  /* ---------- 10. the theme rotator ----------
+     The model defaults to Midnight when it is left to choose, so the app
+     picks from the deck's subject and hands the choice over. */
+  console.log("\nthe theme rotator (getRandomTheme)");
+  check("a tech topic picks Ocean", getRandomTheme("the future of space and data").name === "Ocean");
+  check("a nature topic picks Nature", getRandomTheme("green energy and eco health").name === "Nature");
+  check("a business topic picks Corporate", getRandomTheme("quarterly finance for a corporate client").name === "Corporate");
+  check("a psychology topic picks Vintage", getRandomTheme("the psychology of colour").name === "Vintage");
+  check("a luxury topic picks Obsidian", getRandomTheme("a luxury premium brand").name === "Obsidian");
+  check("the first matching rule wins", getRandomTheme("the future of AI in health care").name === "Ocean");
+  check("an empty prompt still yields a whole theme", (() => {
+    const t = getRandomTheme("");
+    return !!(t && t.name && t.bg && t.text && t.accent && t.font);
+  })());
+
+  const realRandom = Math.random;
+  let fallbackNames;
+  try {
+    fallbackNames = [0.05, 0.15, 0.25, 0.35, 0.45, 0.55, 0.65, 0.75, 0.85, 0.95]
+      .map((r) => { Math.random = () => r; return getRandomTheme("a topic with no keywords at all").name; });
+  } finally {
+    Math.random = realRandom;
+  }
+  check("the fallback can reach every theme in the list", new Set(fallbackNames).size === 10, fallbackNames.join(" "));
 
   console.log("\n" + pass + " passed, " + fails.length + " failed");
   if (fails.length) {
