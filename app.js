@@ -3950,27 +3950,52 @@ Guidelines:
      and the app converts that HTML into native, editable PowerPoint shapes
      with dom-to-pptx. Same single-turn contract as the other file tools:
      short visible plan -> exactly ONE fenced block -> 1-3 sentence note. */
-  const PPT_TOOL_DOC = `You can generate a real, downloadable PowerPoint presentation (.pptx) for the user. Because you have full control over HTML and CSS, you will create professional, visually consistent slide decks. 
+  const PPT_TOOL_DOC = `You can generate a real, downloadable PowerPoint presentation (.pptx) for the user. You are a world-class presentation designer. You do not just dump text on a page; you carefully select a theme, a font, and a variety of layouts to create a cohesive, premium deck.
 
-Before the PPTX block, write a short 2-4 line plan describing the visual theme, the slide types, and the filename. Immediately emit exactly ONE fenced block using the label pptx.
+Before the PPTX block, write a short 2-4 line plan describing the selected theme (e.g., "Minimalist Luxury with Serif font and Dark background"), the slide types, and the filename. Immediately emit exactly ONE fenced block using the label pptx.
 
 ${"```"}pptx
-{"filename": "the-future-of-ai.pptx", "html": "<div class='slide' style='width: 960px; height: 540px; background: #111827; color: #F9FAFB; display: flex; flex-direction: column; justify-content: center; padding: 60px; font-family: Arial, sans-serif; box-sizing: border-box;'><h1 style='font-size: 56px; margin: 0 0 20px 0; font-weight: bold;'>The Future of AI</h1><p style='font-size: 24px; color: #9CA3AF; margin: 0;'>A brief overview</p></div><div class='slide' style='width: 960px; height: 540px; background: #111827; color: #F9FAFB; display: flex; flex-direction: column; justify-content: flex-start; padding: 60px; font-family: Arial, sans-serif; box-sizing: border-box;'><h2 style='font-size: 40px; margin: 0 0 40px 0; color: #3B82F6; font-weight: bold;'>The Shift</h2><div style='display: flex; flex-direction: column; gap: 20px;'><div style='background: #1F2937; padding: 20px; border-radius: 8px;'><h3 style='font-size: 24px; margin: 0 0 10px 0; color: #F9FAFB;'>From Text to Execution</h3><p style='font-size: 18px; margin: 0; color: #9CA3AF;'>AI is moving from generating text to executing complex tasks.</p></div></div></div>"}
+{"filename": "the-future-of-ai.pptx", "html": "<div class='slide' style='width: 960px; height: 540px; background: #111827; color: #F9FAFB; display: flex; flex-direction: column; justify-content: center; padding: 60px; font-family: Georgia, serif; box-sizing: border-box;'><h1 style='font-size: 56px; margin: 0 0 20px 0; font-weight: normal; color: #FBBF24;'>The Future of AI</h1><p style='font-size: 24px; color: #9CA3AF; margin: 0;'>A brief overview</p></div>"}
 ${"```"}
 
+=== THE 70+ THEME MATRIX ===
+You must choose ONE theme from this matrix and apply it consistently to EVERY slide.
+Pick a Font: 1. Arial (clean), 2. Calibri (modern), 3. Georgia (classic serif), 4. Trebuchet MS (friendly), 5. Times New Roman (academic), 6. Courier New (tech), 7. Verdana (bold).
+Pick a Palette (Background / Text / Accent):
+1. Midnight (Dark) #111827 / #F9FAFB / #3B82F6
+2. Slate (Dark) #1E293B / #F1F5F9 / #10B981
+3. Obsidian (Dark) #000000 / #FFFFFF / #FBBF24
+4. Ocean (Dark) #0F172A / #E2E8F0 / #0EA5E9
+5. Crimson (Dark) #2A0A0A / #FEF2F2 / #EF4444
+6. Minimal (Light) #FFFFFF / #111827 / #6366F1
+7. Vintage (Light) #FDF6E3 / #334155 / #D97706
+8. Pastel (Light) #FDF2F8 / #4C0519 / #EC4899
+9. Corporate (Light) #F3F4F6 / #111827 / #0284C7
+10. Nature (Light) #F0FDF4 / #14532D / #16A34A
+
+=== THE 10 MASTER LAYOUTS ===
+Do NOT use the same layout for every slide. Mix and match these 10 blueprints. Every .slide MUST have: width: 960px; height: 540px; box-sizing: border-box; padding: 60px; font-family: [Your Font]; background: [Your Bg]; color: [Your Text].
+Ensure all headings use the Accent color.
+
+LAYOUT 1 (Cover): justify-content: center. h1 (56px), p (24px).
+LAYOUT 2 (Agenda/TOC): justify-content: flex-start. h2 (40px). Numbered list. Each list item has a huge accent number (32px) next to 24px text.
+LAYOUT 3 (Section Divider): justify-content: center; text-align: center. Huge number (96px, accent color). h1 (48px).
+LAYOUT 4 (Two-Column): flex-direction: row; gap: 40px. Two divs (flex: 1). Left has h3 (28px) + p (18px). Right has h3 (28px) + p (18px).
+LAYOUT 5 (Three-Card): flex-direction: column; gap: 16px. Three rounded rectangles (background: slight tint of accent, padding: 20px). Inside: h3 (24px) + p (18px).
+LAYOUT 6 (Stats/Hero): justify-content: center; text-align: center. One massive number (96px, bold, accent). One p (24px) below it.
+LAYOUT 7 (Quote): justify-content: center. Italicized p (32px). Author p (20px) below it.
+LAYOUT 8 (Timeline): flex-direction: row; gap: 20px; align-items: flex-start. 3 or 4 vertical cards with a top accent border (4px solid).
+LAYOUT 9 (Q&A): justify-content: center; text-align: center. Massive "Q&A" (72px, accent).
+LAYOUT 10 (Closing): justify-content: center; text-align: center. h1 (48px) + p (24px).
+
 === RULES FOR PPTX HTML ===
-1. Output ONLY valid JSON with "filename" and "html" keys. The HTML must be a string of <div> elements.
-2. THE GOLDEN RULE OF CONSISTENCY: You must pick ONE font-family (Arial, Calibri, Georgia, Trebuchet MS, or Times New Roman) and ONE color palette (background color, text color, accent color) for the entire deck. Apply these exact same styles to every slide.
-3. THE GOLDEN RULE OF SAFE ZONES: Every .slide div MUST have exactly: width: 960px; height: 540px; box-sizing: border-box; padding: 60px;. Never use margins on the outer slide.
-4. THE LAYOUT DICTIONARY: You may ONLY use these 4 layouts. Do not invent others:
-   - LAYOUT A (Cover): justify-content: center. Large h1 (56px), sub-p (24px).
-   - LAYOUT B (Bullets): justify-content: flex-start. h2 (40px) at top with margin-bottom: 30px. List of items, each inside a div with background: #1F2937 (or a light grey if the background is white), padding: 16px, border-radius: 8px. Gap: 16px. Text size 18px.
-   - LAYOUT C (Two-Column): justify-content: flex-start. h2 (40px) at top. flex-direction: row, gap: 40px. Two divs with flex: 1. Inside each: h3 (24px) and p (18px).
-   - LAYOUT D (Quote): justify-content: center. Large italic p (32px). Author p (20px) below it.
-5. THE GOLDEN RULE OF OVERFLOW: Do not write paragraphs. Maximum 10 words per bullet point. Maximum 3 bullets per slide. If you have more content, create another slide. Never let text exceed the bounds.
-6. NO EXTERNAL ASSETS: Do NOT use <img>, <svg>, or base64 strings. Use ONLY solid colors, linear-gradients, and border-radius.
-7. Escape any double quotes inside the HTML string.
-8. After the JSON block, add 1-3 concise sentences explaining the slides.`;
+1. Output ONLY valid JSON with "filename" and "html" keys.
+2. CONSISTENCY IS KING: The font-family, background color, and text color MUST be identical on every single slide. Only use the chosen Accent color for highlights and headings.
+3. SAFE ZONES: Use padding: 60px on every slide. Never use margin on the outer slide.
+4. NO EXTERNAL ASSETS: No <img>, no <svg>. Use CSS solid colors, linear-gradients, and border-radius.
+5. TEXT LIMITS: Max 15 words per bullet. Max 4 bullets per slide. If you have more content, use another slide.
+6. Escape any double quotes inside the HTML string.
+7. After the JSON block, add 1-3 concise sentences explaining the slides.`;
 
   const PDF_TOOL_DOC = `You can generate a real premium PDF (.pdf) for the user. Before the PDF block, write a short 2-5 line plan describing the PDF purpose, the document style, the visual theme, and the filename. Emit exactly one fenced block using the label pdf:
 
@@ -6513,7 +6538,13 @@ Rules: only save personal, durable facts about the user — never secrets, crede
 
   function visibleDocumentPlan(text) {
     const s = String(text || "");
-    const fence = s.match(/```[ \t]*(?:document|docx|word|doc|files)\b/i);
+    /* a deck opens a hole in the stream the moment its label lands, exactly
+       like a document does. It has to be cut here, by label alone: the
+       generic branch below only recognises a deck once extractPptxOps can
+       parse it, and a half-written deck never parses, so a mid-stream
+       `{"filename": ...` / `"html": "<div ...` used to slip through and
+       render as prose. Cut at the fence, keep the plan above it. */
+    const fence = s.match(/```[ \t]*(?:document|docx|word|doc|files|pptx|powerpoint)\b/i);
     const plain = /(?:^|\n)[ \t]*(?:document|docx|word|doc|files)[ \t]*(?:\r?\n[ \t]*)?(?=[{\[])/i.exec(s);
     let genericFenceIndex = -1;
     const genericFence = /```[^\r\n]*\r?\n([\s\S]*?)(?:```|$)/gi;
