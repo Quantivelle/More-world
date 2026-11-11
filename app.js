@@ -4015,7 +4015,7 @@ ${"```"}pptx
 ${"```"}
 
 === THE 10 MASTER LAYOUTS ===
-You MUST use these specific blueprints. Do NOT invent new layouts. Replace the CSS variables (var(--bg), var(--text), var(--accent), var(--font)) with the actual values provided in your system instructions. Every slide must have \`width: 960px; height: 540px; box-sizing: border-box; padding: 60px;\`.
+You MUST use these specific blueprints. Do NOT invent new layouts. Use the exact hex values and font family provided in your system instructions. Every slide must have \`width: 960px; height: 540px; box-sizing: border-box; padding: 60px;\`.
 1. COVER: justify-content: center. h1 (56px, accent), p (24px, text).
 2. AGENDA: justify-content: flex-start. h2 (40px, accent). Numbered list using flex rows: large accent number (32px) next to 24px text.
 3. SECTION DIVIDER: justify-content: center; text-align: center. Massive number (96px, accent), h1 (48px, text).
