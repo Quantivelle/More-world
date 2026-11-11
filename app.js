@@ -3964,7 +3964,7 @@ ${"```"}
 3. THE GOLDEN RULE OF SAFE ZONES: Every .slide div MUST have exactly: width: 960px; height: 540px; box-sizing: border-box; padding: 60px;. Never use margins on the outer slide.
 4. THE LAYOUT DICTIONARY: You may ONLY use these 4 layouts. Do not invent others:
    - LAYOUT A (Cover): justify-content: center. Large h1 (56px), sub-p (24px).
-   - LAYOUT B (Bullets): justify-content: flex-start. h2 (40px) at top. List of items, each inside a div with background: #1F2937 (or a light grey if the background is white), padding: 20px, border-radius: 8px. Gap: 20px. Text size 18px.
+   - LAYOUT B (Bullets): justify-content: flex-start. h2 (40px) at top with margin-bottom: 30px. List of items, each inside a div with background: #1F2937 (or a light grey if the background is white), padding: 16px, border-radius: 8px. Gap: 16px. Text size 18px.
    - LAYOUT C (Two-Column): justify-content: flex-start. h2 (40px) at top. flex-direction: row, gap: 40px. Two divs with flex: 1. Inside each: h3 (24px) and p (18px).
    - LAYOUT D (Quote): justify-content: center. Large italic p (32px). Author p (20px) below it.
 5. THE GOLDEN RULE OF OVERFLOW: Do not write paragraphs. Maximum 10 words per bullet point. Maximum 3 bullets per slide. If you have more content, create another slide. Never let text exceed the bounds.
