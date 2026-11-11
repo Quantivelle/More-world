@@ -4013,18 +4013,20 @@ Guidelines:
   /* the assistant's PPTX capability — it writes the HTML/CSS of every slide
      and the app converts that HTML into native, editable PowerPoint shapes
      with dom-to-pptx. Same single-turn contract as the other file tools:
-     short visible plan -> exactly ONE fenced block -> 1-3 sentence note. */
+     short visible plan -> exactly ONE fenced block -> 1-3 sentence note.
+     The LaTeX sample in rule 1 is escaped on purpose: written as \( it
+     would be swallowed by the template and the model would never see the
+     pattern it is told to avoid. */
   const PPT_TOOL_DOC = `You can generate a real, downloadable PowerPoint presentation (.pptx) for the user. You are a world-class presentation designer.
 
 Before the PPTX block, write a short 2-4 line plan. Your plan MUST explicitly state the Theme you chose (e.g., "Theme: Nature Light, Font: Verdana"). Immediately emit exactly ONE fenced block using the label pptx.
 
 ${"```"}pptx
-{"filename": "my-deck.pptx", "html": "<div class='slide' style='width: 960px; height: 540px; background: #111827; color: #F9FAFB; display: flex; flex-direction: column; justify-content: center; padding: 60px; font-family: Arial; box-sizing: border-box;'><h1 style='font-size: 56px; margin: 0 0 20px 0; color: #3B82F6;'>Deck Title</h1><p style='font-size: 24px; margin: 0;'>Subtitle here</p></div>"}
+{"filename": "my-deck.pptx", "html": "<div class='slide' style='width: 960px; height: 540px; background: #111827; color: #F9FAFB; display: flex; flex-direction: column; justify-content: center; padding: 60px; font-family: Arial; box-sizing: border-box; overflow: hidden;'><h1 style='font-size: 56px; margin: 0 0 20px 0; color: #3B82F6;'>Deck Title</h1><p style='font-size: 24px; margin: 0;'>Subtitle here</p></div>"}
 ${"```"}
 
 === THE THEME MATRIX ===
-You must analyze the user's topic and deliberately choose ONE theme from this matrix that fits the mood. DO NOT default to the first theme. You MUST apply the chosen Background, Text, Accent, and Font to EVERY slide.
-Palettes (Background / Text / Accent):
+Choose ONE theme and apply the exact Background, Text, Accent, and Font to EVERY slide.
 - Midnight: #111827 / #F9FAFB / #3B82F6
 - Obsidian: #000000 / #FFFFFF / #FBBF24
 - Ocean: #0F172A / #E2E8F0 / #0EA5E9
@@ -4038,26 +4040,25 @@ Palettes (Background / Text / Accent):
 Fonts: Arial, Calibri, Georgia, Trebuchet MS, Verdana, Courier New.
 
 === THE 10 MASTER LAYOUTS ===
-Every .slide MUST have: width: 960px; height: 540px; box-sizing: border-box; padding: 60px; and your chosen theme colors.
+Every .slide MUST have: width: 960px; height: 540px; box-sizing: border-box; padding: 60px; overflow: hidden; and your chosen theme colors. Do NOT use <h1> for slide titles (use <h2>).
 1. COVER: justify-content: center. h1 (56px, accent), p (24px, text).
-2. AGENDA: justify-content: flex-start. h2 (40px, accent). Numbered list using flex rows: large accent number (32px) next to 24px text.
+2. AGENDA: justify-content: flex-start. h2 (40px, accent). Each list item MUST be its own <div> with a flex row: huge number (32px) and 24px text.
 3. SECTION DIVIDER: justify-content: center; text-align: center. Massive number (96px, accent), h1 (48px, text).
-4. TWO-COLUMN: flex-direction: row; gap: 40px. Two divs (flex: 1). Inside each div: ONLY an h3 (28px, accent) and a p (18px, text). Do NOT repeat the h3 text inside the p.
-5. THREE-CARD: flex-direction: column; gap: 16px. Three divs with background slightly tinted by accent, padding: 20px, border-radius: 8px. Inside each: ONLY an h3 (24px, accent) and a p (18px, text). Do NOT repeat the h3 text inside the p.
+4. TWO-COLUMN: flex-direction: row; gap: 40px. Two divs (flex: 1). Inside each div: ONLY an h3 (28px, accent) and a p (18px, text).
+5. THREE-CARD: flex-direction: column; gap: 16px. Three divs with background slightly tinted by accent, padding: 20px, border-radius: 8px. Inside each: ONLY an h3 (24px, accent) and a p (18px, text).
 6. STATS/HERO: justify-content: center; text-align: center. One massive number (96px, bold, accent). One p (24px, text) below.
 7. QUOTE: justify-content: center. Italicized p (32px, text). Author p (20px, accent) below.
-8. TIMELINE: flex-direction: row; gap: 20px; align-items: flex-start. 3 or 4 vertical cards with a top border (4px solid accent). Inside each: h4 (20px, accent) + p (16px, text).
+8. TIMELINE: flex-direction: row; gap: 20px; align-items: flex-start. 3 or 4 vertical cards with a top border (4px solid accent). Inside each: h4 (20px, accent) + p (16px, text). DO NOT dump all timeline text into one paragraph. Put each event in its own card.
 9. Q&A: justify-content: center; text-align: center. Massive "Q&A" (72px, accent) + p (24px, text).
 10. CLOSING: justify-content: center; text-align: center. h1 (48px, accent) + p (24px, text).
 
-=== RULES FOR PPTX HTML ===
-1. Output ONLY valid JSON with "filename" and "html" keys.
-2. STRICT THEME: The font, background, text color, and accent color MUST be identical on every slide.
-3. NO EXTERNAL ASSETS: No <img>, no <svg>. Use CSS solid colors and border-radius.
-4. TEXT LIMITS: Max 15 words per bullet. Max 4 bullets per slide. 
-5. DO NOT REPEAT HEADINGS: Never write <h3>Title</h3><p>Title body text</p>. The paragraph must only contain the description, not the heading.
-6. Escape any double quotes inside the HTML string.
-7. After the JSON block, add 1-3 concise sentences explaining the slides.`;
+=== STRICT HTML RULES ===
+1. NO LATEX: Write plain text. Use % instead of \\( \\% \\).
+2. NO CONCATENATION: Do not mash sentences together. Each bullet point MUST be wrapped in its own <p> or <div>.
+3. NO WALLS OF TEXT: Max 15 words per paragraph. Max 3-4 cards per slide. If you have more content, split it into another slide.
+4. NO DUPLICATE HEADINGS: Never write <h3>Title</h3><p>Title description</p>. The paragraph must only contain the description.
+5. Escape any double quotes inside the HTML string.
+6. After the JSON block, add 1-3 concise sentences explaining the slides.`;
 
   const PDF_TOOL_DOC = `You can generate a real premium PDF (.pdf) for the user. Before the PDF block, write a short 2-5 line plan describing the PDF purpose, the document style, the visual theme, and the filename. Emit exactly one fenced block using the label pdf:
 
@@ -6859,7 +6860,10 @@ Rules: only save personal, durable facts about the user — never secrets, crede
   function sanitizeSlideHtml(html) {
     const box = document.createElement("div");
     box.innerHTML = String(html == null ? "" : html);
-    box.querySelectorAll("script, iframe, object, embed, link, meta, base").forEach((el) => el.remove());
+    /* the prompt asks for solid colours and no outside files, but a deck
+       that ignores that must still convert cleanly: an <img> or an <svg>
+       has no PowerPoint shape to become */
+    box.querySelectorAll("script, iframe, object, embed, link, meta, base, img, svg").forEach((el) => el.remove());
     box.querySelectorAll("*").forEach((el) => {
       for (const attr of Array.from(el.attributes)) {
         if (/^on/i.test(attr.name)) el.removeAttribute(attr.name);
@@ -6954,25 +6958,78 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       .replace(/\.pptx?$/i, "")         // exactly one extension, added below
       .trim();
     const filename = (raw || "presentation") + ".pptx";
-    /* the model sometimes writes the heading twice — once in an <h3> and
-       again at the head of the paragraph. Obedience is not a guarantee, and
-       a repeated word on a slide is always wrong, so strip it here. */
+    /* the slide HTML comes from the model, so it is repaired here before it
+       is ever shown or converted: the prompt asks for clean slides, but
+       obedience is not a guarantee and a broken slide is a broken download */
     let safeHtml = String(op.html || "");
-    /* only a bare concatenation is a defect: "DriversHumans seek" is the
+
+    /* ---------- the runtime sanitizer ----------
+       Five defects are repaired here, before the deck reaches the user:
+         1. LaTeX leaking into the copy ("\(25\%\)" -> "25%")
+         2. text overflowing the slide box
+         3. two words mashed together ("alliesReliant" -> "allies. Reliant")
+         4. the heading repeated at the head of its own paragraph
+         5. a paragraph that runs to a wall of words                     */
+
+    // 1. Strip LaTeX formatting (e.g., \(25\%\) -> 25%)
+    safeHtml = safeHtml.replace(/\\\((.*?)\\\)/g, '$1').replace(/\\\[(.*?)\\\]/g, '$1');
+    safeHtml = safeHtml.replace(/\\%/g, '%');
+
+    // 2. Prevent text from overflowing the slide boundaries
+    safeHtml = safeHtml.replace(/<div class=(['"])slide\1((?:[^>'"]|'[^']*'|"[^"]*")*)>/g, (match, quote, attrs) => {
+      /* the rule has to land INSIDE the style attribute: written after the
+         closing quote it becomes a stray attribute, and the text still
+         runs past the edge of the slide */
+      const style = attrs.match(/style=(['"])([\s\S]*?)\1/);
+      if (!style) return "<div class=" + quote + "slide" + quote + attrs + " style='overflow: hidden;'>";
+      if (/overflow\s*:/i.test(style[2])) return match;
+      const body = style[2].replace(/;\s*$/, "") + "; overflow: hidden;";
+      return "<div class=" + quote + "slide" + quote + attrs.replace(style[0], "style=" + style[1] + body + style[1]) + ">";
+    });
+
+    // 3. Fix concatenated bullet points (e.g., "alliesReliant" -> "allies. Reliant")
+    // This looks for a lowercase letter followed immediately by an uppercase letter, and inserts a period and space.
+    safeHtml = safeHtml.replace(/([a-z])([A-Z])/g, '$1. $2');
+
+    /* 4. the duplicate heading guard
+       only a bare concatenation is a defect: "DriversHumans seek" is the
        model writing the heading twice, while "Ocean temperatures are rising"
        is a sentence that happens to open with its own heading. So strip only
-       when the heading text runs straight into a non-space character. */
-    safeHtml = safeHtml.replace(/<h([23])>([^<]+)<\/h\1>\s*<p>\s*\2(?=\S)/gi, "<h$1>$2</h$1><p>");
-    safeHtml = safeHtml.replace(/(<h([23])>[^<]+<\/h\2>)\s*<p>([^<]*?)(?=<\/p>)/gi, (match, hTag, level, pText) => {
-      const hText = hTag.replace(/<[^>]+>/g, "").trim();
-      if (!hText) return match;
-      const body = pText.replace(/^\s+/, "");
-      if (body.length <= hText.length) return match;
-      if (body.slice(0, hText.length).toLowerCase() !== hText.toLowerCase()) return match;
-      const rest = body.slice(hText.length);
-      /* a space here means prose, not a repeat */
-      if (/^\s/.test(rest)) return match;
-      return hTag + "<p>" + rest;
+       when the heading text runs straight into a non-space character.
+       The heading carries a style attribute in every real slide, so the
+       tag is matched with its attributes - a guard that only knows the
+       bare "<h3>" would never fire on a deck. */
+    safeHtml = safeHtml.replace(
+      /(<h([23])[^>]*>)([^<]+)(<\/h\2>)\s*(<p(?:\s[^>]*)?>)\s*([^<]*)/gi,
+      (match, open, level, hText, close, pOpen, pText) => {
+        const head = String(hText || "").trim();
+        if (!head) return match;
+        const body = String(pText || "").replace(/^\s+/, "");
+        if (!body) return match;
+        if (body.length <= head.length) return match;
+        if (body.slice(0, head.length).toLowerCase() !== head.toLowerCase()) return match;
+        const rest = body.slice(head.length);
+        /* a space here means prose, not a repeat */
+        if (/^\s/.test(rest)) return match;
+        return open + hText + close + pOpen + rest;
+      }
+    );
+    /* the split above leaves the sentence it cut in front of the paragraph
+       ("<h3>Drivers</h3><p>. Humans seek autonomy."), so that orphaned
+       full stop is taken away with it */
+    safeHtml = safeHtml.replace(/(<h([23])[^>]*>[^<]+<\/h\2>)\s*(<p(?:\s[^>]*)?>)\s*\.\s+/gi, (match, hBlock, level, pOpen) => hBlock + pOpen);
+
+    /* 5. a wall of text is still a wall of text
+       the prompt asks for 15 words a paragraph; a paragraph that runs to
+       several times that is a dump, and it is cut back to a readable
+       length with an ellipsis. Ordinary copy is never touched. */
+    safeHtml = safeHtml.replace(/<p(\s[^>]*)?>([^<]*)<\/p>/gi, (match, attrs, body) => {
+      const text = String(body || "").replace(/\s+/g, " ").trim();
+      if (!text) return match;
+      const words = text.split(" ");
+      if (words.length <= 40) return match;
+      const cut = words.slice(0, 40).join(" ").replace(/[,;:.\s]+$/, "");
+      return "<p" + (attrs || "") + ">" + cut + "…</p>";
     });
     const built = {
       filename,

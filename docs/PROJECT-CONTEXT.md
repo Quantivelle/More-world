@@ -140,6 +140,13 @@ fill-from-template function, and the deck-only IndexedDB cache.
    the filename (one `.pptx`, no path characters), stores
    `{filename, html, summary}` on the message as `assistant.pptx`, and
    refreshes the card. This is what survives a reload.
+   It also runs the **runtime sanitizer** over the slide HTML, because a
+   model that ignores the prompt must not be able to ship a broken deck:
+   LaTeX is unwrapped (`\(25\%\)` → `25%`), every slide gets
+   `overflow: hidden` so nothing runs past its own box, two welded words
+   are split (`alliesReliant` → `allies. Reliant`), a heading repeated at
+   the head of its paragraph is dropped, and a paragraph that runs to a
+   wall of words is cut back with an ellipsis.
 4. **Card** — `pptxCardHtml()` renders `figure.doc-card[data-pptx-card]`
    with filename, slide count, Preview/Download and the note;
    `showPptxCreating()` is the skeleton. Wired into `refreshDocCard()` and
@@ -165,7 +172,7 @@ fill-from-template function, and the deck-only IndexedDB cache.
    in the browser; nothing is uploaded.
 
 **Statuses:** `pptx` / `pptxerror` in `STATUS`, `STATUS_ICON`, and
-`STEP_INFO`. **Tests:** `npm run test:pptx` (136 checks).
+`STEP_INFO`. **Tests:** `npm run test:pptx` (157 checks).
 
 ## 5. Rebuild seams for dom-to-pptx — all DONE
 

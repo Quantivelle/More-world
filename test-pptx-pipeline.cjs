@@ -182,7 +182,8 @@ console.log("\nthe builder (runPptxOps)");
   const built = await runPptxOps([{ filename: "cats", html: SLIDE1 }], { id: "c1" }, assistant, "Two clean slides.");
   check("returns the built deck", built && built.filename === "cats.pptx", built && built.filename);
   check("adds the missing extension", built.filename === "cats.pptx");
-  check("stashes the html on the message", assistant.pptx && assistant.pptx.html === SLIDE1);
+  check("stashes the html on the message", assistant.pptx && assistant.pptx.html.includes("<h1>Cats</h1>"), assistant.pptx && assistant.pptx.html);
+  check("the stashed html is the sanitized one", assistant.pptx && /overflow: hidden;/.test(assistant.pptx.html), assistant.pptx && assistant.pptx.html);
   check("stashes the summary", assistant.pptx.summary === "Two clean slides.");
   check("moves the status to pptx", statuses.some(([k]) => k === "pptx"));
   check("toasts the filename", toasts.some((t) => t.includes("cats.pptx")));
@@ -224,22 +225,31 @@ console.log("\nthe builder (runPptxOps)");
   check("card preview button is wired", /data-pptx-open/.test(src));
   check("side-pane Download routes decks", /if \(currentPptx\) return downloadPptx\(currentPptx\)/.test(src));
   check("action row offers the deck download", /m\.pptx && m\.pptx\.filename/.test(src));
-  check("the tool doc demands JSON with filename + html", /valid JSON with "filename" and "html" keys/i.test(src));
 
   const docAt = src.indexOf("const PPT_TOOL_DOC = `");
   const docSrc = src.slice(docAt, src.indexOf("`;", docAt));
+  check("the tool doc demands JSON with filename + html", /"filename": "my-deck\.pptx"/.test(docSrc) && /"html":/.test(docSrc));
   const layoutNames = docSrc.match(/^\d{1,2}\. (?:COVER|AGENDA|SECTION DIVIDER|TWO-COLUMN|THREE-CARD|STATS\/HERO|QUOTE|TIMELINE|Q&A|CLOSING):/gm) || [];
   check("the tool doc ships all 10 master layouts", layoutNames.length === 10, layoutNames.length + " layouts");
   const paletteLines = docSrc.match(/^- (?:Midnight|Obsidian|Ocean|Crimson|Minimal|Vintage|Pastel|Corporate|Nature|Slate): #[0-9A-F]{6} \/ #[0-9A-F]{6} \/ #[0-9A-F]{6}$/gm) || [];
-  check("the AI chooses from the full matrix", /=== THE THEME MATRIX ===/.test(docSrc) && /DO NOT default to the first theme/.test(docSrc) && paletteLines.length === 10, paletteLines.length + " palettes");
+  check("the AI chooses from the full matrix", /=== THE THEME MATRIX ===/.test(docSrc) && /Choose ONE theme/.test(docSrc) && /EVERY slide/.test(docSrc) && paletteLines.length === 10, paletteLines.length + " palettes");
   check("the example is written with real hex codes", /background: #111827; color: #F9FAFB/.test(docSrc) && /color: #3B82F6/.test(docSrc) && /font-family: Arial;/.test(docSrc));
   check("the prompt mentions no CSS variables at all", !/var\(--/.test(docSrc) && !/CSS variables/.test(docSrc));
   check("the example still carries real hex codes", /background: #111827; color: #F9FAFB/.test(docSrc));
-  check("no external assets are allowed in a deck", /NO EXTERNAL ASSETS/.test(docSrc) && /No <img>, no <svg>/.test(docSrc));
-  const rulesBlock = docSrc.slice(docSrc.indexOf("=== RULES FOR PPTX HTML ==="));
+  /* the deck may not carry an outside file: an <img> or an <svg> has no
+     PowerPoint shape to become, so the runtime drops them instead */
+  const sanitizeBody = extract("sanitizeSlideHtml");
+  check("no external assets reach a slide", /img, svg/.test(sanitizeBody), sanitizeBody);
+  const rulesBlock = docSrc.slice(docSrc.indexOf("=== STRICT HTML RULES ==="));
   const ruleCount = (rulesBlock.match(/^\d\. /gm) || []).length;
-  check("the rules block is the strict seven", ruleCount === 7, ruleCount + " rules");
-  check("repeating a heading inside its paragraph is banned", /DO NOT REPEAT HEADINGS/.test(docSrc) && (docSrc.match(/Do NOT repeat the h3 text inside the p\./g) || []).length === 2);
+  check("the rules block is the strict six", ruleCount === 6, ruleCount + " rules");
+  check("LaTeX is banned in the copy", /NO LATEX/.test(docSrc) && /Use % instead of/.test(docSrc));
+  check("mashed sentences are banned", /NO CONCATENATION/.test(docSrc) && /Each bullet point MUST be wrapped in its own <p> or <div>/.test(docSrc));
+  check("walls of text are banned", /NO WALLS OF TEXT/.test(docSrc) && /Max 15 words per paragraph/.test(docSrc) && /split it into another slide/.test(docSrc));
+  check("repeating a heading inside its paragraph is banned", /NO DUPLICATE HEADINGS/.test(docSrc) && /Never write <h3>Title<\/h3><p>Title description<\/p>/.test(docSrc));
+  check("every slide must keep its margin and hide its overflow", /padding: 60px; overflow: hidden;/.test(docSrc));
+  check("a timeline is a set of cards, not one paragraph", /DO NOT dump all timeline text into one paragraph/.test(docSrc));
+  check("slide titles are not h1", /Do NOT use <h1> for slide titles \(use <h2>\)/.test(docSrc));
   check("the plan must name the theme it chose", /MUST explicitly state the Theme you chose/.test(docSrc));
 
   /* ---------- 8. the streaming guard ----------
@@ -390,6 +400,49 @@ console.log("\nthe builder (runPptxOps)");
 
   const twoCards = await build("<h3>One</h3><p>OneFirst card</p><h3>Two</h3><p>TwoSecond card</p>");
   check("every card on a slide is cleaned", twoCards.html.includes("<p>First card</p>") && twoCards.html.includes("<p>Second card</p>"), twoCards.html);
+
+  /* ---------- 13b. the runtime sanitizer ----------
+     The prompt is strict about the HTML, but the model is not always
+     obedient: LaTeX leaks into the copy, two words arrive welded
+     together, and a long slide runs past its own box. All three are
+     repaired in the app, so a broken deck never reaches the user. */
+  console.log("\nthe runtime sanitizer (LaTeX, overflow, concatenation)");
+  const latex = await build("<p>Conversion rose by \\(25\\%\\) last year.</p>");
+  check("inline LaTeX is unwrapped", latex.html.includes("25%") && !/\\\(|\\%/.test(latex.html), latex.html);
+  const latexBlock = await build("<p>\\[x = 5\\]</p>");
+  check("display LaTeX is unwrapped too", latexBlock.html.includes("x = 5") && !/\\\[/.test(latexBlock.html), latexBlock.html);
+  const bare = await build("<p>Growth was \\%12 year on year.</p>");
+  check("a bare escaped percent is unescaped", bare.html.includes("%12") && !/\\%/.test(bare.html), bare.html);
+
+  const overflow = await build("<h2>Title</h2>");
+  check("every slide hides its overflow", /class='slide'[^>]*overflow: hidden;/.test(overflow.html), overflow.html);
+  check("the rest of the slide style is untouched", /width: 960px; height: 540px; padding: 60px; overflow: hidden;/.test(overflow.html), overflow.html);
+
+  const mashed = await build("<p>alliesReliant teams shipped early</p>");
+  check("two welded words are split", mashed.html.includes("allies. Reliant teams shipped early"), mashed.html);
+  const mashedHead = await build("<h3>Key Drivers</h3><p>alliesReliant teams shipped early</p>");
+  check("a welded pair in a card is split too", mashedHead.html.includes("allies. Reliant teams shipped early"), mashedHead.html);
+
+  const cleanText = await build("<p>Humans seek autonomy, mastery and purpose.</p>");
+  check("honest prose is left alone", cleanText.html.includes("<p>Humans seek autonomy, mastery and purpose.</p>"), cleanText.html);
+
+  /* every real slide carries inline styles, so the guards have to work on
+     a styled heading and a styled paragraph - not on the bare tags */
+  const styled = await build(
+    "<h3 style='font-size: 28px; color: #D97706;'>Motivational Drivers</h3>" +
+      "<p style='font-size: 18px; margin: 0;'>Motivational DriversHumans seek autonomy.</p>"
+  );
+  check("a styled heading loses the repeated words", styled.html.includes("Humans seek autonomy."), styled.html);
+  check("the styled heading survives", styled.html.includes("<h3 style='font-size: 28px; color: #D97706;'>Motivational Drivers</h3>"), styled.html);
+  check("the styled paragraph keeps its style", styled.html.includes("<p style='font-size: 18px; margin: 0;'>Humans seek autonomy.</p>"), styled.html);
+
+  const longWords = "people always want autonomy and mastery and purpose and they keep looking for meaning in every small daily choice they make together with other people who want the same things and the same answers to the same questions about how to live a good life";
+  const dump = await build("<p style='font-size: 18px;'>" + longWords + "</p>");
+  const dumpWords = (dump.html.match(/<p[^>]*>([^<]*)<\/p>/)[1] || "").trim().split(/\s+/);
+  check("a wall of text is cut back", dumpWords.length <= 40, dumpWords.length + " words left");
+  check("the cut is marked with an ellipsis", /…<\/p>/.test(dump.html), dump.html);
+  const short = await build("<p>Autonomy drives good work.</p>");
+  check("a short paragraph is never touched", short.html.includes("<p>Autonomy drives good work.</p>"), short.html);
 
   /* ---------- 14. the palette follows the plan ---------- */
   console.log("\nthe palette fallback reads the plan");
