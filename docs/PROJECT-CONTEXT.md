@@ -31,7 +31,7 @@ Related docs: `TOOL-INSTRUCTIONS.md` (prompt docs), `RESPONSE-PARSER.md`
 | `tools/verify-templates.js` | Fills every template with fixture data, asserts tags replaced. |
 | `tools/verify-ppt-app.mjs` | 56 checks: the legacy PPT system stays gone, the HTML/PPTX tool is wired, and DOC/PDF/boot still work (`npm run verify:ppt`). |
 | `test-doc-pipeline.cjs` | Lifts DOC pipeline functions from `app.js` text, exercises them with DOM stubs. |
-| `test-pptx-pipeline.cjs` | Lifts the PPTX parser/builder out of `app.js` text, exercises them with stubs, and asserts the download/preview wiring (`npm run test:pptx`, 136 checks, zero deps). |
+| `test-pptx-pipeline.cjs` | Lifts the PPTX parser/builder out of `app.js` text, exercises them with stubs, and asserts the download/preview wiring (`npm run test:pptx`, 228 checks, zero deps). |
 | `test_pdf.html`, `sanity_pdf.html` | Manual browser QA pages. |
 | `sanity_pptx_export.html` | Manual QA for the live PPTX engine: renders a hidden 960x540 slide, converts it with `dom-to-pptx`, and prints PASS/FAIL while downloading `sanity-test.pptx`. Open it with any static server (it is deliberately outside `PUBLIC_FILES`, like the other sanity pages). |
 | `.github/skills/{document,pdf,pptx}-generation,web-search/SKILL.md` | Agent skill docs; `pptx-generation` teaches the HTML/`dom-to-pptx` pipeline. |
@@ -173,11 +173,13 @@ fill-from-template function, and the deck-only IndexedDB cache.
    model that ignores the prompt must not be able to ship a broken deck:
    the markup is normalised first (a quoted font family inside a
    single-quoted style attribute is repaired), LaTeX is unwrapped
-   (`\(25\%\)` → `25%`), every slide gets `overflow: hidden` so nothing
-   runs past its own box, two welded words are split (`alliesReliant` →
-   `allies. Reliant`), a heading repeated at the head of its paragraph is
-   dropped, and a paragraph that runs to a wall of words is cut back with
-   an ellipsis.
+   (`\(25\%\)` → `25%`, including a missing escape before the closing
+   delimiter), every slide gets `overflow: hidden` so nothing runs past its
+   own box, and two welded words are split in text (`alliesReliant` →
+   `allies. Reliant`) without changing attributes, CSS or scripts. A heading
+   repeated at the head of its paragraph is dropped, and a paragraph that
+   runs to a wall of words is cut back with an ellipsis. The heading and
+   paragraph guards preserve quoted attributes, including those with `>`.
 4. **Card** — `pptxCardHtml()` renders `figure.doc-card[data-pptx-card]`
    with filename, slide count, Preview/Download and the note;
    `showPptxCreating()` is the skeleton. Wired into `refreshDocCard()` and
@@ -203,7 +205,7 @@ fill-from-template function, and the deck-only IndexedDB cache.
    in the browser; nothing is uploaded.
 
 **Statuses:** `pptx` / `pptxerror` in `STATUS`, `STATUS_ICON`, and
-`STEP_INFO`. **Tests:** `npm run test:pptx` (212 checks).
+`STEP_INFO`. **Tests:** `npm run test:pptx` (228 checks).
 
 ## 5. Rebuild seams for dom-to-pptx — all DONE
 

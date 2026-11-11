@@ -496,6 +496,42 @@ return downloadPptx;
   }
   check("the same pick never repeats back to back", pair[0] !== pair[1], pair.join(" then "));
 
+  /* ---------- 12b. the sanitizer that runs before the cleaner ---------- */
+  console.log("\nwhat the deck is scrubbed of (runPptxOps)");
+  {
+    const scrub = (html) => runPptxOps([{ filename: "s.pptx", html }], {}, { id: "m8" }, "");
+    const B = String.fromCharCode(92);
+    const latex = (await scrub("<div class='slide' style='width: 960px;'> <p>Growth is " + B + "(25" + B + "%) of the mix</p></div>")).html;
+    check("LaTeX markup is stripped to plain text", latex.includes("Growth is 25% of the mix"), latex);
+    const bracketed = (await scrub("<div class='slide' style='width: 960px;'><p>a " + B + "[x + y" + B + "] b</p></div>")).html;
+    check("display-maths brackets are stripped too", bracketed.includes("a x + y b"), bracketed);
+    const openClosers = (await scrub("<p>" + B + "(25" + B + "%) and " + B + "[x + y]</p>")).html;
+    check("inline and display math also unwrap without an escaped closer", openClosers.includes("<p>25% and x + y</p>"), openClosers);
+    const overflow = (await scrub("<div class='slide' style='width: 960px; height: 540px;'><p>plain</p></div>")).html;
+    check("the slide is told not to overflow", /style='[^']*overflow: hidden;'/.test(overflow), overflow);
+    check("the rule lands inside the style attribute, not after it", !/style='[^']*'\s*overflow/.test(overflow), overflow);
+    const already = (await scrub("<div class='slide' style='width: 960px; overflow: hidden;'><p>plain</p></div>")).html;
+    check("an existing overflow rule is not doubled", (already.match(/overflow: hidden/g) || []).length === 1, already);
+    const unstyled = (await scrub("<div class='slide'><p>plain</p></div>")).html;
+    check("a slide without a style gets overflow inside a new style", unstyled.includes("class='slide' style='overflow: hidden;'"), unstyled);
+    check("adding overflow is idempotent", (await scrub(unstyled)).html === unstyled, (await scrub(unstyled)).html);
+    const mashed = (await scrub("<div class='slide' style='width: 960px;'><p>alliesReliant on each other</p></div>")).html;
+    check("a mashed sentence gains its full stop", mashed.includes("allies. Reliant on each other"), mashed);
+    const attrs = (await scrub("<div class='slide' style='width: 960px;'><p data-x='fooBar'>plain</p></div>")).html;
+    check("camel case inside an attribute is never touched", attrs.includes("data-x='fooBar'"), attrs);
+    const quotedAttrs = (await scrub("<div class=\"slide\" data-note=\"large > fooBar\" style=\"width: 960px; --customColor: darkBlue;\"><p title=\"keep > fooBar\" style=\"font-family: 'Inter', sans-serif; --customColor: darkBlue;\">alliesReliant</p></div>")).html;
+    check("splitting preserves quoted greater-than signs and inline CSS", quotedAttrs.includes('data-note="large > fooBar"') && quotedAttrs.includes('title="keep > fooBar"') && quotedAttrs.includes("--customColor: darkBlue;"), quotedAttrs);
+    check("text still splits after a quoted greater-than sign", quotedAttrs.includes(">allies. Reliant</p>"), quotedAttrs);
+    const rawMarkup = "<style data-note='a > fooBar'>.fooBar { --customColor: darkBlue; }</style><script>const fooBar = 'wordThing';</script><!-- keep > fooBar -->";
+    const raw = (await scrub("<div class='slide'>" + rawMarkup + "<p>alliesReliant</p></div>")).html;
+    check("splitting leaves style, script and comment contents intact", raw.includes(rawMarkup) && raw.includes("<p>allies. Reliant</p>"), raw);
+    const combined = (await scrub("<div class='slide' style='width: 960px; font-family: 'Inter', sans-serif;' data-id='fooBar'>" +
+      "<h3 style='font-family: 'Montserrat', sans-serif;' data-note='big > fooBar'>Drivers</h3>" +
+      "<p style='font-family: 'Inter', sans-serif;' title='big > fooBar'>DriversHumans seek " + B + "(25" + B + "%" + B + ").</p></div>")).html;
+    check("quote, LaTeX, welded text and styled-heading repairs work together", combined.includes("font-family: Montserrat, sans-serif;") && combined.includes("font-family: Inter, sans-serif;") && combined.includes("data-note='big > fooBar'") && combined.includes("title='big > fooBar'>Humans seek 25%.</p>") && (combined.match(/overflow: hidden/g) || []).length === 1, combined);
+    check("the combined sanitizer is idempotent", (await scrub(combined)).html === combined, (await scrub(combined)).html);
+  }
+
   /* ---------- 13. the runtime cleaner ----------
      The prompt bans a heading repeated at the head of its paragraph, but the
      slide is cleaned anyway: a duplicated word on a slide is always wrong. */
@@ -571,6 +607,9 @@ return downloadPptx;
   const dumpWords = (dump.html.match(/<p[^>]*>([^<]*)<\/p>/)[1] || "").trim().split(/\s+/);
   check("a wall of text is cut back", dumpWords.length <= 40, dumpWords.length + " words left");
   check("the cut is marked with an ellipsis", /…<\/p>/.test(dump.html), dump.html);
+  const dumpWithAttr = await build("<p title='Score > fooBar'>" + longWords + "</p>");
+  const dumpWithAttrText = (dumpWithAttr.html.split("title='Score > fooBar'>")[1] || "").split("</p>")[0];
+  check("the wall-of-text guard preserves quoted greater-than attributes", dumpWithAttrText.trim().split(/\s+/).length <= 40 && /…$/.test(dumpWithAttrText), dumpWithAttr.html);
   const short = await build("<p>Autonomy drives good work.</p>");
   check("a short paragraph is never touched", short.html.includes("<p>Autonomy drives good work.</p>"), short.html);
 

@@ -6997,8 +6997,8 @@ Rules: only save personal, durable facts about the user — never secrets, crede
          4. the heading repeated at the head of its own paragraph
          5. a paragraph that runs to a wall of words                     */
 
-    // 1. Strip LaTeX formatting (e.g., \(25\%\) -> 25%)
-    safeHtml = safeHtml.replace(/\\\((.*?)\\\)/g, '$1').replace(/\\\[(.*?)\\\]/g, '$1');
+    // 1. Strip LaTeX formatting, including a missing escape before the closer.
+    safeHtml = safeHtml.replace(/\\\((.*?)\\?\)/g, '$1').replace(/\\\[(.*?)\\?\]/g, '$1');
     safeHtml = safeHtml.replace(/\\%/g, '%');
 
     // 2. Prevent text from overflowing the slide boundaries
@@ -7013,9 +7013,11 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       return "<div class=" + quote + "slide" + quote + attrs.replace(style[0], "style=" + style[1] + body + style[1]) + ">";
     });
 
-    // 3. Fix concatenated bullet points (e.g., "alliesReliant" -> "allies. Reliant")
-    // This looks for a lowercase letter followed immediately by an uppercase letter, and inserts a period and space.
-    safeHtml = safeHtml.replace(/([a-z])([A-Z])/g, '$1. $2');
+    // 3. Split welded words in text only, never in attributes, CSS or scripts.
+    // Keep quoted attribute values intact even when they contain a `>`.
+    safeHtml = safeHtml.replace(/<!--[\s\S]*?-->|<(style|script)\b(?:"[^"]*"|'[^']*'|[^<>'"])*>[\s\S]*?<\/\1\s*>|<(?:"[^"]*"|'[^']*'|[^<>'"])*>|[^<]+/gi, (part) =>
+      part[0] === '<' ? part : part.replace(/([a-z])([A-Z])/g, '$1. $2')
+    );
 
     /* 4. the duplicate heading guard
        only a bare concatenation is a defect: "DriversHumans seek" is the
@@ -7026,7 +7028,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
        tag is matched with its attributes - a guard that only knows the
        bare "<h3>" would never fire on a deck. */
     safeHtml = safeHtml.replace(
-      /(<h([23])[^>]*>)([^<]+)(<\/h\2>)\s*(<p(?:\s[^>]*)?>)\s*([^<]*)/gi,
+      /(<h([23])(?=\s|>)(?:"[^"]*"|'[^']*'|[^<>'"])*>)([^<]+)(<\/h\2>)\s*(<p(?=\s|>)(?:"[^"]*"|'[^']*'|[^<>'"])*>)\s*([^<]*)/gi,
       (match, open, level, hText, close, pOpen, pText) => {
         const head = String(hText || "").trim();
         if (!head) return match;
@@ -7043,13 +7045,13 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     /* the split above leaves the sentence it cut in front of the paragraph
        ("<h3>Drivers</h3><p>. Humans seek autonomy."), so that orphaned
        full stop is taken away with it */
-    safeHtml = safeHtml.replace(/(<h([23])[^>]*>[^<]+<\/h\2>)\s*(<p(?:\s[^>]*)?>)\s*\.\s+/gi, (match, hBlock, level, pOpen) => hBlock + pOpen);
+    safeHtml = safeHtml.replace(/(<h([23])(?=\s|>)(?:"[^"]*"|'[^']*'|[^<>'"])*>[^<]+<\/h\2>)\s*(<p(?=\s|>)(?:"[^"]*"|'[^']*'|[^<>'"])*>)\s*\.\s+/gi, (match, hBlock, level, pOpen) => hBlock + pOpen);
 
     /* 5. a wall of text is still a wall of text
        the prompt asks for 15 words a paragraph; a paragraph that runs to
        several times that is a dump, and it is cut back to a readable
        length with an ellipsis. Ordinary copy is never touched. */
-    safeHtml = safeHtml.replace(/<p(\s[^>]*)?>([^<]*)<\/p>/gi, (match, attrs, body) => {
+    safeHtml = safeHtml.replace(/<p(?=\s|>)((?:"[^"]*"|'[^']*'|[^<>'"])*)>([^<]*)<\/p>/gi, (match, attrs, body) => {
       const text = String(body || "").replace(/\s+/g, " ").trim();
       if (!text) return match;
       const words = text.split(" ");
