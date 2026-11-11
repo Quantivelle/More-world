@@ -52,6 +52,7 @@ const extractDocOps = (t) => ({ ops: [], clean: String(t == null ? "" : t) });
 const extractPdfOps = (t) => ({ ops: [], clean: String(t == null ? "" : t) });
 const stripToolCallCode = (t) => String(t == null ? "" : t);
 const deriveDocumentPlan = () => "";
+let lastDeckTheme = "";   // mirrors the module-scope memory in app.js
 const inlineMd = (t) => String(t == null ? "" : t);
 ${[
   "isDocFenceLang",
@@ -68,16 +69,17 @@ ${[
   "condenseDocumentPlan",
   "stripPptxPayload",
   "visibleDocumentText",
+  "stripThemeVars",
   "getRandomTheme",
   "md",
   "pptxCardHtml",
   "runPptxOps",
 ].map(extract).join("\n")}
-return { isPptxFenceLang, extractPptxOps, visibleDocumentPlan, condenseDocumentPlan, stripPptxPayload, visibleDocumentText, getRandomTheme, md, pptxCardHtml, runPptxOps };
+return { isPptxFenceLang, extractPptxOps, visibleDocumentPlan, condenseDocumentPlan, stripPptxPayload, visibleDocumentText, stripThemeVars, getRandomTheme, md, pptxCardHtml, runPptxOps };
 `
 )(() => ({ querySelector: () => null }), (c, k, t) => statuses.push([k, t]), (t) => toasts.push(t), () => {}, {});
 
-const { isPptxFenceLang, extractPptxOps, visibleDocumentPlan, condenseDocumentPlan, stripPptxPayload, visibleDocumentText, getRandomTheme, md, pptxCardHtml, runPptxOps } = sandbox;
+const { isPptxFenceLang, extractPptxOps, visibleDocumentPlan, condenseDocumentPlan, stripPptxPayload, visibleDocumentText, stripThemeVars, getRandomTheme, md, pptxCardHtml, runPptxOps } = sandbox;
 
 /* ---------- fixtures ---------- */
 const SLIDE1 = "<div class='slide' style='width: 960px; height: 540px; background: #111827;'><h1>Cats</h1></div>";
@@ -192,7 +194,7 @@ console.log("\nthe builder (runPptxOps)");
   check("asks for the 16:9 layout", /layout:\s*"LAYOUT_16x9"/.test(dl));
   check("never passes inch-based width/height (960in is invalid)", !/\bwidth:\s*\d/.test(dl) && !/\bheight:\s*\d/.test(dl));
   check("sends one element per slide", /querySelectorAll\("\.slide"\)/.test(dl) && /Array\.isArray|targets\.length/.test(dl));
-  check("strips scripts before the HTML enters the page", /sanitizeSlideHtml\(pptx\.html\)/.test(dl));
+  check("strips scripts before the HTML enters the page", /sanitizeSlideHtml\(stripThemeVars\(pptx\.html, lastForcedTheme\)\)/.test(dl));
   check("cleans the off-screen container in a finally", /finally\s*\{[\s\S]{0,200}removeChild/.test(dl));
   check("delays revokeObjectURL so Safari/Firefox keep the file", /setTimeout\(\(\)\s*=>\s*URL\.revokeObjectURL/.test(dl));
   check("guards against a second click mid-conversion", /pptxBusy/.test(dl));
@@ -215,19 +217,17 @@ console.log("\nthe builder (runPptxOps)");
 
   const docAt = src.indexOf("const PPT_TOOL_DOC = `");
   const docSrc = src.slice(docAt, src.indexOf("`;", docAt));
-  const palettes = docSrc.match(/^\d+\. (?:Midnight|Slate|Obsidian|Ocean|Crimson|Minimal|Vintage|Pastel|Corporate|Nature) \(/gm) || [];
-  const fonts = docSrc.match(/\b(?:Arial|Calibri|Georgia|Trebuchet MS|Times New Roman|Courier New|Verdana) \((?:clean|modern|classic serif|friendly|academic|tech|bold)\)/g) || [];
-  const layouts = docSrc.match(/^LAYOUT \d+ \(/gm) || [];
-  check("the tool doc ships the 70+ theme matrix", /=== THE 70\+ THEME MATRIX ===/.test(docSrc) && palettes.length === 10 && fonts.length === 7, palettes.length + " palettes, " + fonts.length + " fonts");
-  check("the tool doc ships the 10 master layouts", /=== THE 10 MASTER LAYOUTS ===/.test(docSrc) && layouts.length === 10, layouts.length + " layouts");
+  const layoutNames = docSrc.match(/^\d{1,2}\. (?:COVER|AGENDA|SECTION DIVIDER|TWO-COLUMN|THREE-CARD|STATS\/HERO|QUOTE|TIMELINE|Q&A|CLOSING):/gm) || [];
+  check("the tool doc ships all 10 master layouts", layoutNames.length === 10, layoutNames.length + " layouts");
+  check("the tool doc refuses to let the model pick colours", /Do not choose your own colou?rs/.test(docSrc) && /STRICT THEME/.test(docSrc));
+  check("the example is written with real hex codes", /background: #111827; color: #F9FAFB/.test(docSrc) && /color: #3B82F6/.test(docSrc) && /font-family: Arial;/.test(docSrc));
+  const exampleLine = docSrc.split("\n").find((l) => l.startsWith('{"filename"')) || "";
+  check("the example carries no CSS variables", !/var\(--/.test(exampleLine), "the prose may still name them");
   check("no external assets are allowed in a deck", /NO EXTERNAL ASSETS/.test(docSrc) && /No <img>, no <svg>/.test(docSrc));
-
-  check("the tool doc forbids defaulting to the first theme", /DO NOT default to the first theme/i.test(docSrc));
-  check("the plan must name the theme and the font", /visible plan MUST state your chosen Theme and Font/i.test(docSrc), "example: 'Theme: Vintage Light, Font: Georgia'");
   const rulesBlock = docSrc.slice(docSrc.indexOf("=== RULES FOR PPTX HTML ==="));
   const ruleCount = (rulesBlock.match(/^\d\. /gm) || []).length;
-  check("the tool doc asks for compact HTML", /COMPACT HTML/.test(rulesBlock) && ruleCount === 8, ruleCount + " rules");
-  check("compact HTML closes the rules block", /instead of repeating widths\./.test(rulesBlock));
+  check("the rules block is the strict six", ruleCount === 6, ruleCount + " rules");
+  check("the theme matrix is gone from the prompt", !/THEME MATRIX/.test(docSrc));
 
   /* ---------- 8. the streaming guard ----------
      The deck is written token by token, so its JSON never parses until the
@@ -292,6 +292,59 @@ console.log("\nthe builder (runPptxOps)");
     Math.random = realRandom;
   }
   check("the fallback can reach every theme in the list", new Set(fallbackNames).size === 10, fallbackNames.join(" "));
+
+  /* ---------- 11. one build, and only on a click ----------
+     The deck is stashed when the stream ends and converted when the user
+     asks; anything that converts while rendering doubles the wait. */
+  console.log("\none build only (nothing converts while rendering)");
+  const runOpsBody = extract("runPptxOps");
+  const cardBody = extract("pptxCardHtml");
+  const refreshBody = extract("refreshDocCard");
+  const previewBody = extract("openPptxPreview");
+  check("preparing a deck only stashes it", !/exportToPptx\s*\(/.test(runOpsBody) && !/downloadPptx\s*\(/.test(runOpsBody));
+  check("the card render never converts", !/exportToPptx\s*\(/.test(cardBody) && !/downloadPptx\s*\(/.test(cardBody));
+  check("refreshing a card never converts", !/exportToPptx\s*\(/.test(refreshBody) && !/downloadPptx\s*\(/.test(refreshBody));
+  check("previewing never converts", !/exportToPptx\s*\(/.test(previewBody) && !/downloadPptx\s*\(/.test(previewBody));
+  check("the app converts in exactly one place", (src.match(/await exportToPptx\(/g) || []).length === 1, (src.match(/await exportToPptx\(/g) || []).length + " calls");
+  check("the stream prepares the deck exactly once", (src.match(/await runPptxOps\(/g) || []).length === 1);
+  check("the download turns font embedding off", /autoEmbedFonts:\s*false/.test(dl), "fonts are system fonts, embedding costs a minute");
+  check("the side-pane button is a click handler", /on\(\$\("#btnApDownload"\), "click"/.test(src) && /if \(currentPptx\) return downloadPptx\(currentPptx\)/.test(src));
+
+  /* ---------- 11b. the variable safety net ---------- */
+  console.log("\nno unresolved variables reach the converter");
+  const midnight = { bg: "#111827", text: "#F9FAFB", accent: "#3B82F6", font: "Arial" };
+  const shorthand = "<div class='slide' style='background: var(--bg); color: var(--text); font-family: var(--font);'><h1 style='color: var(--accent)'>T</h1></div>";
+  const resolved = stripThemeVars(shorthand, midnight);
+  check("var(--bg) becomes the background", resolved.includes("background: #111827"));
+  check("var(--text) becomes the text colour", resolved.includes("color: #F9FAFB"));
+  check("var(--accent) becomes the accent", resolved.includes("color: #3B82F6"));
+  check("var(--font) becomes the font", resolved.includes("font-family: Arial"));
+  check("no variable survives", !/var\(--/.test(resolved), resolved);
+  check("the forced palette wins over the default", stripThemeVars(shorthand, { bg: "#F0FDF4", text: "#14532D", accent: "#16A34A", font: "Verdana" }).includes("#F0FDF4"));
+  check("a deck with no variables is left alone", stripThemeVars("<div class='slide' style='background: #fff'>x</div>", midnight) === "<div class='slide' style='background: #fff'>x</div>");
+  check("a variable with a fallback is replaced too", stripThemeVars("<div style='background: var(--bg, #123456)'>x</div>", midnight).includes("#111827"));
+  check("the download resolves before it sanitises", /sanitizeSlideHtml\(stripThemeVars\(pptx\.html, lastForcedTheme\)\)/.test(src));
+
+  /* ---------- 12. the theme the app hands over ---------- */
+  console.log("\nthe forced theme");
+  check(
+    "the instruction is the exact sentence",
+    /"CRITICAL INSTRUCTION: You MUST use exactly this theme for every slide: Background " \+ forcedTheme\.bg \+ ", Text " \+ forcedTheme\.text \+ ", Accent " \+ forcedTheme\.accent \+ ", Font " \+ forcedTheme\.font \+ "\. Apply these exact hex codes to every single slide\."/.test(src)
+  );
+  const spaceTheme = getRandomTheme("a presentation about space");
+  check("the rotator hands over hex, not variables", spaceTheme.bg === "#0F172A" && spaceTheme.font === "Trebuchet MS", JSON.stringify(spaceTheme));
+  check("no var() reaches the instruction string", !/var\(--/.test([spaceTheme.bg, spaceTheme.text, spaceTheme.accent, spaceTheme.font].join("")));
+  check("the theme line only rides on deck turns", /deck\|slides\?\|presentation/.test(src));
+
+  const repeatRandom = Math.random;
+  let pair;
+  try {
+    Math.random = () => 0;
+    pair = [getRandomTheme("a topic with no keywords").name, getRandomTheme("a topic with no keywords").name];
+  } finally {
+    Math.random = repeatRandom;
+  }
+  check("the same pick never repeats back to back", pair[0] !== pair[1], pair.join(" then "));
 
   console.log("\n" + pass + " passed, " + fails.length + " failed");
   if (fails.length) {
