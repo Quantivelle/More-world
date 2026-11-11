@@ -49,6 +49,7 @@ const icon = (id, cls) => '<svg class="' + (cls || "ic") + '"><use href="#' + id
 const visibleDocumentText = (t) => String(t == null ? "" : t);
 const looksLikeToolCallCode = () => false;
 const isTaskToolFenceLang = (l) => /^(?:task|tasks|reminder|todo|todos)$/.test(String(l || "").toLowerCase().trim());
+const extractDocOps = () => ({ ops: [], clean: "" });
 const inlineMd = (t) => String(t == null ? "" : t);
 ${[
   "isDocFenceLang",
@@ -61,15 +62,17 @@ ${[
   "isPptxOpPayload",
   "looksLikeSlideDeck",
   "extractPptxOps",
+  "visibleDocumentPlan",
+  "condenseDocumentPlan",
   "md",
   "pptxCardHtml",
   "runPptxOps",
 ].map(extract).join("\n")}
-return { isPptxFenceLang, extractPptxOps, md, pptxCardHtml, runPptxOps };
+return { isPptxFenceLang, extractPptxOps, visibleDocumentPlan, condenseDocumentPlan, md, pptxCardHtml, runPptxOps };
 `
 )(() => ({ querySelector: () => null }), (c, k, t) => statuses.push([k, t]), (t) => toasts.push(t), () => {}, {});
 
-const { isPptxFenceLang, extractPptxOps, md, pptxCardHtml, runPptxOps } = sandbox;
+const { isPptxFenceLang, extractPptxOps, visibleDocumentPlan, condenseDocumentPlan, md, pptxCardHtml, runPptxOps } = sandbox;
 
 /* ---------- fixtures ---------- */
 const SLIDE1 = "<div class='slide' style='width: 960px; height: 540px; background: #111827;'><h1>Cats</h1></div>";
@@ -204,6 +207,33 @@ console.log("\nthe builder (runPptxOps)");
   check("side-pane Download routes decks", /if \(currentPptx\) return downloadPptx\(currentPptx\)/.test(src));
   check("action row offers the deck download", /m\.pptx && m\.pptx\.filename/.test(src));
   check("the tool doc demands JSON with filename + html", /valid JSON with "filename" and "html" keys/i.test(src));
+
+  const docAt = src.indexOf("const PPT_TOOL_DOC = `");
+  const docSrc = src.slice(docAt, src.indexOf("`;", docAt));
+  const palettes = docSrc.match(/^\d+\. (?:Midnight|Slate|Obsidian|Ocean|Crimson|Minimal|Vintage|Pastel|Corporate|Nature) \(/gm) || [];
+  const fonts = docSrc.match(/\b(?:Arial|Calibri|Georgia|Trebuchet MS|Times New Roman|Courier New|Verdana) \((?:clean|modern|classic serif|friendly|academic|tech|bold)\)/g) || [];
+  const layouts = docSrc.match(/^LAYOUT \d+ \(/gm) || [];
+  check("the tool doc ships the 70+ theme matrix", /=== THE 70\+ THEME MATRIX ===/.test(docSrc) && palettes.length === 10 && fonts.length === 7, palettes.length + " palettes, " + fonts.length + " fonts");
+  check("the tool doc ships the 10 master layouts", /=== THE 10 MASTER LAYOUTS ===/.test(docSrc) && layouts.length === 10, layouts.length + " layouts");
+  check("no external assets are allowed in a deck", /NO EXTERNAL ASSETS/.test(docSrc) && /No <img>, no <svg>/.test(docSrc));
+
+  /* ---------- 8. the streaming guard ----------
+     The deck is written token by token, so its JSON never parses until the
+     last brace lands. The guard must key off the fence label alone: a
+     mid-stream `{"filename": ...` used to slip past and render as prose. */
+  console.log("\nthe streaming guard (no deck code in the chat)");
+  const PLAN = "Minimalist Luxury: Georgia serif, dark background, 6 slides, colour-psychology.pptx.";
+  const streamView = (acc) => condenseDocumentPlan(visibleDocumentPlan(acc));
+  const half = PLAN + "\n\n```pptx\n{\n  \"filename\": \"colour-psychology.pptx\",\n  \"html\": \"<div class='slide' style='width: 960px; height: 540px;'><h1>Colour is emotion</h1></div>";
+
+  const mid = streamView(half);
+  check("an unclosed ```pptx block is cut", !/```pptx/.test(mid), JSON.stringify(mid));
+  check("no JSON keys reach the chat", !/filename|"html"/.test(mid), JSON.stringify(mid));
+  check("no slide markup reaches the chat", !/<div|<h1/.test(mid), JSON.stringify(mid));
+  check("the plan above the fence stays visible", mid === PLAN, JSON.stringify(mid));
+  check("a finished deck is hidden too", !/filename/.test(streamView(deck(""))));
+  check("```powerpoint is cut the same way", !/filename/.test(streamView(half.replace("```pptx", "```powerpoint"))));
+  check("an answer with no deck is left alone", streamView("Just a plain answer, no deck.") === "Just a plain answer, no deck.");
 
   console.log("\n" + pass + " passed, " + fails.length + " failed");
   if (fails.length) {
