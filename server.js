@@ -130,15 +130,11 @@ const PUBLIC_FILES = new Set([
   "docx.js",
   /* the PDF tool: the module that fills the form template */
   "pdf.js",
-  /* the slide-deck tool: the module that builds a designed deck */
-  "pptx.js",
-  /* the PowerPoint template tool: fills an existing .pptx in the browser */
-  "js/ppt.js",
 ]);
 /* templates/<id>.docx and templates/catalog.json — the design catalog the
    app renders from and the model reads from. Lowercase names only, exactly
    like the ids in catalog.json. */
-const TEMPLATE_FILE_RE = /^templates\/[a-z0-9][a-z0-9_-]*(?:\.docx|\.pdf|\.pptx|\.json)$/;
+const TEMPLATE_FILE_RE = /^templates\/[a-z0-9][a-z0-9_-]*(?:\.docx|\.pdf|\.json)$/;
 /* modules under js/ — a tool module must be served even if this list is ever
    forgotten, so the folder is allowed as a whole */
 const JS_FILE_RE = /^js\/[a-z0-9][a-z0-9._-]*\.js$/;
@@ -935,7 +931,7 @@ async function chat(req, res) {
           const nudge = {
             role: "user",
             content:
-              "Continue your reply from exactly where it stopped. Output only the remaining continuation - no preamble, no repetition, no restart, no apology. If a code block or file payload was cut off, finish it and close it only when the content is complete. If a deck or document is only partly written, keep going until every part asked for exists.",
+              "Continue your reply from exactly where it stopped. Output only the remaining continuation - no preamble, no repetition, no restart, no apology. If a code block or file payload was cut off, finish it and close it only when the content is complete. If a document is only partly written, keep going until every part asked for exists.",
           };
           messages.push(nudge);
           serverAdded.push(nudge);
