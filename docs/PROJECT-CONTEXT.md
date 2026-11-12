@@ -31,7 +31,7 @@ Related docs: `TOOL-INSTRUCTIONS.md` (prompt docs), `RESPONSE-PARSER.md`
 | `tools/verify-templates.js` | Fills every template with fixture data, asserts tags replaced. |
 | `tools/verify-ppt-app.mjs` | 56 checks: the legacy PPT system stays gone, the HTML/PPTX tool is wired, and DOC/PDF/boot still work (`npm run verify:ppt`). |
 | `test-doc-pipeline.cjs` | Lifts DOC pipeline functions from `app.js` text, exercises them with DOM stubs. |
-| `test-pptx-pipeline.cjs` | Lifts the PPTX parser/builder out of `app.js` text, exercises them with stubs, and asserts the download/preview wiring (`npm run test:pptx`, 255 checks, zero deps). |
+| `test-pptx-pipeline.cjs` | Lifts the PPTX parser/builder out of `app.js` text, exercises them with stubs, and asserts the download/preview wiring (`npm run test:pptx`, 249 checks, zero deps). |
 | `test_pdf.html`, `sanity_pdf.html` | Manual browser QA pages. |
 | `sanity_pptx_export.html` | Manual QA for the live PPTX engine: renders a hidden 960x540 slide, converts it with `dom-to-pptx`, and prints PASS/FAIL while downloading `sanity-test.pptx`. Open it with any static server (it is deliberately outside `PUBLIC_FILES`, like the other sanity pages). |
 | `.github/skills/{document,pdf,pptx}-generation,web-search/SKILL.md` | Agent skill docs; `pptx-generation` teaches the HTML/`dom-to-pptx` pipeline. |
@@ -125,26 +125,19 @@ fill-from-template function, and the deck-only IndexedDB cache.
 
 **The live flow, end to end:**
 
-0. **The design system** — the deck is not "whatever CSS the model felt
-   like". `PPT_TOOL_DOC` carries it in full: **six professional palettes**
-   (Academic Neutral, Vintage Olive, Midnight, Obsidian, Corporate Blue,
-   Nature Green — each with background / text / secondary / accent /
-   support), **two primary fonts** (Montserrat for every heading, Inter for
-   every body element, with Arial as the CSS fallback) and **precise
-   typography** (headings:
-   `font-weight: bold; letter-spacing: -0.02em; line-height: 1.15`; body:
-   `font-weight: normal; letter-spacing: 0; line-height: 1.45`) plus the
-   sizes and supported bold/normal weights of all ten master layouts.
-   The same six palettes live in `THEME_MAP` in `app.js`, so the app
-   resolves the theme the plan named (`paletteFromSummary()`) and stray
-   background, text, secondary, accent and support variables resolve to
-   the deck's own colours. A test pins the prompt and the app map together
-   so they cannot drift apart. The server-appended PPTX workspace skill uses
-   the same font stacks and quote conventions.
-   The example uses single-quoted family names inside **double-quoted**
-   style attributes, with those outer quotes escaped in JSON. Using the
-   same quote for both ends the attribute early; `normalizeSlideHtml()`
-   repairs that specific mistake while preserving other attributes.
+0. **The design system** — `PPT_TOOL_DOC` focuses on slide content and
+   structure, with ten background/text/accent palettes and concise layout
+   rules. The server-loaded PPTX skill follows the same content-first
+   contract. `THEME_MAP` matches those ten themes and retains older names
+   so saved decks can still resolve their palette variables.
+   After model HTML is sanitized, `applyPptxStyles()` injects trusted CSS
+   scoped to the preview or off-screen export wrapper. Headings use bold
+   Montserrat; body text uses Inter, both with Arial and sans-serif CSS
+   fallbacks. Defaults supply a type scale, and `pptx-number` marks a large
+   statistic. Existing inline sizes and structural div margins remain
+   overridable. Model-supplied `<style>` elements are removed rather than
+   being allowed to affect the rest of the application. The legacy quote
+   repair remains in `normalizeSlideHtml()` for older slide HTML.
    `index.html` loads Montserrat + Inter from Google Fonts with
    `crossorigin="anonymous"`. `downloadPptx()` waits for fonts used by the
    off-screen slides before conversion, but requests `autoEmbedFonts: false`
@@ -171,8 +164,8 @@ fill-from-template function, and the deck-only IndexedDB cache.
    the filename (one `.pptx`, no path characters), stores
    `{filename, html, summary}` on the message as `assistant.pptx`, and
    refreshes the card. This is what survives a reload.
-   It also runs the **runtime sanitizer** over the slide HTML, because a
-   model that ignores the prompt must not be able to ship a broken deck:
+   It also runs a **runtime cleaner** over the slide HTML to repair some
+   common markup defects; it does not validate facts, spelling or structure:
    the markup is normalised first (a quoted font family inside a
    single-quoted style attribute is repaired), LaTeX is unwrapped
    (`\(25\%\)` → `25%`, including a missing escape before the closing
@@ -186,8 +179,9 @@ fill-from-template function, and the deck-only IndexedDB cache.
    with filename, slide count, Preview/Download and the note;
    `showPptxCreating()` is the skeleton. Wired into `refreshDocCard()` and
    `msgNode()`.
-5. **Preview** — `openPptxPreview()` sanitises the HTML, stacks the slides
-   in `#artifactPane`, and scales them to the pane width. It is the pane's
+5. **Preview** — `openPptxPreview()` sanitises the HTML, applies the same
+   scoped typography as export, stacks the slides in `#artifactPane`, and
+   scales them to the pane width. It is the pane's
    third occupant: `currentPptx` sits beside `currentDoc`/`currentPdf`, and
    each opener clears the others.
 6. **Download** — `downloadPptx()` loads the library on demand
@@ -202,12 +196,12 @@ fill-from-template function, and the deck-only IndexedDB cache.
    - `skipDownload` defaults to **false** — the library would save its own
      `export.pptx` as well as ours.
 
-   The model's HTML is sanitised before it enters the page (scripts,
-   `on*` handlers and `javascript:` URLs are stripped). The file is built
+   The model's HTML is sanitised before it enters the page (stylesheets,
+   scripts, `on*` handlers and `javascript:` URLs are stripped). The file is built
    in the browser; nothing is uploaded.
 
 **Statuses:** `pptx` / `pptxerror` in `STATUS`, `STATUS_ICON`, and
-`STEP_INFO`. **Tests:** `npm run test:pptx` (255 checks).
+`STEP_INFO`. **Tests:** `npm run test:pptx` (249 checks).
 
 ## 5. Rebuild seams for dom-to-pptx — all DONE
 

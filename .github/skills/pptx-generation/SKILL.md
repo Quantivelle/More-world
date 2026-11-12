@@ -20,7 +20,8 @@ A slide builder, not a template picker. There is no catalog, no template
 id, and no field list to fill. You write the design.
 
 - You author one `<div class="slide">` per slide at **960 × 540 px**
-  (16:9 at 96 dpi), using inline styles only.
+  (16:9 at 96 dpi), using inline styles for geometry and colour. The app
+  supplies typography in preview and export.
 - The app converts that HTML with a pinned CDN build of `dom-to-pptx`
   (loaded on demand, never at boot).
 - Everything happens on the user's device. Nothing is uploaded, and no
@@ -59,8 +60,8 @@ id, and no field list to fill. You write the design.
 
 ## One-Reply Workflow
 
-1. Write a short 2–4 line plan in normal prose: visual theme, slide types,
-   filename.
+1. Write a short 2–4 line plan in normal prose, including `Theme: <name>`,
+   slide types, and filename.
 2. Emit exactly one fenced block labelled `pptx` containing the JSON.
 3. Do not ask for confirmation. Infer reasonable defaults for tone,
    structure, names and dates.
@@ -71,56 +72,33 @@ id, and no field list to fill. You write the design.
 ## The block payload
 
 ```pptx
-{"filename": "the-future-of-ai.pptx", "html": "<div class=\"slide\" style=\"width: 960px; height: 540px; background: #111827; color: #F9FAFB; display: flex; flex-direction: column; justify-content: center; padding: 60px; font-family: 'Inter', 'Arial', sans-serif; box-sizing: border-box; overflow: hidden;\"><h1 style=\"font-family: 'Montserrat', 'Arial', sans-serif; font-size: 56px; font-weight: bold; letter-spacing: -0.02em; line-height: 1.15; margin: 0 0 20px 0; color: #3B82F6;\">The Future of AI</h1><p style=\"font-family: 'Inter', 'Arial', sans-serif; font-size: 24px; font-weight: normal; letter-spacing: 0; line-height: 1.45; margin: 0; color: #9CA3AF;\">A brief overview</p></div>"}
+{"filename": "the-future-of-ai.pptx", "html": "<div class='slide' style='width: 960px; height: 540px; background: #111827; color: #F9FAFB; display: flex; flex-direction: column; justify-content: center; padding: 60px; box-sizing: border-box;'><h1 style='color: #3B82F6;'>The Future of AI</h1><p>A brief overview</p></div>"}
 ```
 
-- `filename` — ends in `.pptx`, no path separators. The app sanitises it.
-- `html` — a **string** of one or more `<div class="slide">` elements.
-- Use double-quoted HTML style attributes, escaped in JSON as `\"`, so the
-  single-quoted font-family names do not terminate the style attribute.
+- `filename` ends in `.pptx`; `html` is a string of slide elements.
+- Escape any double quotes used inside the JSON HTML string.
+- Use inline styles for layout and colour; the app supplies typography.
+  Do not write font styles or insert a stylesheet. Fonts are not embedded
+  in the PPTX, so viewers may substitute unavailable faces.
 
-## Slide rules
+## Structure and content
 
-1. Every slide: `width: 960px; height: 540px; box-sizing: border-box;`,
-   `padding: 60px; overflow: hidden;`, and inline styles. No `<html>`,
-   `<head>`, `<body>`, `<style>`, or `<script>`.
-2. Flexbox for layout. No keyframes, no animations, no complex grid.
-3. No external assets: no `<img>`, `<link>`, or `<svg>` in the slide HTML.
-   Use solid CSS colours, `border-radius`, and type for visual interest.
-4. Headings use `font-family: 'Montserrat', 'Arial', sans-serif;` and
-   `font-weight: bold; letter-spacing: -0.02em; line-height: 1.15;`. Body
-   text uses `font-family: 'Inter', 'Arial', sans-serif;` and
-   `font-weight: normal; letter-spacing: 0; line-height: 1.45;`. The page
-   supplies the primary fonts; do not add a font stylesheet to the slide
-   HTML. Fonts are not embedded in the PPTX, so the viewer may substitute
-   unavailable faces.
-5. Backgrounds, borders and text all become native shapes.
-6. ~0.75 pt per px: a 56 px heading becomes ~42 pt. Anything under 16 px
-   reads as a caption in PowerPoint.
-
-## Design standards
-
-- **A dominant element per slide.** One huge number, one bold quote, one
-  split screen — never a wall of text.
-- **Sophisticated palette.** Dark mode with one vibrant accent, or
-  minimalist white with deep ink and a single saturated accent. Pick the
-  palette in the plan and keep it across every slide.
-- **Generous whitespace.** Keep 60 px slide padding. Let the type breathe.
-- **No default bullets.** Use flex rows, big numerals, and short lines.
-- **Limit text:** ≤ 4 points per slide, ≤ 15 words per point.
-- **Consistent rhythm.** Repeated margins, one type scale, one accent.
-- **Vary the layout** between slides: hero, split, stat trio, quote,
-  timeline — do not repeat the same arrangement.
-
-## Content rules
-
-- Write finished, specific content. No placeholder text, no "lorem", no
-  "content here", no slide that merely restates the title.
-- Match the slide count to the request ("3-slide deck" means three
-  `<div class="slide">` elements — not three plus a cover).
-- Titles are claims, not labels ("Warehouses lose 12% a year", not
-  "Problem").
-- Close with something useful: a takeaway, a next step, or a question.
+- Each slide is 960 × 540 px, with 60 px padding and a consistent theme.
+  Use flexbox and solid colours. No `<style>`, scripts, SVG, images or links.
+- A cover needs both a meaningful `<h1>` title and a subtitle `<p>`, not
+  just a year. Use `<h2>` for other slide titles except dividers and closings.
+- A two-column slide has an `<h2>` above a flex row with two child divs;
+  each child holds its own `<h3>` and `<p>`.
+- A timeline has three or four separate card divs, each with an `<h4>` and
+  `<p>`; never combine all events into a single paragraph. Use
+  `class='pptx-number'` on prominent numbers and preserve their units.
+- Use only HTML, not Markdown or LaTeX, in slide text. Do not concatenate
+  headings and paragraphs. Limit paragraphs to 15 words and slides to
+  3–4 cards; add slides only when consistent with the requested count.
+- Write finished, specific, spell-checked content with complete sentences.
+  Do not invent missing facts, truncate sentences, or drop percent signs.
+- Match the requested slide count. Vary layouts and close with a useful
+  takeaway; no placeholder text or slides that only repeat the title.
 
 ## Output Contract
 
