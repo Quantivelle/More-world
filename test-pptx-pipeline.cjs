@@ -1,28 +1,17 @@
-/* Regression guard for the HTML-to-PPTX tool.
-   Lifts the real functions out of app.js and exercises them with stubs for
-   the DOM and the UI helpers they call, then asserts the download/preview
-   wiring in place (that part needs a browser, so it is checked structurally).
-   Zero dependencies. Run: npm run test:pptx */
+/* PPTX semantic-HTML, parsing, safety, persistence and export regressions.
+   Uses a small test DOM for validation and UI stubs, so it has no npm runtime
+   dependencies. Real browser and PowerPoint-viewer QA are still necessary. */
 const fs = require("fs");
 const path = require("path");
-
 const src = fs.readFileSync(path.join(__dirname, "app.js"), "utf8");
-
 let pass = 0;
 const fails = [];
 const check = (name, cond, extra) => {
-  if (cond) {
-    pass++;
-    console.log("  ok   " + name);
-  } else {
-    fails.push(name);
-    console.log("  FAIL " + name + (extra !== undefined ? " — " + extra : ""));
-  }
+  if (cond) { pass++; console.log("  ok   " + name); }
+  else { fails.push(name); console.log("  FAIL " + name + (extra !== undefined ? " — " + extra : "")); }
 };
 
-/* pull a top-level function (or `const name = ...`) out of app.js the same
-   way test-doc-pipeline.cjs does: every helper is indented by two spaces and
-   closes on a line that is just "  }". */
+/* Helpers in app.js close at the top-level two-space indentation. */
 function extract(name) {
   let at = src.indexOf("\n  function " + name + "(");
   if (at < 0) at = src.indexOf("\n  async function " + name + "(");
@@ -37,164 +26,404 @@ function extract(name) {
   if (close < 0) throw new Error("no end marker: " + name);
   return src.slice(at + 1, src[close + 4] === ";" ? close + 5 : close + 4);
 }
-
-/* an object literal closes on "  };", not on "  }" */
 function extractObject(name) {
   const at = src.indexOf("\n  const " + name + " = {");
-  if (at < 0) throw new Error("not found in app.js: " + name + " (object)");
+  if (at < 0) throw new Error("not found in app.js: " + name);
   const close = src.indexOf("\n  };", at);
   if (close < 0) throw new Error("no end marker: " + name);
   return src.slice(at + 1, close + 5);
 }
 
-/* ---------- the sandbox: real functions, stubbed neighbours ---------- */
-const statuses = [];
-const toasts = [];
-const sandbox = new Function(
-  "$", "setStatusFor", "toast", "refreshDocCard", "document",
-  `
+/* A deliberately small fixture DOM, not a replacement for a browser HTML
+   parser. It implements the DOM operations used by validateSemanticPptx for
+   balanced test snippets, including text, comments, attributes and entities. */
+const unescapeHtml = (s) => String(s).replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos|nbsp);/gi, (_, entity) => {
+  const key = entity.toLowerCase();
+  if (key[0] === "#") return String.fromCodePoint(key[1] === "x" ? parseInt(key.slice(2), 16) : parseInt(key.slice(1), 10));
+  return { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: "\u00a0" }[key];
+});
+const escapeHtml = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+class TestNode {
+  constructor(type, tag, text) { this.nodeType = type; this.tagName = tag ? tag.toUpperCase() : undefined; this.text = text || ""; this.childNodes = []; this.parentNode = null; this.attrs = {}; }
+  append(node) { node.parentNode = this; this.childNodes.push(node); return node; }
+  get children() { return this.childNodes.filter((n) => n.nodeType === 1); }
+  get parentElement() { return this.parentNode && this.parentNode.nodeType === 1 ? this.parentNode : null; }
+  get previousElementSibling() {
+    if (!this.parentNode) return null;
+    const siblings = this.parentNode.children, i = siblings.indexOf(this);
+    return i > 0 ? siblings[i - 1] : null;
+  }
+  get textContent() { return this.nodeType === 3 ? this.text : this.childNodes.filter((n) => n.nodeType !== 8).map((n) => n.textContent).join(""); }
+  get classList() {
+    const tokens = String(this.attrs.class || "").split(/\s+/).filter(Boolean);
+    tokens.contains = (s) => tokens.includes(s);
+    return tokens;
+  }
+  get attributes() { return Object.entries(this.attrs).map(([name, value]) => ({ name, value })); }
+  getAttribute(name) { return Object.hasOwn(this.attrs, name) ? this.attrs[name] : null; }
+  setAttribute(name, value) { this.attrs[name] = String(value); }
+  querySelectorAll(selector) {
+    if (selector !== "*") throw new Error("unexpected test selector: " + selector);
+    const out = [];
+    const visit = (n) => n.children.forEach((child) => { out.push(child); visit(child); });
+    visit(this); return out;
+  }
+}
+function testParseHtml(html) {
+  const fragment = new TestNode(11), stack = [fragment];
+  const tokens = String(html).match(/<!--[\s\S]*?-->|<\/?[a-zA-Z][^>]*>|[^<]+|</g) || [];
+  const voidTags = new Set(["IMG", "BR", "META", "LINK", "INPUT", "SOURCE", "TRACK"]);
+  for (const token of tokens) {
+    const parent = stack[stack.length - 1];
+    if (token.startsWith("<!--")) { parent.append(new TestNode(8, null, token.slice(4, -3))); continue; }
+    const closing = /^<\/([a-z][\w-]*)\s*>$/i.exec(token);
+    if (closing) {
+      if (stack.length < 2 || stack[stack.length - 1].tagName !== closing[1].toUpperCase()) throw new Error("unbalanced fixture HTML");
+      stack.pop(); continue;
+    }
+    const opening = /^<([a-z][\w-]*)([\s\S]*?)\/?\s*>$/i.exec(token);
+    if (opening) {
+      const node = parent.append(new TestNode(1, opening[1]));
+      const re = /([^\s=/'"<>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
+      for (const m of opening[2].matchAll(re)) node.attrs[m[1].toLowerCase()] = unescapeHtml(m[2] ?? m[3] ?? m[4] ?? "");
+      if (!voidTags.has(node.tagName) && !/\/>$/.test(token)) stack.push(node);
+      continue;
+    }
+    parent.append(new TestNode(3, null, unescapeHtml(token)));
+  }
+  if (stack.length !== 1) throw new Error("unbalanced fixture HTML");
+  return fragment;
+}
+function testSerialize(node) {
+  if (node.nodeType === 3) return escapeHtml(node.text);
+  if (node.nodeType === 8) return "<!--" + node.text + "-->";
+  const content = node.childNodes.map(testSerialize).join("");
+  if (node.nodeType === 11) return content;
+  const attrs = Object.entries(node.attrs).map(([k, v]) => " " + k + '="' + escapeHtml(v).replace(/"/g, "&quot;") + '"').join("");
+  return "<" + node.tagName.toLowerCase() + attrs + ">" + content + "</" + node.tagName.toLowerCase() + ">";
+}
+const testDocument = {
+  createElement(tag) {
+    if (tag !== "template") throw new Error("unexpected test element: " + tag);
+    return {
+      content: null,
+      set innerHTML(value) { this.content = testParseHtml(value); },
+      get innerHTML() { return testSerialize(this.content); },
+    };
+  },
+};
+
+const statuses = [], toasts = [], fitCalls = [];
+const sandbox = new Function("$", "setStatusFor", "toast", "refreshDocCard", "document", "fitCalls", `
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const icon = (id, cls) => '<svg class="' + (cls || "ic") + '"><use href="#' + id + '"/></svg>';
 const looksLikeToolCallCode = () => false;
 const isTaskToolFenceLang = (l) => /^(?:task|tasks|reminder|todo|todos)$/.test(String(l || "").toLowerCase().trim());
 const extractDocOps = (t) => ({ ops: [], clean: String(t == null ? "" : t) });
-${extractObject("THEME_MAP")}
 const extractPdfOps = (t) => ({ ops: [], clean: String(t == null ? "" : t) });
 const stripToolCallCode = (t) => String(t == null ? "" : t);
 const deriveDocumentPlan = () => "";
-let lastDeckTheme = "";   // mirrors the module-scope memory in app.js
 const inlineMd = (t) => String(t == null ? "" : t);
+const ensurePptxFits = async (...args) => { fitCalls.push(args); };
+let lastDeckTheme = "";
+${extractObject("THEME_MAP")}
+${extractObject("PPTX_THEME_KEYS")}
 ${[
-  "isDocFenceLang",
-  "isPdfFenceLang",
-  "isPptxFenceLang",
-  "findJsonValueEnd",
-  "repairJson",
-  "closeTruncatedJson",
-  "parseOpsBody",
-  "isPptxOpPayload",
-  "looksLikeSlideDeck",
-  "extractPptxOps",
-  "visibleDocumentPlan",
-  "condenseDocumentPlan",
-  "stripPptxPayload",
-  "visibleDocumentText",
-  "stripThemeVars",
-  "getRandomTheme",
-  "paletteFromSummary",
-  "md",
-  "pptxCardHtml",
-  "runPptxOps",
-  "normalizeSlideHtml",
+  "isDocFenceLang", "isPdfFenceLang", "isPptxFenceLang", "countPptxSlideClasses", "looksLikeSlideDeck",
+  "looksLikeSlideDeckText", "findPptxFenceClose", "extractPptxOps", "unfinishedWork",
+  "visibleDocumentPlan", "condenseDocumentPlan", "stripPptxPayload", "visibleDocumentText",
+  "stripThemeVars", "pptxRenderHtml", "getRandomTheme", "paletteFromSummary", "md", "pptxCardHtml",
+  "requestedPptxSlideCount", "hasInvalidPptxCharacters", "validateSemanticPptxData", "parsePptxColorStyle", "hasPptxMarkdown", "validateSemanticPptx",
+  "safePptxName", "runPptxOps", "normalizeSlideHtml",
 ].map(extract).join("\n")}
-return { isPptxFenceLang, extractPptxOps, visibleDocumentPlan, condenseDocumentPlan, stripPptxPayload, visibleDocumentText, stripThemeVars, getRandomTheme, paletteFromSummary, md, pptxCardHtml, runPptxOps, THEME_MAP, normalizeSlideHtml };
-`
-)(() => ({ querySelector: () => null }), (c, k, t) => statuses.push([k, t]), (t) => toasts.push(t), () => {}, {});
+return { isPptxFenceLang, countPptxSlideClasses, extractPptxOps, unfinishedWork, visibleDocumentPlan, condenseDocumentPlan,
+  stripPptxPayload, visibleDocumentText, stripThemeVars, pptxRenderHtml, getRandomTheme, paletteFromSummary,
+  md, pptxCardHtml, requestedPptxSlideCount, validateSemanticPptxData, parsePptxColorStyle, validateSemanticPptx,
+  safePptxName, runPptxOps, THEME_MAP, PPTX_THEME_KEYS, normalizeSlideHtml };
+`)(() => ({ querySelector: () => null }), (c, k, t) => statuses.push([k, t]), (t) => toasts.push(t), () => {}, testDocument, fitCalls);
+const { isPptxFenceLang, countPptxSlideClasses, extractPptxOps, unfinishedWork, visibleDocumentPlan, condenseDocumentPlan,
+  stripPptxPayload, visibleDocumentText, stripThemeVars, pptxRenderHtml, getRandomTheme, paletteFromSummary,
+  md, pptxCardHtml, requestedPptxSlideCount, validateSemanticPptxData, parsePptxColorStyle, validateSemanticPptx,
+  safePptxName, runPptxOps, THEME_MAP, PPTX_THEME_KEYS, normalizeSlideHtml } = sandbox;
 
-const { isPptxFenceLang, extractPptxOps, visibleDocumentPlan, condenseDocumentPlan, stripPptxPayload, visibleDocumentText, stripThemeVars, getRandomTheme, paletteFromSummary, md, pptxCardHtml, runPptxOps, THEME_MAP, normalizeSlideHtml } = sandbox;
-
-/* ---------- fixtures ---------- */
-const SLIDE1 = "<div class='slide' style='width: 960px; height: 540px; background: #111827;'><h1>Cats</h1></div>";
+const root = (body, centered = false, style = "background:#F0FDF4;color:#14532D;") =>
+  `<div class='slide${centered ? " center" : ""}'${style == null ? "" : ` style='${style}'`}>${body}</div>`;
+const SLIDES = [
+  root("<h1 style='color:#16A34A;'>Energy for Tomorrow</h1><p>A practical overview</p>", true),
+  root("<h2>Agenda</h2><div class='cards'><div class='card'><h3>1. The challenge</h3></div><div class='card'><h3>2. Generation</h3></div><div class='card'><h3>3. Grid solutions</h3></div></div>"),
+  root("<span class='huge'>02</span><h1>A cleaner grid</h1>", true),
+  root("<h2>Options</h2><div class='row'><div class='col'><h3>Solar</h3><p>Sunlight powers the grid.</p></div><div class='col'><h3>Wind</h3><p>Turbines turn moving air into electricity.</p></div></div>"),
+  root("<h2>Priorities</h2><div class='cards'><div class='card'><h3>Generate</h3><p>Expand renewable power.</p></div><div class='card'><h3>Store</h3><p>Balance supply and demand.</p></div><div class='card'><h3>Connect</h3><p>Modernize the grid.</p></div></div>"),
+  root("<span class='hero-number'>73%</span><p>A sample statistic with its unit.</p>", true),
+  root("<p class='quote'>Energy choices shape our future.</p><p>— Example author</p>", true),
+  root("<h2>Milestones</h2><div class='timeline'><div style='border-top-color:#16A34A;'><h4>2025</h4><p>Plan the transition.</p></div><div style='border-top-color:#16A34A;'><h4>2030</h4><p>Expand the grid.</p></div><div style='border-top-color:#16A34A;'><h4>2040</h4><p>Review progress.</p></div></div>"),
+  root("<span class='huge'>Q&amp;A</span><p>What questions remain?</p>", true),
+  root("<h1>Thank you</h1><p>Let's build a cleaner future.</p>", true),
+];
+const DATA = { filename: "energy.pptx", html: SLIDES.join("") };
+const EXPECTED_THEMES = {
+  midnight: ["#111827", "#F9FAFB", "#3B82F6"], obsidian: ["#000000", "#FFFFFF", "#FBBF24"],
+  ocean: ["#0F172A", "#E2E8F0", "#0EA5E9"], crimson: ["#2A0A0A", "#FEF2F2", "#EF4444"],
+  minimal: ["#FFFFFF", "#111827", "#6366F1"], vintage: ["#FDF6E3", "#334155", "#D97706"],
+  pastel: ["#FDF2F8", "#4C0519", "#EC4899"], corporate: ["#F3F4F6", "#111827", "#0284C7"],
+  nature: ["#F0FDF4", "#14532D", "#16A34A"], slate: ["#1E293B", "#F1F5F9", "#10B981"],
+};
+const clone = (value) => JSON.parse(JSON.stringify(value));
+const fence = (value, label = "pptx") => "```" + label + "\n" + JSON.stringify(value) + "\n```";
+const deck = (extra) => fence(DATA) + "\n" + (extra || "");
+const reply = "Theme: Nature. Ten slides.\n\n" + deck("\nA concise overview of the transition.");
+const SLIDE1 = "<div class='slide' style='width: 960px; height: 540px; background: var(--bg);'><h1>Cats</h1></div>";
 const SLIDE2 = "<div class='slide' style='width: 960px; height: 540px; background: #FFFFFF;'><h2>History</h2></div>";
-const deck = (extra) => "```pptx\n" + JSON.stringify({ filename: "cats.pptx", html: SLIDE1 + SLIDE2 }) + "\n```\n" + (extra || "");
-const reply = "Dark editorial deck, 2 slides, filename cats.pptx.\n\n" + deck("\nSlide one is a hero title; slide two lays out the timeline.");
 
-/* ---------- 1. the fence label ---------- */
-console.log("\nfence label");
+console.log("\nfences and strict parsing");
 check("accepts pptx", isPptxFenceLang("pptx"));
-check("accepts pptx with spaces and case", isPptxFenceLang("  PowerPoint "));
-check("rejects html", !isPptxFenceLang("html"));
-check("rejects pdf", !isPptxFenceLang("pdf"));
+check("accepts PowerPoint with case and spaces", isPptxFenceLang("  PowerPoint "));
+check("rejects HTML and PDF labels", !isPptxFenceLang("html") && !isPptxFenceLang("pdf"));
+const parsed = extractPptxOps(reply);
+check("parses one complete semantic object", parsed.ops.length === 1 && !parsed.error && parsed.ops[0].html === DATA.html);
+check("keeps the filename", parsed.ops[0].filename === "energy.pptx");
+check("removes the payload but retains plan and prose", parsed.clean.startsWith("Theme: Nature") && parsed.clean.endsWith("A concise overview of the transition.") && !parsed.clean.includes('"html"'));
+check("captures the summary after the block", parsed.summary === "A concise overview of the transition.");
+check("does not expose JSON in the chat bubble", !md(reply).includes('"html"') && md(reply).includes("Theme: Nature"));
+for (const [name, body] of [
+  ["trailing comma", '{"filename":"x.pptx",}'],
+  ["single quotes", "{'filename':'x.pptx'}"],
+  ["comment", '{"filename":"x.pptx" /* no */}'],
+  ["two JSON values", '{"filename":"x"}{"filename":"y"}'],
+  ["prose", 'not JSON'],
+  ["truncated value", '{"filename":"x.pptx","html":'],
+  ["raw newline inside a string", '{"html":"one\ntwo"}'],
+]) {
+  const r = extractPptxOps("Plan\n```pptx\n" + body + "\n```\nFinished.");
+  check(name + " is rejected, hidden, and not repaired", !r.ops.length && /Invalid JSON/.test(r.error) && !r.clean.includes(body) && r.clean.includes("Finished."), JSON.stringify(r));
+}
+const missingFence = extractPptxOps("Plan\n```pptx\n" + JSON.stringify(DATA));
+check("a missing closing fence never becomes a deck", !missingFence.ops.length && /incomplete/.test(missingFence.error) && missingFence.clean === "Plan");
+check("an unfinished deck requests continuation", /left open/.test(unfinishedWork("Plan\n```pptx\n" + JSON.stringify(DATA))));
+const withTicks = clone(DATA); withTicks.html = withTicks.html.replace("A practical overview", 'A ``` marker and a "quote"');
+const ticksReply = "Plan\n" + fence(withTicks) + "\nDone.";
+check("backticks inside JSON strings are not mistaken for a fence", extractPptxOps(ticksReply).ops[0].html === withTicks.html && !unfinishedWork(ticksReply));
+const incompleteQuote = extractPptxOps('Plan\n```pptx\n{"html":"unfinished\n```\nDone.');
+check("a malformed quoted string still ends at a standalone closing fence", /Invalid JSON/.test(incompleteQuote.error) && incompleteQuote.clean === "Plan\n\nDone.", JSON.stringify(incompleteQuote));
+const two = extractPptxOps(fence(DATA) + "\n" + fence(DATA));
+check("two deck blocks are rejected without a partial deck", !two.ops.length && /one presentation block/.test(two.error));
+const mixed = extractPptxOps(fence(DATA) + "\n```pptx\n{bad}\n```");
+check("a valid block followed by an invalid block never builds a partial deck", !mixed.ops.length && /one presentation block/.test(mixed.error));
+const big = extractPptxOps("```pptx\n" + " ".repeat(100001) + "\n```");
+check("oversized JSON is rejected", !big.ops.length && /too large/.test(big.error));
+const generic = extractPptxOps("Plan\n" + fence(DATA, "json") + "\nDone.");
+check("a deck-shaped generic JSON fence is recognized", generic.ops.length === 1 && generic.summary === "Done." && !generic.clean.includes('"html"'));
+const genericCentered = { filename: "deck", html: "<div class='center slide'><h1>Title</h1></div>" };
+check("generic decks recognize slide class tokens in either order", extractPptxOps(fence(genericCentered, "json")).ops.length === 1);
+const invalidGeneric = extractPptxOps('Plan\n```json\n{"filename":"a.pptx","html":"x",}\n```\nDone.');
+check("malformed deck-shaped generic JSON is rejected strictly", !invalidGeneric.ops.length && /Invalid JSON/.test(invalidGeneric.error) && invalidGeneric.clean === "Plan\n\nDone.");
+const partialGeneric = extractPptxOps('Plan\n```json\n{"filename":"a.pptx",');
+check("an incomplete generic deck is hidden and rejected", !partialGeneric.ops.length && /incomplete/.test(partialGeneric.error) && partialGeneric.clean === "Plan");
+const htmlFirstPartial = extractPptxOps('Plan\n```json\n{"html":"<div class=\\"slide center\\">');
+check("a generic semantic payload is hidden when HTML precedes its filename", /incomplete/.test(htmlFirstPartial.error) && htmlFirstPartial.clean === "Plan");
+check("unrelated JSON remains visible", extractPptxOps('```json\n{"html":"<p>hello</p>","id":7}\n```').clean.includes('"id"'));
+check("an HTML artifact remains an artifact", extractPptxOps("```html\n<div class='slide'>x</div>\n```").clean.includes("```html"));
+const oldModel = { filename: "old.pptx", html: SLIDE1 };
+check("legacy-looking markup is detected even under a generic label", extractPptxOps(fence(oldModel, "json")).ops.length === 1);
 
-/* ---------- 2. the parser ---------- */
-console.log("\nparser");
-const a = extractPptxOps(reply);
-check("parses one operation", a.ops.length === 1, a.ops.length);
-check("keeps the filename", a.ops[0] && a.ops[0].filename === "cats.pptx");
-check("keeps the slide HTML", !!(a.ops[0] && a.ops[0].html.includes("<h1>") && a.ops[0].html.includes("History")));
-check("keeps the plan visible", a.clean.startsWith("Dark editorial deck, 2 slides"));
-check("captures the closing note as the summary", /Slide one is a hero title/.test(a.summary));
-check("strips the fence from the visible text", !a.clean.includes("```") && !a.clean.includes('"filename"'));
-check("counts both slides", (a.ops[0].html.match(/class='slide'/g) || []).length === 2);
+/* Exercise the actual tolerant file parsers after the strict PPTX parser. */
+const fileParsers = new Function(`
+${["isDocOpPayload", "findJsonValueEnd", "repairJson", "closeTruncatedJson", "parseOpsBody", "normalizeDocumentSummary", "extractPdfOps", "extractDocOps"].map(extract).join("\n")}
+return { extractPdfOps, extractDocOps };
+`)();
+const pdfData = { filename: "report.pdf", template: "form", data: { title: "PDF report" } };
+const docData = { filename: "report.docx", template: "document", data: { title: "Word report" } };
+for (const parts of [
+  [fence(DATA), fence(pdfData, "pdf"), fence(docData, "document")],
+  [fence(docData, "document"), fence(pdfData, "pdf"), fence(DATA)],
+]) {
+  const ppt = extractPptxOps(parts.join("\n"));
+  const pdf = fileParsers.extractPdfOps(ppt.clean);
+  const doc = fileParsers.extractDocOps(pdf.clean);
+  check("mixed PPTX/PDF/Word blocks remain independent in either order", ppt.ops.length === 1 && !ppt.error && pdf.ops.length === 1 && doc.ops.length === 1 && !/```/.test(doc.clean));
+}
+const mixedInvalidDeck = extractPptxOps(fence(pdfData, "pdf") + '\n```pptx\n{"filename":"broken.pptx",}\n```');
+check("a malformed deck is not repaired by the PDF parser", /Invalid JSON/.test(mixedInvalidDeck.error) && fileParsers.extractPdfOps(mixedInvalidDeck.clean).ops[0].filename === "report.pdf");
 
-const quoted = "<div class=\"slide\" style=\"width: 960px;\"><h1 class=\"t\">Hi</h1></div>";
-const b = extractPptxOps("Plan.\n\n```pptx\n" + JSON.stringify({ filename: "q.pptx", html: quoted }) + "\n```\nDone.");
-check("parses escaped double quotes", b.ops.length === 1 && b.ops[0].html.includes('class="slide"'));
+console.log("\nsemantic schema and HTML validation");
+const rejected = (name, payload, pattern, expected, plan = "Theme: Nature") => {
+  let error = "";
+  try { validateSemanticPptx(payload, expected, plan); } catch (e) { error = e.message; }
+  check(name, !!error && (!pattern || pattern.test(error)), error);
+};
+const replaceHtml = (from, to) => ({ ...clone(DATA), html: DATA.html.replace(from, to) });
+const oneSlide = (body, centered = false, style) => ({ filename: "one.pptx", html: root(body, centered, style) });
+check("the exact two-field data contract validates", validateSemanticPptxData(DATA) === DATA);
+for (const [name, payload, pattern] of [
+  ["a parsed array is not a deck", [DATA], /must be an object/],
+  ["a null payload is not a deck", null, /must be an object/],
+  ["missing filename", { html: DATA.html }, /filename/],
+  ["missing html", { filename: "x.pptx" }, /html/],
+  ["non-string filename", { ...DATA, filename: {} }, /filename/],
+  ["blank filename", { ...DATA, filename: " " }, /filename/],
+  ["overlong filename", { ...DATA, filename: "a".repeat(101) }, /100 characters/],
+  ["filename control characters", { ...DATA, filename: "a\nb.pptx" }, /one line/],
+  ["non-string html", { ...DATA, html: [] }, /markup/],
+  ["empty html", { ...DATA, html: "  " }, /markup/],
+  ["oversized html", { ...DATA, html: "a".repeat(100001) }, /too large/],
+  ["extra top-level field", { ...DATA, notes: "x" }, /unsupported field/],
+  ["data-only new model response", { version: 1, filename: "x.pptx", theme: "Nature", slides: [] }, /filename and html/],
+  ["legacy inline sizing in a new response", oldModel, /permitted|style/],
+  ["HTML control characters", { ...DATA, html: DATA.html + "\u0001" }, /invalid character/],
+  ["XML noncharacters", { ...DATA, html: DATA.html + "\ufffe" }, /invalid character/],
+  ["encoded control character in slide text", oneSlide("<h1>Bad&#1;Text</h1>"), /invalid character/],
+  ["encoded control character in an attribute", oneSlide("<h1 style='color:&#1;#16A34A'>Title</h1>"), /invalid character/],
+  ["isolated high surrogate", { ...DATA, filename: "bad\ud800.pptx" }, /invalid character/],
+  ["isolated low surrogate", { ...DATA, html: DATA.html + "\udc00" }, /invalid character/],
+  ["surrogates cannot be paired across fields", { filename: "bad\ud800", html: "\udc00" + DATA.html }, /invalid character/],
+]) rejected(name, payload, pattern);
+const injectedKey = JSON.parse(JSON.stringify(DATA).replace(/^\{/, '{"__proto__":{"polluted":true},'));
+rejected("prototype keys cannot be presentation fields", injectedKey, /unsupported field/);
+check("Unicode pairs are accepted", !!validateSemanticPptx(oneSlide("<h1>Energy 😀</h1>"), 1, "Theme: Nature"));
+const validated = validateSemanticPptx(DATA, 10, "Theme: Nature");
+check("the complete ten-layout fixture validates", validated.slideCount === 10 && validated.palette === THEME_MAP.nature);
+check("validation preserves content and the selected theme", validated.html.includes("Energy for Tomorrow") && validated.html.includes("73%") && validated.html.includes("#F0FDF4"));
+check("validation does not mutate model input", DATA.html === SLIDES.join(""));
+check("one-slide decks are allowed", validateSemanticPptx({ ...DATA, html: SLIDES[0] }, 1, "Theme: Nature").slideCount === 1);
+check("fifty-slide decks are allowed", validateSemanticPptx({ ...DATA, html: SLIDES[0].repeat(50) }, 50, "Theme: Nature").slideCount === 50);
+rejected("no slide roots", { ...DATA, html: "ordinary text" }, /top level|slides/);
+rejected("too many slides", { ...DATA, html: SLIDES[0].repeat(51) }, /1-50/);
+rejected("a slide cannot contain excessive elements", oneSlide("<span>x</span>".repeat(501)), /too many elements/);
+rejected("deeply nested markup is bounded", oneSlide("<span>".repeat(22) + "x" + "</span>".repeat(22)), /nested elements/);
+rejected("explicit requested count must match", DATA, /Expected 6 slides/, 6);
+for (const [text, expected] of [
+  ["Make a 6-slide deck about renewable energy", 6], ["Create six slides", 6],
+  ["I need 10 slides", 10], ["Plan for 6 slides", 6], ["Make one slide", 1],
+  ["Make between 4 and 6 slides", null], ["Make 4-6 slides", null],
+  ["Make four to six slides", null], ["Make five or six slides", null], ["Create about 6 slides", null],
+  ["Create roughly 6 slides", null], ["Create ~6 slides", null], ["Create at most 6 slides", null],
+  ["Show 6 slides per page", null], ["Turn these 6 slides into a shorter deck", null],
+  ["Not 6 slides", null], ["Convert 2 slides into 6 slides", null], ["Create a deck", null],
+]) check("requested slide count: " + text, requestedPptxSlideCount(text) === expected, requestedPptxSlideCount(text));
+for (const [name, css, kind, good] of [
+  ["root colours", "background: #f0fdf4; color: #14532d;", "slide", true],
+  ["background-color alias", "background-color: #F0FDF4", "slide", true],
+  ["heading colour", "color:#16A34A", "heading", true],
+  ["timeline border colour", "border-top-color:#16A34A;", "event", true],
+  ["url", "background:url(https://example.invalid/a)", "slide", false],
+  ["dimensions", "width:960px", "slide", false],
+  ["CSS variable", "color:var(--accent)", "heading", false],
+  ["non-hex colour", "color:red", "heading", false],
+  ["short hex", "color:#fff", "heading", false],
+  ["important override", "color:#16A34A !important", "heading", false],
+  ["duplicate colour", "color:#16A34A;color:#14532D", "heading", false],
+  ["event cannot set its background", "background:#F0FDF4", "event", false],
+  ["plain div cannot have a colour", "color:#16A34A", "other", false],
+]) {
+  let ok = true; try { parsePptxColorStyle(css, kind); } catch (_) { ok = false; }
+  check("inline style " + name + (good ? " is permitted" : " is rejected"), ok === good);
+}
+for (const [name, html, pattern] of [
+  ["text outside slide roots", "Hello" + SLIDES[0], /top level/],
+  ["top-level comment", "<!--x-->" + SLIDES[0], /top level/],
+  ["root must be a slide div", "<div><h1>Title</h1></div>", /top-level slide/],
+  ["empty slide", root(""), /empty/],
+  ["nested slide", root("<div class='slide'><h1>Nested</h1></div>"), /nested|misplaced/],
+  ["script tag", root("<h1>Title</h1><script>evil()</script>"), /unsupported HTML tag/],
+  ["image tag", root("<h1>Title</h1><img src='https://example.invalid/a'>"), /unsupported HTML tag/],
+  ["link tag", root("<a href='https://example.invalid/a'>Title</a>"), /unsupported HTML tag/],
+  ["foreign SVG", root("<svg><text>Title</text></svg>"), /unsupported HTML tag/],
+  ["iframe", root("<iframe src='https://example.invalid'></iframe><h1>Title</h1>"), /unsupported HTML tag/],
+  ["inline event handler", root("<h1 onclick='evil()'>Title</h1>"), /unsupported HTML attribute/],
+  ["unknown attribute", root("<h1 id='x'>Title</h1>"), /unsupported HTML attribute/],
+  ["unknown class", root("<h1 class='other'>Title</h1>"), /unsupported CSS class/],
+  ["misplaced center class", root("<h1 class='center'>Title</h1>"), /misplaced/],
+  ["layout class on a heading", root("<h1 class='row'>Title</h1>"), /misplaced/],
+  ["conflicting text classes", root("<span class='huge hero-number'>73%</span>"), /misplaced/],
+  ["root has a layout class", "<div class='slide row'><h1>Title</h1></div>", /root class/],
+  ["column without row", root("<div class='col'><h3>Title</h3></div>"), /misplaced/],
+  ["card without cards group", root("<div class='card'><h3>Title</h3></div>"), /misplaced/],
+  ["row requires two columns", root("<div class='row'><div class='col'><h3>One</h3></div></div>"), /exactly two/],
+  ["row cannot contain stray flex text", root("<div class='row'><div class='col'><h3>One</h3></div>Stray<div class='col'><h3>Two</h3></div></div>"), /outside its layout items/],
+  ["cards group requires cards", root("<div class='cards'><div><h3>One</h3></div></div>"), /1-4 cards/],
+  ["timeline requires events", root("<div class='timeline'><div><h4>One</h4></div></div>"), /2-4 timeline/],
+  ["arbitrary layout CSS", root("<h1>Title</h1>", false, "width:960px;background:#F0FDF4;color:#14532D"), /permitted/],
+  ["remote CSS", root("<h1>Title</h1>", false, "background:url(https://example.invalid/a)"), /permitted/],
+  ["wrong root background", root("<h1>Title</h1>", false, "background:#112233;color:#14532D"), /supported theme/],
+  ["wrong root text colour", root("<h1>Title</h1>", false, "background:#F0FDF4;color:#111827"), /chosen theme/],
+  ["wrong heading accent", root("<h1 style='color:#3B82F6'>Title</h1>"), /outside the chosen theme/],
+  ["wrong timeline accent", root("<div class='timeline'><div style='border-top-color:#3B82F6'><h4>One</h4></div><div><h4>Two</h4></div></div>"), /outside the chosen theme/],
+  ["heading colour on h4", root("<h4 style='color:#16A34A'>Title</h4>"), /unsupported inline style/],
+  ["Markdown heading", root("<h1>## Title</h1>"), /Markdown/],
+  ["single-hash Markdown heading", root("<h1>Title</h1><p># Subheading</p>"), /Markdown/],
+  ["Markdown bold", root("<p>**Title**</p>"), /Markdown/],
+  ["Markdown italic", root("<p>A *highlight* here</p>"), /Markdown/],
+  ["Markdown code span", root("<p>A `code` sample</p>"), /Markdown/],
+  ["Markdown link", root("<p>[Link](https://example.invalid)</p>"), /Markdown/],
+  ["paragraph above 15 words", root("<p>" + Array(16).fill("word").join(" ") + "</p>"), /15 words/],
+  ["a heading repeated as its paragraph", root("<h1>Title</h1><p>  TITLE  </p>"), /repeats a heading/],
+]) rejected(name, { filename: "bad.pptx", html }, pattern);
+check("fifteen-word paragraphs are allowed", !!validateSemanticPptx(oneSlide("<p>" + Array(15).fill("word").join(" ") + "</p>"), 1, "Theme: Nature"));
+check("long runs of unmatched brackets do not cause Markdown-regex backtracking", !!validateSemanticPptx(oneSlide("<p>" + "[".repeat(10000) + "</p>"), 1, "Theme: Nature"));
+check("plain lists and escaped HTML text are supported", validateSemanticPptx(oneSlide("<h2>Facts</h2><ul><li>A &amp; B</li><li>1 &lt; 2</li></ul>"), 1, "Theme: Nature").html.includes("&lt;"));
+check("missing root colours are filled from the plan", validateSemanticPptx(oneSlide("<h1 style='color:#16A34A'>Title</h1>", true, null), 1, "Theme: Nature").palette === THEME_MAP.nature);
+check("an unsupported legacy theme in the plan falls back to Midnight", validateSemanticPptx(oneSlide("<h1>Title</h1>", true, null), 1, "Theme: Academic Neutral").palette === THEME_MAP.midnight);
+check("an unknown plan theme cannot clobber the palette", validateSemanticPptx(oneSlide("<h1>Title</h1>", true, null), 1, "Theme: Constructor").palette === THEME_MAP.midnight);
+check("all ten themes match the required colour matrix", Object.keys(PPTX_THEME_KEYS).length === 10 && Object.entries(EXPECTED_THEMES).every(([key, colors]) => {
+  const t = THEME_MAP[key]; return t && [t.bg, t.text, t.accent].join(",") === colors.join(",");
+}));
+check("all ten themes accept their own background, text and accent", Object.keys(PPTX_THEME_KEYS).every((key) => {
+  const t = THEME_MAP[key];
+  return validateSemanticPptx({ filename: "x.pptx", html: `<div class='slide' style='background:${t.bg};color:${t.text};'><h1 style='color:${t.accent};'>Title</h1></div>` }, 1, "").palette === t;
+}));
+check("card counts recognize combined slide classes", countPptxSlideClasses("<div class='center slide'>x</div><div class='slide center'>y</div>") === 2);
+check("class-like text and data-class do not create fake slide counts", countPptxSlideClasses("<div data-class='slide'>class='slide'</div>") === 0);
+check("new semantic text is not rewritten as legacy variables", pptxRenderHtml({ format: "semantic-html-v1", html: "<p>var(--bg) &amp; 25%</p>", palette: THEME_MAP.nature }) === "<p>var(--bg) &amp; 25%</p>");
+check("saved slide-data-v1 text is not rewritten either", pptxRenderHtml({ format: "slide-data-v1", html: "<p>var(--bg)</p>", palette: THEME_MAP.nature }) === "<p>var(--bg)</p>");
+check("saved legacy HTML still resolves theme variables", pptxRenderHtml({ html: SLIDE1, palette: THEME_MAP.nature }).includes("background: #F0FDF4"));
+check("legacy quote normalization is retained", normalizeSlideHtml("<p style='font-family: 'Inter', sans-serif;'>x</p>").includes("font-family: Inter, sans-serif;"));
 
-const prose = extractPptxOps("Here is how a deck works:\n\n```pptx\nnot json at all\n```\n");
-check("a prose block yields no operation", prose.ops.length === 0);
-check("a prose block is left in the chat", prose.clean.includes("not json at all"));
-
-const cut = extractPptxOps("Plan.\n\n```pptx\n" + JSON.stringify({ filename: "cut.pptx", html: SLIDE1 }));
-check("recovers a block cut off mid-write", cut.ops.length === 1);
-check("...without leaking it into the chat", cut.clean === "Plan.");
-
-const payloadWithoutHtml = extractPptxOps("```pptx\n{\"filename\": \"x.pptx\"}\n```");
-check("a payload without html is not an operation", payloadWithoutHtml.ops.length === 0);
-
-/* ---------- 3. the generic-label fallback ---------- */
-console.log("\nwrong-label fallback");
-const asJson = extractPptxOps("Plan here.\n\n```json\n" + JSON.stringify({ filename: "cats.pptx", html: SLIDE1 + SLIDE2 }) + "\n```\n");
-check("a deck under ```json is recovered", asJson.ops.length === 1);
-check("recovered deck keeps its filename", asJson.ops[0] && asJson.ops[0].filename === "cats.pptx");
-check("recovered payload leaves the chat", asJson.clean.startsWith("Plan here.") && !asJson.clean.includes('"filename"'));
-
-const noExt = extractPptxOps("Plan.\n\n```json\n" + JSON.stringify({ filename: "cats", html: SLIDE1 + SLIDE2 }) + "\n```\n");
-check("recovered even without the .pptx suffix (slide markup wins)", noExt.ops.length === 1);
-
-/* the gate has three independent signals — pin each one */
-const nameOnly = extractPptxOps("Plan.\n\n```json\n" + JSON.stringify({ filename: "slides.pptx", html: "<p>plain</p>" }) + "\n```\n");
-check("a .pptx filename alone qualifies as a deck", nameOnly.ops.length === 1, nameOnly.ops.length);
-
-const widthOnly = extractPptxOps("Plan.\n\n```json\n" + JSON.stringify({ filename: "untitled", html: "<div style='width: 960px'>x</div>" }) + "\n```\n");
-check("the 960px marker alone qualifies as a deck", widthOnly.ops.length === 1, widthOnly.ops.length);
-
-const chatJson = "Here is a config:\n\n```json\n{\"html\": \"<p>hello</p>\", \"id\": 7}\n```\n";
-const j = extractPptxOps(chatJson);
-check("unrelated chat JSON with an html key is NOT a deck", j.ops.length === 0);
-check("...and stays visible", j.clean.includes("<p>hello</p>"));
-
-const artifact = extractPptxOps("```html\n<!DOCTYPE html><html><body><div class='slide'>x</div></body></html>\n```");
-check("an html artifact is not a deck", artifact.ops.length === 0);
-
-/* ---------- 4. the renderer ---------- */
-console.log("\nchat rendering");
-const rendered = md(reply);
-check("JSON never reaches the bubble", !rendered.includes('"html"') && !rendered.includes("&#39;slide&#39;"));
-check("no slide markup in the bubble", !rendered.includes("<div class='slide'") && !rendered.includes("width: 960px"));
-check("the plan still renders", rendered.includes("Dark editorial deck"));
-
-/* ---------- 5. the card ---------- */
-console.log("\npreview card");
-const card = pptxCardHtml({ id: "m1", pptx: { filename: "cats.pptx", html: SLIDE1 + SLIDE2, summary: "Two clean slides." } });
-check("carries data-pptx-card with the message id", card.includes('data-pptx-card="m1"'));
-check("shows the filename", card.includes("cats.pptx"));
-check("shows the slide count", card.includes("2 slides"));
-check("has Preview and Download", card.includes("data-pptx-open") && card.includes("data-pptx-dl"));
-check("has the placeholder line", card.includes("Presentation generated. Click to preview slides."));
-check("uses the stashed summary", card.includes("Two clean slides."));
-check("never leaks the html", !card.includes("<h1"));
-check("no deck means no card", pptxCardHtml({ id: "m2" }) === "");
-
-/* ---------- 6. the builder ---------- */
-console.log("\nthe builder (runPptxOps)");
 (async () => {
+  console.log("\nbuilder and saved deck card");
   const assistant = { id: "m1" };
-  const built = await runPptxOps([{ filename: "cats", html: SLIDE1 }], { id: "c1" }, assistant, "Two clean slides.");
-  check("returns the built deck", built && built.filename === "cats.pptx", built && built.filename);
-  check("adds the missing extension", built.filename === "cats.pptx");
-  check("stashes the html on the message", assistant.pptx && assistant.pptx.html.includes("<h1>Cats</h1>"), assistant.pptx && assistant.pptx.html);
-  check("the stashed html is the sanitized one", assistant.pptx && /overflow: hidden;/.test(assistant.pptx.html), assistant.pptx && assistant.pptx.html);
-  check("stashes the summary", assistant.pptx.summary === "Two clean slides.");
-  check("moves the status to pptx", statuses.some(([k]) => k === "pptx"));
-  check("toasts the filename", toasts.some((t) => t.includes("cats.pptx")));
-
-  const weird = await runPptxOps([{ filename: "../../evil/name.pptx", html: SLIDE1 }], {}, { id: "m2" }, "");
-  check("strips path traversal", !weird.filename.includes("/") && !weird.filename.includes(".."), weird.filename);
-  check("keeps exactly one .pptx suffix", weird.filename.endsWith(".pptx") && !weird.filename.endsWith(".pptx.pptx"));
-  check("falls back to a usable summary", weird.summary === "Your presentation is ready to download.");
-  check("no operations means no build", (await runPptxOps([], {}, { id: "m3" }, "")) === null);
-
+  const built = await runPptxOps([DATA], { id: "c1" }, assistant, "Ten slides.", "Make 10 slides", "Theme: Nature");
+  check("builds and stashes a validated semantic snapshot", built === assistant.pptx && built.filename === "energy.pptx" && built.html === validated.html && built.format === "semantic-html-v1");
+  check("the snapshot records its actual slide count and palette", built.slideCount === 10 && built.palette === THEME_MAP.nature && built.summary === "Ten slides.");
+  check("the fit guard receives semantic format and selected palette", fitCalls[0][0] === built.html && fitCalls[0][1] === built.format && fitCalls[0][2] === built.palette);
+  check("build success reports the filename", statuses.some(([k, t]) => k === "pptx" && t.includes("energy.pptx")) && toasts.some((t) => t.includes("energy.pptx")));
+  const unsafeName = { ...clone(DATA), filename: "../../evil/name.pptx" };
+  const weird = await runPptxOps([unsafeName], {}, { id: "m2" }, "");
+  check("filenames cannot escape the download directory", !/[\\/]/.test(weird.filename) && !weird.filename.includes("..") && weird.filename.endsWith(".pptx"), weird.filename);
+  check("a missing extension is supplied once", safePptxName("cats") === "cats.pptx" && safePptxName("cats.pptx") === "cats.pptx");
+  check("empty operations do not build anything", await runPptxOps([], {}, { id: "m3" }, "") === null);
+  /* Exercise the real browser-fit guard with controllable geometry. */
+  const fitEvents = [], fitStyleArgs = [], fitSanitizeArgs = [];
+  const bounds = { left: 0, top: 0, right: 960, bottom: 540 };
+  const textBox = { clientWidth: 800, scrollWidth: 800, clientHeight: 30, scrollHeight: 30, getBoundingClientRect: () => ({ left: 60, top: 60, right: 860, bottom: 90 }) };
+  const fitSlide = { clientWidth: 960, scrollWidth: 960, clientHeight: 540, scrollHeight: 540, getBoundingClientRect: () => bounds, querySelectorAll: () => [textBox] };
+  const fitContainer = { style: {}, setAttribute() {}, getBoundingClientRect() {}, querySelectorAll: () => [fitSlide], remove: () => fitEvents.push("remove") };
+  const fit = new Function("document", "sanitizeSlideHtml", "applyPptxStyles", "getComputedStyle", extract("ensurePptxFits") + "\nreturn ensurePptxFits;")(
+    { body: { appendChild: () => fitEvents.push("append") } }, (html, format) => { fitSanitizeArgs.push(format); return fitContainer; },
+    (c, format, palette) => { fitStyleArgs.push([format, palette]); return c; }, () => ({ fontSize: "18px" })
+  );
+  await fit("semantic markup", "semantic-html-v1", THEME_MAP.nature);
+  check("a fitting slide is measured off-screen and cleaned up", fitEvents.join(",") === "append,remove");
+  check("fit uses the same semantic sanitizer, styles and palette as export", fitSanitizeArgs[0] === "semantic-html-v1" && fitStyleArgs[0][0] === "semantic-html-v1" && fitStyleArgs[0][1] === THEME_MAP.nature);
+  fitEvents.length = 0; textBox.scrollWidth = 1000; let fitError = "";
+  try { await fit("semantic markup"); } catch (e) { fitError = e.message; }
+  check("too-wide text is rejected with a slide number and cleaned up", /Slide 1.*does not fit/.test(fitError) && fitEvents.join(",") === "append,remove");
+  fitEvents.length = 0; textBox.scrollWidth = 800; fitSlide.scrollHeight = 600; fitError = "";
+  try { await fit("semantic markup"); } catch (e) { fitError = e.message; }
+  check("vertical overflow is rejected and cleaned up", /Slide 1.*does not fit/.test(fitError) && fitEvents.join(",") === "append,remove");
+  const builderSource = extract("runPptxOps");
+  check("the builder checks fit before stashing a new deck", builderSource.indexOf("await ensurePptxFits(html, format, palette)") < builderSource.indexOf("assistant.pptx = built"));
+  check("the fit guard includes list items", /h1,h2,h3,h4,p,span,li/.test(extract("ensurePptxFits")));
+  const invalidAssistant = { id: "m4" }; let buildError = "";
+  try { await runPptxOps([{ ...DATA, html: root("<script>evil()</script><h1>Title</h1>") }], {}, invalidAssistant, ""); } catch (e) { buildError = e.message; }
+  check("unsafe model markup cannot build or stash a deck", !!buildError && !invalidAssistant.pptx);
+  let multiError = "";
+  try { await runPptxOps([DATA, DATA], {}, invalidAssistant, ""); } catch (e) { multiError = e.message; }
+  check("the builder refuses multiple payloads too", /one presentation block/.test(multiError) && !invalidAssistant.pptx);
+  const card = pptxCardHtml({ id: "m5", pptx: built });
+  check("new cards show ten slides and both actions", card.includes("10 slides") && card.includes("data-pptx-open") && card.includes("data-pptx-dl"));
+  const legacyCard = pptxCardHtml({ id: "old", pptx: { filename: "old.pptx", html: SLIDE1 + SLIDE2, summary: "Saved earlier." } });
+  check("saved HTML decks still get a preview/download card", legacyCard.includes("2 slides") && legacyCard.includes("old.pptx") && legacyCard.includes("data-pptx-open") && legacyCard.includes("data-pptx-dl"));
+  check("card HTML never embeds slide markup", !card.includes("<h1") && !legacyCard.includes("<h1"));
   /* ---------- 7. the download / preview wiring ----------
      These need a real DOM and the CDN, so they are asserted structurally:
      each one encodes a bug we already hit once. */
@@ -207,7 +436,7 @@ console.log("\nthe builder (runPptxOps)");
   check("asks for the 16:9 layout", /layout:\s*"LAYOUT_16x9"/.test(dl));
   check("never passes inch-based width/height (960in is invalid)", !/\bwidth:\s*\d/.test(dl) && !/\bheight:\s*\d/.test(dl));
   check("sends one element per slide", /querySelectorAll\("\.slide"\)/.test(dl) && /Array\.isArray|targets\.length/.test(dl));
-  check("strips scripts before the HTML enters the page", /sanitizeSlideHtml\(stripThemeVars\(pptx\.html, pptx\.palette\)\)/.test(dl));
+  check("strips scripts before the HTML enters the page", /sanitizeSlideHtml\(pptxRenderHtml\(pptx\), pptx\.format\)/.test(dl));
   check("cleans the off-screen container in a finally", /finally\s*\{[\s\S]{0,200}removeChild/.test(dl));
   check("delays revokeObjectURL so Safari/Firefox keep the file", /setTimeout\(\(\)\s*=>\s*URL\.revokeObjectURL/.test(dl));
   check("guards against a second click mid-conversion", /pptxBusy/.test(dl));
@@ -242,7 +471,7 @@ const loadPptxExporter = async () => {
     return { size: 10 };
   };
 };
-const stripThemeVars = (html) => html;
+const pptxRenderHtml = (pptx) => pptx.html;
 const sanitizeSlideHtml = () => ({ style: {}, querySelectorAll: () => [{}], getBoundingClientRect: () => events.push("layout") });
 const applyPptxStyles = (container) => { events.push("styles"); return container; };
 const setStatusFor = (chat, kind, message) => events.push("status:" + kind + ":" + message), activeChat = () => null;
@@ -331,423 +560,184 @@ return { downloadPptx, isBusy: () => pptxBusy };
   check("side-pane Download routes decks", /if \(currentPptx\) return downloadPptx\(currentPptx\)/.test(src));
   check("action row offers the deck download", /m\.pptx && m\.pptx\.filename/.test(src));
 
+  console.log("\nprompt and skill contract");
   const docAt = src.indexOf("const PPT_TOOL_DOC = `");
   const docSrc = src.slice(docAt, src.indexOf("`;", docAt));
-  check("the tool doc demands JSON with filename + html", /"filename": "my-deck\.pptx"/.test(docSrc) && /"html":/.test(docSrc));
-  const layoutNames = docSrc.match(/^LAYOUT \d+ — (?:COVER|AGENDA|SECTION DIVIDER|TWO-COLUMN|THREE-CARD|STATS\/HERO|QUOTE|TIMELINE|Q&A|CLOSING):/gm) || [];
-  check("the tool doc ships all 10 exact master blueprints", layoutNames.length === 10, layoutNames.length + " layouts");
-  const themeRows = docSrc.match(/^- [A-Za-z]+: #[0-9A-F]{6} \/ #[0-9A-F]{6} \/ #[0-9A-F]{6} \/ #[0-9A-F]{6}$/gm) || [];
-  check("the prompt offers ten colour themes including card support", /=== THE THEME MATRIX ===/.test(docSrc) && /Choose ONE theme/.test(docSrc) && themeRows.length === 10, themeRows.length + " themes");
-  check("the example uses real theme colours", /background:#111827;color:#F9FAFB/.test(docSrc) && /color:#3B82F6/.test(docSrc));
-  check("the prompt asks for hex values instead of CSS variables", /Use hex values, not CSS variables/.test(docSrc));
-  /* the deck may not carry an outside file: an <img> or an <svg> has no
-     PowerPoint shape to become, so the runtime drops them instead */
-  const sanitizeBody = extract("sanitizeSlideHtml");
-  check("no external assets reach a slide", /img, svg/.test(sanitizeBody), sanitizeBody);
-  /* a quoted family inside a single-quoted style attribute is repaired
-     before the markup ever reaches the page */
-  const normalizeBody = extract("normalizeSlideHtml");
-  check("the slide markup is normalized before it is parsed", /normalizeSlideHtml\(html\)/.test(sanitizeBody), sanitizeBody);
-  const quoted = normalizeSlideHtml("<div class='slide' style='font-family: 'Montserrat', sans-serif; color: #111827;'>x</div>");
-  check("a quoted family inside a single-quoted style is repaired", quoted.includes("font-family: Montserrat, sans-serif"), quoted);
-  check("the rest of the style survives the repair", quoted.includes("color: #111827"), quoted);
-  check("an unquoted style is left alone", normalizeSlideHtml("<div style='font-family: Inter, sans-serif;'>x</div>") === "<div style='font-family: Inter, sans-serif;'>x</div>");
-  const attributes = "<div style='color: red;' class='slide' title='keep' onclick='unsafe()'>x</div>";
-  check("unrelated attributes are not consumed by normalization", normalizeSlideHtml(attributes) === attributes);
-  const brokenWithAttributes = "<div style='font-family: 'Montserrat', sans-serif; color: red;' class='slide' title='keep' onclick='unsafe()'>x</div>";
-  const fixedWithAttributes = normalizeSlideHtml(brokenWithAttributes);
-  check("repair preserves attributes following the style", fixedWithAttributes === brokenWithAttributes.replace("'Montserrat'", "Montserrat"), fixedWithAttributes);
-  check("repair is idempotent", normalizeSlideHtml(fixedWithAttributes) === fixedWithAttributes);
-  const validDoubleQuotes = `<p style="font-family: 'Inter', sans-serif;" title='keep'>x</p>`;
-  check("valid double-quoted styles are left alone", normalizeSlideHtml(validDoubleQuotes) === validDoubleQuotes);
-  check("a quoted family at the end of a style is repaired", normalizeSlideHtml("<p style='font-family: 'Inter'' class='copy'>x</p>") === "<p style='font-family: Inter' class='copy'>x</p>");
-  const brokenFallback = "<div style='font-family: 'Montserrat', 'Arial', sans-serif; color: red;' class='slide' title='keep' onclick='unsafe()'>x</div>";
-  const fixedFallback = normalizeSlideHtml(brokenFallback);
-  check("a single-quoted font stack is repaired without consuming attributes", fixedFallback === "<div style='font-family: Montserrat, Arial, sans-serif; color: red;' class='slide' title='keep' onclick='unsafe()'>x</div>", fixedFallback);
-  check("font-stack repair is idempotent", normalizeSlideHtml(fixedFallback) === fixedFallback);
-  const validFallback = `<p style="font-family: 'Inter', 'Arial', sans-serif;" title='keep'>x</p>`;
-  check("valid double-quoted fallback stacks are untouched", normalizeSlideHtml(validFallback) === validFallback);
-  check("an unquoted primary with a quoted fallback is repaired", normalizeSlideHtml("<p style='font-family: Inter, 'Arial', sans-serif;' title='keep'>x</p>") === "<p style='font-family: Inter, Arial, sans-serif;' title='keep'>x</p>");
-  check("a double-quoted primary with a quoted fallback is repaired", normalizeSlideHtml(`<p style='font-family: "Inter", 'Arial', sans-serif;' title='keep'>x</p>`) === `<p style='font-family: "Inter", Arial, sans-serif;' title='keep'>x</p>`);
-  check("a fallback at the end of a style is repaired", normalizeSlideHtml("<p style='font-family: 'Inter', 'Arial'' class='copy'>x</p>") === "<p style='font-family: Inter, Arial' class='copy'>x</p>");
-  const rulesBlock = docSrc.slice(docSrc.indexOf("=== STRICT RULES ==="));
-  const ruleCount = (rulesBlock.match(/^\d\. /gm) || []).length;
-  check("the strict blueprint rules contain eight rules", ruleCount === 8, ruleCount + " rules");
-  check("blueprint structure must be copied exactly", /Copy the layout blueprints EXACTLY\. Do not change the div structure/.test(rulesBlock));
-  check("placeholders are replaced and braces removed", /Replace the \{\{curly brace\}\} placeholders/.test(rulesBlock) && /remove the braces/.test(rulesBlock));
-  check("all four theme colours, including card support, are replaced", /#111827 \(background\).*#F9FAFB \(text\).*#3B82F6 \(accent\).*#1F2937 \(card support\)/.test(rulesBlock));
-  check("Markdown and LaTeX are banned from slide text", /NEVER use Markdown \(##, \*\*\) or LaTeX/.test(rulesBlock));
-  check("long paragraphs and duplicate headings are banned", /paragraph longer than 15 words/.test(rulesBlock) && /NEVER duplicate the heading inside its paragraph/.test(rulesBlock));
-  check("three-card copy is short enough for its tight vertical layout", /THREE-CARD.*heading on one line.*body to one short line of at most 8 words/.test(rulesBlock));
-  check("fixed slide counts are preserved", /Use only the number of slides requested/.test(rulesBlock) && /shorten text instead of adding slides/.test(rulesBlock));
-  check("units and percentages are preserved", /preserve units and percent signs/.test(rulesBlock));
-  check("JSON quotes and newlines must be escaped", /escape double quotes, backslashes, and newlines in JSON/.test(rulesBlock));
-  check("the plan must name the chosen theme", /Theme: <name>/.test(docSrc));
-
-  /* Evaluate the actual prompt. Parse every blueprint's element tree without
-     browser dependencies, then pin its nested structure and inline spacing. */
   const runtimeDoc = new Function(docSrc + "`;\nreturn PPT_TOOL_DOC;")();
   const exampleText = (runtimeDoc.match(/```pptx\n([\s\S]*?)\n```/) || [])[1];
-  let example = {};
-  try { example = JSON.parse(exampleText); } catch (_) {}
-  check("the prompt example is valid JSON with a title and subtitle", example.filename === "my-deck.pptx" && /<h1\b[^>]*>Deck Title<\/h1><p\b[^>]*>Subtitle here<\/p>/.test(example.html || ""));
-  check("the example preserves the cover spacing", /font-size:56px;margin:0 0 20px 0/.test(example.html || ""));
-  const blueprints = {};
-  const bpRe = /^LAYOUT (\d+) — ([^\n:]+):\n([\s\S]*?)(?=\n\nLAYOUT \d+ —|\n\n=== STRICT RULES ===)/gm;
-  let bp;
-  while ((bp = bpRe.exec(runtimeDoc))) blueprints[Number(bp[1])] = { name: bp[2], html: bp[3] };
-  const parseTree = (html) => {
-    const root = { children: [] }, stack = [root];
-    const tokens = String(html).match(/<\/?[a-z][^>]*>/gi) || [];
-    for (const token of tokens) {
-      const match = /^<(\/)?([a-z][a-z0-9-]*)\b/i.exec(token);
-      if (!match) return null;
-      const tag = match[2].toLowerCase();
-      if (match[1]) { if (stack.length === 1 || stack.pop().tag !== tag) return null; }
-      else { const node = { tag, open: token, children: [] }; stack[stack.length - 1].children.push(node); stack.push(node); }
-    }
-    return stack.length === 1 && root.children.length === 1 ? root.children[0] : null;
-  };
-  const tags = (node) => (node && node.children || []).map((n) => n.tag).join(",");
-  const trees = Object.fromEntries(Object.entries(blueprints).map(([id, data]) => [id, parseTree(data.html)]));
-  check("all ten blueprints contain one balanced slide root", Object.keys(blueprints).length === 10 && Object.values(trees).every((tree) => tree && tree.tag === "div" && /class="slide"/.test(tree.open)));
-  check("every blueprint carries the required dimensions and padding", Object.values(trees).every((tree) => tree && /width:960px;height:540px;box-sizing:border-box;padding:60px;/.test(tree.open)));
-  check("cover has distinct title and subtitle with a 20px gap", tags(trees[1]) === "h1,p" && /margin:0 0 20px 0/.test(trees[1].children[0].open));
-  check("agenda has four separate number-and-text flex rows", tags(trees[2]) === "h2,div,div,div,div" && trees[2].children.slice(1).every((row) => tags(row) === "span,p" && /display:flex/.test(row.open) && /gap:20px/.test(row.open)));
-  check("agenda keeps its title and row margins and bold numbers", /margin:0 0 40px 0/.test(trees[2].children[0].open) && trees[2].children.slice(1).every((row) => /margin-bottom:20px/.test(row.open) && /font-weight:bold/.test(row.children[0].open) && /margin:0/.test(row.children[1].open)));
-  check("section divider has a number and title", tags(trees[3]) === "span,h1");
-  check("section divider keeps its tight number line height and title margin", /line-height:1;/.test(trees[3].children[0].open) && /margin:20px 0 0 0/.test(trees[3].children[1].open));
-  check("two-column blueprint has two independent heading-and-body columns", tags(trees[4]) === "h2,div" && /flex-direction:row;gap:40px/.test(trees[4].children[1].open) && tags(trees[4].children[1]) === "div,div" && trees[4].children[1].children.every((col) => tags(col) === "h3,p"));
-  check("two columns retain heading margins and body line heights", trees[4].children[1].children.every((col) => /margin:0 0 12px 0/.test(col.children[0].open) && /line-height:1\.5/.test(col.children[1].open)));
-  check("three-card blueprint has three rounded heading-and-body cards", tags(trees[5]) === "h2,div" && tags(trees[5].children[1]) === "div,div,div" && trees[5].children[1].children.every((card) => tags(card) === "h3,p" && /border-radius:8px/.test(card.open) && /background:#1F2937/.test(card.open)));
-  check("three-card blueprint retains its gap, padding and heading margin", /margin:0 0 30px 0/.test(trees[5].children[0].open) && /gap:16px/.test(trees[5].children[1].open) && trees[5].children[1].children.every((card) => /padding:20px/.test(card.open) && /margin:0 0 8px 0/.test(card.children[0].open)));
-  check("stats blueprint has a number with unit and separate explanation", tags(trees[6]) === "span,p" && blueprints[6].html.includes("{{73%}}") && /margin:20px 0 0 0/.test(trees[6].children[1].open));
-  check("stats number keeps its explicit line height", /line-height:1;/.test(trees[6].children[0].open));
-  check("quote and author are separate paragraphs", tags(trees[7]) === "p,p" && /font-style:italic/.test(trees[7].children[0].open) && /margin:0 0 30px 0/.test(trees[7].children[0].open) && /line-height:1\.4/.test(trees[7].children[0].open));
-  check("timeline blueprint has three separate bordered cards", tags(trees[8]) === "h2,div" && /flex-direction:row;gap:20px/.test(trees[8].children[1].open) && tags(trees[8].children[1]) === "div,div,div" && trees[8].children[1].children.every((card) => tags(card) === "h4,p" && /border-top:4px solid #3B82F6/.test(card.open)));
-  check("timeline keeps top padding and separate event margins", trees[8].children[1].children.every((card) => /padding-top:16px/.test(card.open) && /margin:0 0 8px 0/.test(card.children[0].open) && /margin:0/.test(card.children[1].open)));
-  check("Q&A and closing use separate heading and body elements", tags(trees[9]) === "span,p" && tags(trees[10]) === "h1,p");
-  check("Q&A and closing retain their 20px spacing", /margin:20px 0 0 0/.test(trees[9].children[1].open) && /margin:0 0 20px 0/.test(trees[10].children[0].open));
-  const quotedBlueprint = blueprints[7].html.replace(/\{\{[^}]+\}\}/g, "example");
-  const quotedJson = JSON.stringify({ filename: "quote.pptx", html: quotedBlueprint });
-  const roundTrip = extractPptxOps("```pptx\n" + quotedJson + "\n```");
-  check("blueprints with double quotes and newlines round-trip through the PPTX JSON parser", roundTrip.ops.length === 1 && roundTrip.ops[0].html === quotedBlueprint);
+  let example = {}, promptValid = true;
+  try { example = JSON.parse(exampleText); validateSemanticPptx(example, 1, "Theme: Midnight"); } catch (_) { promptValid = false; }
+  check("the runtime prompt has a valid {filename, html} example", promptValid && Object.keys(example).sort().join(",") === "filename,html");
+  check("the prompt includes semantic slide, card and row examples", ["class='slide'", "class='card'", "class='row'"].every((text) => runtimeDoc.includes(text)));
+  check("the prompt has no long inline layout blueprints", !/style=['"][^'"]*(?:width|height|padding|display|font-size|position)\s*:/i.test(runtimeDoc));
+  check("the prompt lists all ten themes and their exact colours", Object.keys(PPTX_THEME_KEYS).every((key) => {
+    const t = THEME_MAP[key]; return [t.name, t.bg, t.text, t.accent].every((part) => runtimeDoc.includes(part));
+  }));
+  for (const name of ["COVER", "AGENDA", "SECTION", "TWO-COL", "THREE-CARD", "STATS", "QUOTE", "TIMELINE", "Q&A", "CLOSING"]) {
+    check("the prompt documents " + name, runtimeDoc.includes(name + ":"));
+  }
+  check("the prompt demands a plan, one fence and a short explanation", /2-4 line plan/.test(runtimeDoc) && /exactly ONE fenced block/.test(runtimeDoc) && /1-3 concise sentences/.test(runtimeDoc));
+  check("the prompt bans Markdown and duplicate headings and limits paragraphs", /Markdown/.test(runtimeDoc) && /at most 15 words/.test(runtimeDoc) && /Do not duplicate a heading/.test(runtimeDoc));
+  check("the prompt limits model CSS to theme colours", /background and color on each slide root/.test(runtimeDoc) && /border-top-color on timeline/.test(runtimeDoc) && /Never write sizing, font, positioning/.test(runtimeDoc));
+  check("the prompt requires valid JSON with exactly two keys", /exactly "filename" and "html" keys/.test(runtimeDoc) && /Never use trailing commas/.test(runtimeDoc));
+  check("the request router refers to semantic HTML rather than slide data", /PPTX semantic-HTML tool/.test(extract("documentRequestNote")) && !/PPTX slide-data tool/.test(extract("documentRequestNote")));
+  const pptSkill = fs.readFileSync(path.join(__dirname, ".github/skills/pptx-generation/SKILL.md"), "utf8");
+  const skillExampleText = (pptSkill.match(/```pptx\n([\s\S]*?)\n```/) || [])[1];
+  let skillExample = {}, skillValid = true;
+  try { skillExample = JSON.parse(skillExampleText); validateSemanticPptx(skillExample, 1, "Theme: Nature"); } catch (_) { skillValid = false; }
+  check("the server-loaded skill has a valid semantic example", skillValid && Object.keys(skillExample).sort().join(",") === "filename,html");
+  check("the skill lists all ten themes with correct colours", Object.keys(PPTX_THEME_KEYS).every((key) => {
+    const t = THEME_MAP[key]; return [t.name, t.bg, t.text, t.accent].every((part) => pptSkill.includes(part));
+  }));
+  check("the skill explains invalid output, compatibility and unembedded fonts", /visible error/.test(pptSkill) && /slide-data-v1/.test(pptSkill) && /legacy HTML decks remain/.test(pptSkill) && /Fonts are not embedded/.test(pptSkill));
+  const sanitizeBody = extract("sanitizeSlideHtml");
+  check("slide HTML is parsed in an inert template before insertion", /createElement\("template"\)/.test(sanitizeBody) && /template\.content/.test(sanitizeBody) && /appendChild\(content\)/.test(sanitizeBody));
+  check("the sanitizer removes active tags and external assets", /script, style, iframe/.test(sanitizeBody) && /img, svg/.test(sanitizeBody) && /form, input/.test(sanitizeBody));
+  check("the sanitizer allowlists attributes and removes remote CSS", /const allowed =/.test(sanitizeBody) && /el\.removeAttribute/.test(sanitizeBody) && /image-set/.test(sanitizeBody) && /url\\s/.test(sanitizeBody));
+  let sanitizedInput = "", repairs = 0;
+  const sanitizerDocument = { createElement(tag) {
+    if (tag === "template") return { content: { querySelectorAll: () => [] }, set innerHTML(value) { sanitizedInput = value; } };
+    return { appendChild() {} };
+  } };
+  const sanitize = new Function("document", "normalizeSlideHtml", sanitizeBody + "\nreturn sanitizeSlideHtml;")(
+    sanitizerDocument, (value) => { repairs++; return "repaired " + value; }
+  );
+  const literalText = "<p>style='font-family: 'Inter', sans-serif;'</p>";
+  sanitize(literalText, "semantic-html-v1");
+  check("semantic snapshots bypass legacy quote repair", sanitizedInput === literalText && repairs === 0);
+  sanitize(literalText, "slide-data-v1");
+  check("saved slide-data snapshots also retain literal text", sanitizedInput === literalText && repairs === 0);
+  sanitize(literalText);
+  check("unmarked legacy snapshots still receive quote repair", sanitizedInput === "repaired " + literalText && repairs === 1);
 
-  const pptSkill = fs.readFileSync(path.join(__dirname, ".github", "skills", "pptx-generation", "SKILL.md"), "utf8");
-  let skillExample = {};
-  try { skillExample = JSON.parse((pptSkill.match(/```pptx\n([\s\S]*?)\n```/) || [])[1]); } catch (_) {}
-  check("the server-loaded skill has a valid cover JSON example", typeof skillExample.html === "string" && /<h1\b/.test(skillExample.html) && /<p\b/.test(skillExample.html) && /margin:0 0 20px 0/.test(skillExample.html));
-  check("the skill agrees that blueprint sizes and margins are copied", /Copy the inline sizes, weights, layout, and margins/.test(pptSkill) && !/Do not write font styles/.test(pptSkill));
-  check("the skill preserves distinct timeline cards and units", /three separate card divs/.test(pptSkill) && /preserve their units/.test(pptSkill));
-  check("the skill does not promise embedded fonts", /Fonts are not embedded\s+in the PPTX/.test(pptSkill));
-
-  /* The actual injector adds a trusted stylesheet after model HTML is
-     sanitized, scoped to its wrapper and reused by preview and export. */
+  /* The actual injector adds trusted, scoped styles after model HTML is
+     sanitized. Both preview and export must choose the same design branch. */
   console.log("\nthe runtime design system");
   const injector = extract("applyPptxStyles");
   const fakeStyleDoc = { createElement(tag) { return { tagName: tag.toUpperCase(), textContent: "" }; } };
-  const addStyles = new Function("document", injector + "\nreturn applyPptxStyles;")(fakeStyleDoc);
+  const addStyles = new Function("document", "THEME_MAP", injector + "\nreturn applyPptxStyles;")(fakeStyleDoc, THEME_MAP);
   const firstChild = {};
   const makeSlide = (style) => ({ style, classList: { names: [], add(name) { this.names.push(name); } } });
   const centered = makeSlide({ display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center" });
-  const row = makeSlide({ display: "flex", flexDirection: "row", alignItems: "center", textAlign: "center" });
-  const agenda = makeSlide({ display: "flex", flexDirection: "column", alignItems: "", textAlign: "" });
-  const scope = {
+  const noncenter = makeSlide({ display: "flex", flexDirection: "row", alignItems: "center", textAlign: "center" });
+  const makeScope = () => ({
     firstChild,
     classList: { names: [], add(name) { this.names.push(name); } },
-    querySelectorAll(selector) { return selector === ".slide" ? [centered, row, agenda] : []; },
+    querySelectorAll(selector) { return selector === ".slide" ? [centered, noncenter] : []; },
     insertBefore(node, before) { this.injected = node; this.before = before; },
-  };
-  check("the style injector returns its original container", addStyles(scope) === scope);
-  check("the stylesheet is trusted and added before slide content", scope.injected.tagName === "STYLE" && scope.before === firstChild);
+  });
+  const scope = makeScope();
+  check("the style injector returns the original container", addStyles(scope, "semantic-html-v1", THEME_MAP.nature) === scope);
+  check("the stylesheet is trusted and inserted before slides", scope.injected.tagName === "STYLE" && scope.before === firstChild);
   check("the wrapper is scoped to PPTX rendering", scope.classList.names.includes("pptx-render-scope"));
-  check("only centered flex columns get the font-substitution safeguard", centered.classList.names.includes("pptx-centered-content") && !row.classList.names.length && !agenda.classList.names.length);
   const css = scope.injected.textContent;
-  check("headings use bold Montserrat with Arial fallback", /font-family: 'Montserrat', 'Arial', sans-serif !important/.test(css) && /font-weight: bold !important/.test(css));
-  check("body text uses Inter with Arial fallback", /font-family: 'Inter', 'Arial', sans-serif !important/.test(css) && /font-weight: normal !important/.test(css));
-  check("headings have the requested letter spacing and line height", /letter-spacing: -0\.02em !important/.test(css) && /line-height: 1\.15 !important/.test(css));
-  check("body and span defaults preserve explicit inline line heights", /\.slide span \{[\s\S]*?font-family: 'Inter', 'Arial', sans-serif !important;[\s\S]*?line-height: 1\.45;/.test(css) && !/line-height: 1\.45 !important/.test(css));
-  check("the injector never resets margins on headings, body or structural divs", !/\bmargin(?:-[a-z]+)?\s*:/.test(css));
-  check("inline bold on blueprint number spans is not overridden", /\.slide span \{ font-weight: normal; \}/.test(css) && !/\.slide span \{ font-weight: normal !important/.test(css));
-  check("centered direct text gets wider export boxes without overriding inline widths", /\.pptx-centered-content > h1,[\s\S]*?\.pptx-centered-content > p,[\s\S]*?\.pptx-centered-content > span \{ width: 100%; \}/.test(css) && !/width:\s*100%\s*!important/.test(css));
-  check("default title sizes and number styles are supplied by the app", /\.slide h1 \{ font-size: 56px; \}/.test(css) && /\.slide h2 \{ font-size: 40px; \}/.test(css) && /\.slide \.pptx-number \{[\s\S]*?font-size: 72px;/.test(css));
-  check("slide overflow is clipped within the scoped stylesheet", /\.slide \{[^}]*overflow: hidden !important/s.test(css));
-  check("the default sizes do not override explicit inline sizes", !/font-size:[^;]*!important/.test(css));
-  check("the styles target only scoped slides", css.split("\n").filter((line) => line.trim().startsWith(".pptx-render-scope")).length >= 9 && !/^\s*\.slide /m.test(css));
-  check("model styles are removed before injection", /script, style, iframe/.test(sanitizeBody));
-  check("download injects styles after sanitization", /applyPptxStyles\(sanitizeSlideHtml\(stripThemeVars\(pptx\.html, pptx\.palette\)\)\)/.test(dl));
-  check("preview injects the same styles after sanitization", /sanitizeSlideHtml\(stripThemeVars\(pptx\.html, pptx\.palette\)\)/.test(pv) && /applyPptxStyles\(wrap\)/.test(pv));
+  for (const name of ["slide", "center", "card", "cards", "row", "col", "timeline", "hero-number", "huge", "quote"]) {
+    check("semantic CSS defines ." + name, new RegExp("\\." + name + "(?:[\\s.{,:>]|$)").test(css));
+  }
+  check("slides are 960x540 with 60px padding and flex columns", /width: 960px; height: 540px; box-sizing: border-box; padding: 60px/.test(css) && /display: flex; flex-direction: column/.test(css));
+  check("centered slides have centered flex and text alignment", /\.slide\.center \{[^}]*justify-content: center; text-align: center; align-items: center/s.test(css));
+  check("headings use bold Montserrat and body text uses Inter", /font-family: 'Montserrat', 'Arial', sans-serif; font-weight: bold/.test(css) && /font-family: 'Inter', 'Arial', sans-serif/.test(css));
+  check("columns have 40px gaps and flexible widths", /\.row \{[^}]*gap: 40px/s.test(css) && /\.col \{ flex: 1;/.test(css));
+  check("row styles reset conflicting app list-row styles", /\.row \{[^}]*padding: 0;[^}]*background: transparent;[^}]*color: inherit; font-size: inherit/s.test(css));
+  check("cards stack with 16px gaps and translucent backgrounds", /\.cards \{[^}]*flex-direction: column; gap: 16px/s.test(css) && /\.card \{[^}]*border: 0;[^}]*rgba\(255,255,255,0\.08\)/s.test(css));
+  check("timelines are horizontal with themed borders", /\.timeline \{[^}]*flex-direction: row/s.test(css) && /border-top: 4px solid; border-top-color: #16A34A/.test(css));
+  check("hero and section numbers use 120px and 96px", /\.hero-number \{ font-size: 120px/.test(css) && /\.huge \{ font-size: 96px/.test(css));
+  check("quotes use 32px italic text", /\.quote \{ font-size: 32px; font-style: italic/.test(css));
+  check("the styles target scoped slides", css.split("\n").filter((line) => line.trim().startsWith(".pptx-render-scope")).length >= 10 && !/^\s*\.slide /m.test(css));
+  const fallbackScope = makeScope(); addStyles(fallbackScope, "semantic-html-v1", { accent: "#fff; color:red" });
+  check("an unsafe saved palette cannot inject CSS", !fallbackScope.injected.textContent.includes("color:red") && fallbackScope.injected.textContent.includes(THEME_MAP.midnight.accent));
+  const legacyScope = makeScope(); addStyles(legacyScope, "slide-data-v1", THEME_MAP.nature);
+  check("saved legacy and slide-data styles retain their centered safeguard", centered.classList.names.includes("pptx-centered-content") && !noncenter.classList.names.length);
+  check("legacy snapshots are not restyled with the new layout classes", !/\.slide \.cards/.test(legacyScope.injected.textContent) && /font-family: 'Montserrat', 'Arial', sans-serif !important/.test(legacyScope.injected.textContent));
+  check("download injects semantic styles after sanitization", /applyPptxStyles\(sanitizeSlideHtml\(pptxRenderHtml\(pptx\), pptx\.format\), pptx\.format, pptx\.palette\)/.test(dl));
+  check("preview injects the same format and palette after sanitization", /sanitizeSlideHtml\(pptxRenderHtml\(pptx\), pptx\.format\)/.test(pv) && /applyPptxStyles\(wrap, pptx\.format, pptx\.palette\)/.test(pv));
   check("the trusted style element is never a fallback slide", /\.filter\(\(el\) => el\.tagName !== "STYLE"\)/.test(dl));
-
   const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
   check("the page loads Montserrat and Inter", /fonts\.googleapis\.com\/css2\?family=Inter:wght@400;500;600;700;800&family=Montserrat:wght@400;500;600;700;800/.test(html));
   check("font embedding remains disabled", /autoEmbedFonts:\s*false/.test(dl) && !/autoEmbedFonts:\s*true/.test(src));
 
-  /* Match the ten new themes exactly, while retaining legacy palette names
-     for presentations saved before the prompt was simplified. */
-  const promptThemes = {};
-  const themeRe = /^- ([A-Za-z]+): (#[0-9A-F]{6}) \/ (#[0-9A-F]{6}) \/ (#[0-9A-F]{6}) \/ (#[0-9A-F]{6})$/gm;
-  let tm;
-  while ((tm = themeRe.exec(runtimeDoc))) promptThemes[tm[1].toLowerCase()] = { bg: tm[2], text: tm[3], accent: tm[4], support: tm[5] };
-  check("the matrix parses into ten named themes", Object.keys(promptThemes).length === 10, Object.keys(promptThemes).join(", "));
-  const drift = Object.keys(promptThemes).filter((n) => !THEME_MAP[n] || ["bg", "text", "accent", "support"].some((k) => THEME_MAP[n][k] !== promptThemes[n][k]));
-  check("the app and prompt agree on all ten palette colours", drift.length === 0, drift.join(", "));
-  check("legacy palette names still resolve for saved decks", paletteFromSummary("Theme: Vintage Olive").bg === "#EDE6D1" && paletteFromSummary("Theme: Academic Neutral").bg === "#F4EAE4");
+  console.log("\nstreaming, errors and legacy compatibility");
+  const plan = "Theme: Nature. Ten slides.";
+  const half = plan + '\n\n```pptx\n{"filename":"energy.pptx","html":"<div';
+  check("the live plan hides an unclosed presentation block", condenseDocumentPlan(visibleDocumentPlan(half)) === plan);
+  check("clipboard/speech/export text excludes incomplete data", visibleDocumentText(half) === plan && !md(half).includes('"filename"'));
+  check("a completed deck is removed from visible text but leaves its note", visibleDocumentText(reply) === plan + "\n\nA concise overview of the transition.");
+  check("malformed slide JSON is removed from visible text", !visibleDocumentText('Plan\n```pptx\n{"filename":"bad.pptx",}\n```\nDone').includes("bad.pptx"));
+  const genericPartial = plan + '\n```json\n{"filename":"energy.pptx",';
+  check("an identifiable incomplete generic deck is hidden in the live plan", condenseDocumentPlan(visibleDocumentPlan(genericPartial)) === plan);
+  const streamSource = extract("stream");
+  check("the stream extracts PPTX before the tolerant tool parsers", streamSource.indexOf("const pptxResult") < streamSource.indexOf("extractOps(afterPptx)") && streamSource.indexOf("extractOps(afterPptx)") < streamSource.indexOf("extractTaskOps(afterMem)"));
+  check("the originating request and plan are passed to the deck builder", /const requestText =/.test(streamSource) && /runPptxOps\(pptxOps, chat, assistant, pptxSummary, requestText, afterPptx\)/.test(streamSource));
+  check("the stream recognises a malformed deck during painting", /pptxParsed\.ops\.length > 0 \|\| !!pptxParsed\.error/.test(streamSource));
+  check("presentation errors set persistent retryable failure state", /assistant\.error = true/.test(streamSource) && /assistant\.retryable = true/.test(streamSource) && /setStatusFor\(chat, "pptxerror"/.test(streamSource));
+  check("presentation errors discard any partial card and success prose", /delete assistant\.pptx/.test(streamSource) && /The presentation could not be created:/.test(streamSource));
+  check("presentation errors cannot be replaced by Answer ready", /lastKind !== "pptxerror"/.test(streamSource) && /if \(presentationFailure && !stopped\)/.test(streamSource));
+  check("the final card refresh clears a skeleton", /refreshDocCard\(assistant, liveNode\)/.test(streamSource) && /oldPptx\.remove\(\)/.test(extract("refreshDocCard")));
+  check("network failures cannot render in-flight deck JSON as an error", /if \(hasPendingDeck\)/.test(streamSource) && /visibleDocumentPlan\(acc\)/.test(streamSource));
+  check("a stopped incomplete turn is not turned into a fake deck", /if \(!stopped && !presentationFailure && pptxOps\.length\)/.test(streamSource));
+  check("new and old decks share the same sanitized preview/export path", /sanitizeSlideHtml\(pptxRenderHtml\(pptx\), pptx\.format\)/.test(dl) && /sanitizeSlideHtml\(pptxRenderHtml\(pptx\), pptx\.format\)/.test(pv));
 
-  /* ---------- 8. the streaming guard ----------
-     The deck is written token by token, so its JSON never parses until the
-     last brace lands. The guard must key off the fence label alone: a
-     mid-stream `{"filename": ...` used to slip past and render as prose. */
-  console.log("\nthe streaming guard (no deck code in the chat)");
-  const PLAN = "Minimalist Luxury: Georgia serif, dark background, 6 slides, colour-psychology.pptx.";
-  const streamView = (acc) => condenseDocumentPlan(visibleDocumentPlan(acc));
-  const half = PLAN + "\n\n```pptx\n{\n  \"filename\": \"colour-psychology.pptx\",\n  \"html\": \"<div class='slide' style='width: 960px; height: 540px;'><h1>Colour is emotion</h1></div>";
-  const newPlan = "Theme: Minimalist, Font: Calibri. Six slides, cats.pptx.";
-
-  const mid = streamView(half);
-  check("an unclosed ```pptx block is cut", !/```pptx/.test(mid), JSON.stringify(mid));
-  check("no JSON keys reach the chat", !/filename|"html"/.test(mid), JSON.stringify(mid));
-  check("no slide markup reaches the chat", !/<div|<h1/.test(mid), JSON.stringify(mid));
-  check("the plan above the fence stays visible", mid === PLAN, JSON.stringify(mid));
-  check("a finished deck is hidden too", !/filename/.test(streamView(deck(""))));
-  check("```powerpoint is cut the same way", !/filename/.test(streamView(half.replace("```pptx", "```powerpoint"))));
-  check("an answer with no deck is left alone", streamView("Just a plain answer, no deck.") === "Just a plain answer, no deck.");
-  /* the frame that flips the turn has to test the deck fence on `acc`, or the
-     skeleton card never replaces the raw text */
-  check("streaming turns the deck on the moment the fence lands", /PPTX_FENCE_RE\.test\(acc\)/.test(src));
-
-  /* ---------- 9. a deck cut short by an auto-continuation ----------
-     The model hits its token limit mid-deck and the app asks it to carry on,
-     so the fence can stay open for a whole round trip. Nothing in that
-     payload may reach the clipboard, speech, an export or the chat. */
-  console.log("\nan unclosed deck (auto-continuation)");
-  const clipboard = visibleDocumentText(half);
-  check("the visible text drops the payload", !/filename|"html"|<div/.test(clipboard), JSON.stringify(clipboard));
-  check("the visible text keeps the plan", clipboard === PLAN, JSON.stringify(clipboard));
-  check("no fence marker survives", !/```/.test(clipboard) && !stripPptxPayload(half).includes("```"));
-  check("the sentences after a finished deck survive", visibleDocumentText(newPlan + "\n\n" + deck("\nSlide one is warm; slide two is cool.")) === newPlan + "\n\nSlide one is warm; slide two is cool.", JSON.stringify(visibleDocumentText(newPlan + "\n\n" + deck("\nSlide one is warm; slide two is cool."))));
-
-  const inline = newPlan + "\n\n```pptx {\"filename\": \"x.pptx\", \"html\": \"<div class='slide'>hi</div>\"}";
-  check("a deck fence with its payload on one line is hidden", !/filename|<div/.test(md(inline)), JSON.stringify(md(inline)));
-  check("md hides an unclosed deck block", !/filename|<div|```/.test(md(half)), JSON.stringify(md(half).slice(0, 120)));
-  check("md still shows the plan above it", /Minimalist Luxury/.test(md(half)), JSON.stringify(md(half)));
-  check("md keeps the note after a finished deck", /Slide one is warm/.test(md(newPlan + "\n\n" + deck("\nSlide one is warm; slide two is cool."))));
-
-  /* ---------- 10. the theme rotator ----------
-     The model defaults to Midnight when it is left to choose, so the app
-     picks from the deck's subject and hands the choice over. */
-  console.log("\nthe theme rotator (getRandomTheme)");
-  check("a tech topic picks Midnight", getRandomTheme("the future of space and data").name === "Midnight");
-  check("a nature topic picks Nature Green", getRandomTheme("green energy and eco health").name === "Nature Green");
-  check("a business topic picks Corporate Blue", getRandomTheme("quarterly finance for a corporate client").name === "Corporate Blue");
-  check("a psychology topic picks Vintage Olive", getRandomTheme("the psychology of colour").name === "Vintage Olive");
-  check("a luxury topic picks Obsidian", getRandomTheme("a luxury premium brand").name === "Obsidian");
-  check("an academic topic picks Academic Neutral", getRandomTheme("a research paper for a university seminar").name === "Academic Neutral");
-  check("the first matching rule wins", getRandomTheme("the future of AI in health care").name === "Midnight");
-  check("an empty prompt still yields a whole theme", (() => {
-    const t = getRandomTheme("");
-    return !!(t && t.name && t.bg && t.text && t.accent && t.font);
-  })());
-
-  const realRandom = Math.random;
-  let fallbackNames;
-  try {
-    fallbackNames = [0.05, 0.15, 0.25, 0.35, 0.45, 0.55, 0.65, 0.75, 0.85, 0.95]
-      .map((r) => { Math.random = () => r; return getRandomTheme("a topic with no keywords at all").name; });
-  } finally {
-    Math.random = realRandom;
-  }
-  check("the fallback can reach every theme in the list", new Set(fallbackNames).size === 6, fallbackNames.join(" "));
-
-  /* ---------- 11. one build, and only on a click ----------
-     The deck is stashed when the stream ends and converted when the user
-     asks; anything that converts while rendering doubles the wait. */
-  console.log("\none build only (nothing converts while rendering)");
-  const runOpsBody = extract("runPptxOps");
-  const cardBody = extract("pptxCardHtml");
-  const refreshBody = extract("refreshDocCard");
-  const previewBody = extract("openPptxPreview");
-  check("preparing a deck only stashes it", !/exportToPptx\s*\(/.test(runOpsBody) && !/downloadPptx\s*\(/.test(runOpsBody));
-  check("the card render never converts", !/exportToPptx\s*\(/.test(cardBody) && !/downloadPptx\s*\(/.test(cardBody));
-  check("refreshing a card never converts", !/exportToPptx\s*\(/.test(refreshBody) && !/downloadPptx\s*\(/.test(refreshBody));
-  check("previewing never converts", !/exportToPptx\s*\(/.test(previewBody) && !/downloadPptx\s*\(/.test(previewBody));
-  check("the app converts in exactly one place", (src.match(/await exportToPptx\(/g) || []).length === 1, (src.match(/await exportToPptx\(/g) || []).length + " calls");
-  check("the stream prepares the deck exactly once", (src.match(/await runPptxOps\(/g) || []).length === 1);
-  check("the download avoids the memory cost of embedding fonts", /autoEmbedFonts:\s*false/.test(dl));
-  check("the side-pane button is a click handler", /on\(\$\("#btnApDownload"\), "click"/.test(src) && /if \(currentPptx\) return downloadPptx\(currentPptx\)/.test(src));
-
-  /* ---------- 11b. the variable safety net ---------- */
-  console.log("\nno unresolved variables reach the converter");
-  const midnight = { bg: "#111827", text: "#F9FAFB", accent: "#3B82F6", font: "Arial" };
-  const shorthand = "<div class='slide' style='background: var(--bg); color: var(--text); font-family: var(--font);'><h1 style='color: var(--accent)'>T</h1></div>";
-  const resolved = stripThemeVars(shorthand, midnight);
-  check("var(--bg) becomes the background", resolved.includes("background: #111827"));
-  check("var(--text) becomes the text colour", resolved.includes("color: #F9FAFB"));
-  check("var(--accent) becomes the accent", resolved.includes("color: #3B82F6"));
-  check("var(--font) becomes the font", resolved.includes("font-family: Arial"));
-  check("no variable survives", !/var\(--/.test(resolved), resolved);
-  check("the forced palette wins over the default", stripThemeVars(shorthand, { bg: "#F0FDF4", text: "#14532D", accent: "#16A34A", font: "Verdana" }).includes("#F0FDF4"));
-  const richerVars = "<p style='color: var(--secondary); border-color: var(--text-secondary); background: var(--support)'>x</p>";
-  const richerResolved = stripThemeVars(richerVars, THEME_MAP.academic);
-  check("secondary text variables use the chosen palette", (richerResolved.match(/#62596A/g) || []).length === 2, richerResolved);
-  check("support variables use the chosen palette", richerResolved.includes("background: #D6BFB5"), richerResolved);
-  check("missing secondary/support values fall back safely", stripThemeVars(richerVars, midnight).includes("#9CA3AF") && stripThemeVars(richerVars, midnight).includes("#1F2937"));
-  check("a deck with no variables is left alone", stripThemeVars("<div class='slide' style='background: #fff'>x</div>", midnight) === "<div class='slide' style='background: #fff'>x</div>");
-  check("a variable with a fallback is replaced too", stripThemeVars("<div style='background: var(--bg, #123456)'>x</div>", midnight).includes("#111827"));
-  check("the download resolves before it sanitises", /sanitizeSlideHtml\(stripThemeVars\(pptx\.html, pptx\.palette\)\)/.test(src));
-
-  /* ---------- 12. the theme the app hands over ---------- */
-  console.log("\nthe theme rotator (kept, no longer injected)");
-  check("systemPrompt forces no theme", !/CRITICAL INSTRUCTION/.test(src) && !/getRandomTheme\(lastUserMsg/.test(src));
-  const spaceTheme = getRandomTheme("a presentation about space");
-  check("the rotator hands over hex, not variables", spaceTheme.bg === "#111827" && spaceTheme.font === "Montserrat", JSON.stringify(spaceTheme));
-  check("no var() reaches the instruction string", !/var\(--/.test([spaceTheme.bg, spaceTheme.text, spaceTheme.accent, spaceTheme.font].join("")));
-  check("the palette is never remembered behind the model's back", !/lastForcedTheme/.test(src));
-
-  const repeatRandom = Math.random;
-  let pair;
-  try {
-    Math.random = () => 0;
-    pair = [getRandomTheme("a topic with no keywords").name, getRandomTheme("a topic with no keywords").name];
-  } finally {
-    Math.random = repeatRandom;
-  }
-  check("the same pick never repeats back to back", pair[0] !== pair[1], pair.join(" then "));
-
-  /* ---------- 12b. the sanitizer that runs before the cleaner ---------- */
-  console.log("\nwhat the deck is scrubbed of (runPptxOps)");
-  {
-    const scrub = (html) => runPptxOps([{ filename: "s.pptx", html }], {}, { id: "m8" }, "");
-    const B = String.fromCharCode(92);
-    const latex = (await scrub("<div class='slide' style='width: 960px;'> <p>Growth is " + B + "(25" + B + "%) of the mix</p></div>")).html;
-    check("LaTeX markup is stripped to plain text", latex.includes("Growth is 25% of the mix"), latex);
-    const bracketed = (await scrub("<div class='slide' style='width: 960px;'><p>a " + B + "[x + y" + B + "] b</p></div>")).html;
-    check("display-maths brackets are stripped too", bracketed.includes("a x + y b"), bracketed);
-    const openClosers = (await scrub("<p>" + B + "(25" + B + "%) and " + B + "[x + y]</p>")).html;
-    check("inline and display math also unwrap without an escaped closer", openClosers.includes("<p>25% and x + y</p>"), openClosers);
-    const overflow = (await scrub("<div class='slide' style='width: 960px; height: 540px;'><p>plain</p></div>")).html;
-    check("the slide is told not to overflow", /style='[^']*overflow: hidden;'/.test(overflow), overflow);
-    check("the rule lands inside the style attribute, not after it", !/style='[^']*'\s*overflow/.test(overflow), overflow);
-    const already = (await scrub("<div class='slide' style='width: 960px; overflow: hidden;'><p>plain</p></div>")).html;
-    check("an existing overflow rule is not doubled", (already.match(/overflow: hidden/g) || []).length === 1, already);
-    const unstyled = (await scrub("<div class='slide'><p>plain</p></div>")).html;
-    check("a slide without a style gets overflow inside a new style", unstyled.includes("class='slide' style='overflow: hidden;'"), unstyled);
-    check("adding overflow is idempotent", (await scrub(unstyled)).html === unstyled, (await scrub(unstyled)).html);
-    const mashed = (await scrub("<div class='slide' style='width: 960px;'><p>alliesReliant on each other</p></div>")).html;
-    check("a mashed sentence gains its full stop", mashed.includes("allies. Reliant on each other"), mashed);
-    const attrs = (await scrub("<div class='slide' style='width: 960px;'><p data-x='fooBar'>plain</p></div>")).html;
-    check("camel case inside an attribute is never touched", attrs.includes("data-x='fooBar'"), attrs);
-    const quotedAttrs = (await scrub("<div class=\"slide\" data-note=\"large > fooBar\" style=\"width: 960px; --customColor: darkBlue;\"><p title=\"keep > fooBar\" style=\"font-family: 'Inter', sans-serif; --customColor: darkBlue;\">alliesReliant</p></div>")).html;
-    check("splitting preserves quoted greater-than signs and inline CSS", quotedAttrs.includes('data-note="large > fooBar"') && quotedAttrs.includes('title="keep > fooBar"') && quotedAttrs.includes("--customColor: darkBlue;"), quotedAttrs);
-    check("text still splits after a quoted greater-than sign", quotedAttrs.includes(">allies. Reliant</p>"), quotedAttrs);
-    const rawMarkup = "<style data-note='a > fooBar'>.fooBar { --customColor: darkBlue; }</style><script>const fooBar = 'wordThing';</script><!-- keep > fooBar -->";
-    const raw = (await scrub("<div class='slide'>" + rawMarkup + "<p>alliesReliant</p></div>")).html;
-    check("splitting leaves style, script and comment contents intact", raw.includes(rawMarkup) && raw.includes("<p>allies. Reliant</p>"), raw);
-    const combined = (await scrub("<div class='slide' style='width: 960px; font-family: 'Inter', sans-serif;' data-id='fooBar'>" +
-      "<h3 style='font-family: 'Montserrat', sans-serif;' data-note='big > fooBar'>Drivers</h3>" +
-      "<p style='font-family: 'Inter', sans-serif;' title='big > fooBar'>DriversHumans seek " + B + "(25" + B + "%" + B + ").</p></div>")).html;
-    check("quote, LaTeX, welded text and styled-heading repairs work together", combined.includes("font-family: Montserrat, sans-serif;") && combined.includes("font-family: Inter, sans-serif;") && combined.includes("data-note='big > fooBar'") && combined.includes("title='big > fooBar'>Humans seek 25%.</p>") && (combined.match(/overflow: hidden/g) || []).length === 1, combined);
-    check("the combined sanitizer is idempotent", (await scrub(combined)).html === combined, (await scrub(combined)).html);
-  }
-
-  /* ---------- 13. the runtime cleaner ----------
-     The prompt bans a heading repeated at the head of its paragraph, but the
-     slide is cleaned anyway: a duplicated word on a slide is always wrong. */
-  console.log("\nthe duplicate-text guard (runPptxOps)");
-  const slideWith = (inner) => "<div class='slide' style='width: 960px; height: 540px; padding: 60px;'>" + inner + "</div>";
-  const build = (inner, summary) =>
-    runPptxOps([{ filename: "behaviour.pptx", html: slideWith(inner) }], { id: "c9" }, { id: "m9" }, summary || "");
-
-  const dup = await build("<h3>Motivational Drivers</h3><p>Motivational DriversHumans seek autonomy.</p>");
-  check("the repeated heading leaves the paragraph", dup.html.includes("<p>Humans seek autonomy.</p>"), dup.html);
-  check("the heading itself survives", dup.html.includes("<h3>Motivational Drivers</h3>"));
-
-  const dupCase = await build("<h3>Growth</h3><p>growthGrowth mindset drives progress</p>");
-  check("a bare repeat is caught whatever its case", dupCase.html.includes("<p>Growth mindset drives progress</p>"), dupCase.html);
-
-  const dupTwice = await build("<h3>Ocean</h3><p>OceanOcean warms fastest.</p>");
-  check("a doubled bare repeat collapses to one word", dupTwice.html.includes("<p>Ocean warms fastest.</p>"), dupTwice.html);
-
-  /* the whole point of the narrow rule: prose that opens with its heading
-     word keeps every word it was written with */
-  const spaced = await build("<h3>Ocean</h3><p>Ocean temperatures are rising.</p>");
-  check("a spaced repeat is left alone", spaced.html.includes("<h3>Ocean</h3><p>Ocean temperatures are rising.</p>"), spaced.html);
-
-  const spacedStray = await build("<h3>Drivers</h3>\n  <p>  Drivers matter most</p>");
-  check("whitespace between heading and word means prose", spacedStray.html.includes("<p>  Drivers matter most</p>"), spacedStray.html);
-
-  const dupH2 = await build("<h2>Agenda</h2><p>AgendaToday we cover three things</p>");
-  check("an h2 repeat is caught too", dupH2.html.includes("<p>Today we cover three things</p>"), dupH2.html);
-
-  const legit = await build("<h3>Motivational Drivers</h3><p>Humans seek autonomy, mastery and purpose.</p>");
-  check("an honest paragraph is left alone", legit.html.includes("<h3>Motivational Drivers</h3><p>Humans seek autonomy, mastery and purpose.</p>"), legit.html);
-
-  const twoCards = await build("<h3>One</h3><p>OneFirst card</p><h3>Two</h3><p>TwoSecond card</p>");
-  check("every card on a slide is cleaned", twoCards.html.includes("<p>First card</p>") && twoCards.html.includes("<p>Second card</p>"), twoCards.html);
-
-  /* ---------- 13b. the runtime sanitizer ----------
-     The prompt is strict about the HTML, but the model is not always
-     obedient: LaTeX leaks into the copy, two words arrive welded
-     together, and a long slide runs past its own box. All three are
-     repaired in the app, so a broken deck never reaches the user. */
-  console.log("\nthe runtime sanitizer (LaTeX, overflow, concatenation)");
-  const latex = await build("<p>Conversion rose by \\(25\\%\\) last year.</p>");
-  check("inline LaTeX is unwrapped", latex.html.includes("25%") && !/\\\(|\\%/.test(latex.html), latex.html);
-  const latexBlock = await build("<p>\\[x = 5\\]</p>");
-  check("display LaTeX is unwrapped too", latexBlock.html.includes("x = 5") && !/\\\[/.test(latexBlock.html), latexBlock.html);
-  const bare = await build("<p>Growth was \\%12 year on year.</p>");
-  check("a bare escaped percent is unescaped", bare.html.includes("%12") && !/\\%/.test(bare.html), bare.html);
-
-  const overflow = await build("<h2>Title</h2>");
-  check("every slide hides its overflow", /class='slide'[^>]*overflow: hidden;/.test(overflow.html), overflow.html);
-  check("the rest of the slide style is untouched", /width: 960px; height: 540px; padding: 60px; overflow: hidden;/.test(overflow.html), overflow.html);
-
-  const mashed = await build("<p>alliesReliant teams shipped early</p>");
-  check("two welded words are split", mashed.html.includes("allies. Reliant teams shipped early"), mashed.html);
-  const mashedHead = await build("<h3>Key Drivers</h3><p>alliesReliant teams shipped early</p>");
-  check("a welded pair in a card is split too", mashedHead.html.includes("allies. Reliant teams shipped early"), mashedHead.html);
-
-  const cleanText = await build("<p>Humans seek autonomy, mastery and purpose.</p>");
-  check("honest prose is left alone", cleanText.html.includes("<p>Humans seek autonomy, mastery and purpose.</p>"), cleanText.html);
-
-  /* every real slide carries inline styles, so the guards have to work on
-     a styled heading and a styled paragraph - not on the bare tags */
-  const styled = await build(
-    "<h3 style='font-size: 28px; color: #D97706;'>Motivational Drivers</h3>" +
-      "<p style='font-size: 18px; margin: 0;'>Motivational DriversHumans seek autonomy.</p>"
+  /* A second turn may start during the async browser fit check. Its status
+     and stop button must not be overwritten by the older build finishing. */
+  const liveStatus = new Map(), statusEvents = [];
+  const firstMessage = { id: "first" }, secondMessage = { id: "second" };
+  const statusChat = { id: "same-chat", msgs: [firstMessage, secondMessage] };
+  const setFileStatus = new Function("liveStreams", "logStep", "currentStatusMsg", "STATUS", extract("setStatusFor") + "\nreturn setStatusFor;")(
+    liveStatus, (m, kind, label, detail) => statusEvents.push([m.id, kind, detail]), () => secondMessage, { pptx: { text: "Creating" }, done: { text: "Ready" } }
   );
-  check("a styled heading loses the repeated words", styled.html.includes("Humans seek autonomy."), styled.html);
-  check("the styled heading survives", styled.html.includes("<h3 style='font-size: 28px; color: #D97706;'>Motivational Drivers</h3>"), styled.html);
-  check("the styled paragraph keeps its style", styled.html.includes("<p style='font-size: 18px; margin: 0;'>Humans seek autonomy.</p>"), styled.html);
+  liveStatus.set(statusChat.id, { msgId: secondMessage.id, status: "writing" });
+  setFileStatus(statusChat, "pptx", "first deck", firstMessage);
+  check("an older build reports to its own message, not a newer stream", statusEvents[0][0] === "first" && liveStatus.get(statusChat.id).status === "writing");
+  setFileStatus(statusChat, "done", "second reply", secondMessage);
+  check("the active turn can still update its own status", statusEvents[1][0] === "second" && liveStatus.get(statusChat.id).status === "done");
+  liveStatus.clear();
+  setFileStatus(statusChat, "done", "first deck", firstMessage);
+  check("an older build still finishes when the newer turn has ended", statusEvents[2][0] === "first" && !liveStatus.has(statusChat.id));
+  check("a completed build does not clear a later active stream", /if \(!streams\.has\(chat\.id\)\) setBusy\(false, chat\.id\)/.test(streamSource) && /liveStreams\.get\(chat\.id\).*msgId === assistant\.id/.test(streamSource));
+  check("PPTX build and error statuses name the originating message", /setStatusFor\(chat, "pptx",[^\n]*assistant\)/.test(extract("runPptxOps")) && /setStatusFor\(chat, "pptxerror",[^\n]*assistant\)/.test(streamSource));
 
-  const longWords = "people always want autonomy and mastery and purpose and they keep looking for meaning in every small daily choice they make together with other people who want the same things and the same answers to the same questions about how to live a good life";
-  const dump = await build("<p style='font-size: 18px;'>" + longWords + "</p>");
-  const dumpWords = (dump.html.match(/<p[^>]*>([^<]*)<\/p>/)[1] || "").trim().split(/\s+/);
-  check("a wall of text is cut back", dumpWords.length <= 40, dumpWords.length + " words left");
-  check("the cut is marked with an ellipsis", /…<\/p>/.test(dump.html), dump.html);
-  const dumpWithAttr = await build("<p title='Score > fooBar'>" + longWords + "</p>");
-  const dumpWithAttrText = (dumpWithAttr.html.split("title='Score > fooBar'>")[1] || "").split("</p>")[0];
-  check("the wall-of-text guard preserves quoted greater-than attributes", dumpWithAttrText.trim().split(/\s+/).length <= 40 && /…$/.test(dumpWithAttrText), dumpWithAttr.html);
-  const short = await build("<p>Autonomy drives good work.</p>");
-  check("a short paragraph is never touched", short.html.includes("<p>Autonomy drives good work.</p>"), short.html);
+  /* Reloading an interrupted message must not let DOC/PDF's tolerant
+     recovery turn slide JSON into some other file, or lose a saved deck. */
+  const loadMessages = new Function("storedMessages", "extractPptxOps", "extractPdfOps", "extractDocOps", `
+const CFG = { storeKey: "test" }, defaults = {}, localStorage = { getItem: () => JSON.stringify({ chats: [{ id: "chat", msgs: storedMessages }], webLinked: true }) };
+const S = { settings: {} }, parseDueText = () => null;
+const safeDocxName = (name) => name, docTemplateKey = (name) => name;
+const condenseDocumentPlan = (text) => text, deriveDocumentPlan = () => "Document";
+${extract("load")}
+load(); return S.chats[0].msgs;
+`);
+  const docShapedDeck = { ...clone(DATA), template: "document", data: { title: "Not a Word operation" } };
+  const rawDeck = "Plan.\n" + fence(docShapedDeck);
+  const rawLegacy = "Old plan.\n" + fence(oldModel);
+  const rawMixedDoc = fence(DATA) + "\n" + fence(docData, "document");
+  const rawMixedPdf = '```pptx\n{"filename":"bad.pptx",}\n```\n' + fence(pdfData, "pdf");
+  const restored = loadMessages([
+    { role: "assistant", content: rawDeck },
+    { role: "assistant", content: rawDeck, pptx: { filename: "saved.pptx", html: SLIDE1 } },
+    { role: "assistant", content: rawMixedDoc },
+    { role: "assistant", content: rawMixedPdf },
+    { role: "assistant", content: fence(docData, "document") },
+    { role: "assistant", content: fence(pdfData, "pdf") },
+    { role: "assistant", content: rawLegacy },
+  ], extractPptxOps, fileParsers.extractPdfOps, fileParsers.extractDocOps);
+  check("an interrupted deck is preserved and cannot be recovered as Word", restored[0].content === rawDeck && !restored[0].doc && !restored[0].pptx);
+  check("a saved legacy deck survives even alongside doc-shaped raw slide data", restored[1].content === rawDeck && restored[1].pptx.html === SLIDE1 && !restored[1].doc);
+  check("a separate Word block can still be recovered beside a saved raw deck", restored[2].doc.filename === "report.docx" && restored[2].content === rawMixedDoc && !restored[2].pptx);
+  check("a separate PDF block can still be recovered beside a malformed deck", restored[3].pdf.filename === "report.pdf" && restored[3].content === rawMixedPdf && !restored[3].pptx);
+  check("ordinary Word and PDF recovery still works", restored[4].doc.filename === "report.docx" && restored[5].pdf.filename === "report.pdf");
+  check("old raw HTML without a saved card is retained, not built as a new deck", restored[6].content === rawLegacy && !restored[6].pptx && !restored[6].doc);
 
-  /* ---------- 14. the palette follows the plan ---------- */
-  console.log("\nthe palette fallback reads the plan");
-  check("Theme: Nature resolves to the nature palette", paletteFromSummary("Theme: Nature Light, Font: Verdana").bg === "#F0FDF4");
-  check("Theme: Corporate resolves to corporate", paletteFromSummary("Theme: Corporate, Font: Calibri").accent === "#0284C7");
-  check("a plan with no theme falls back to midnight", paletteFromSummary("Six slides about behaviour").bg === "#111827");
-  check("an invented theme name falls back to midnight", paletteFromSummary("Theme: Neon, Font: Arial").bg === "#111827");
-  check("the deck keeps the palette its plan named", (await build("<h1>x</h1>", "Theme: Corporate Blue, Font: Montserrat. Five slides.")).palette.bg === "#F3F4F6");
-  check("a two-word theme name resolves too", paletteFromSummary("Theme: Vintage Olive, Font: Montserrat").bg === "#EDE6D1");
-  check("the academic palette resolves", paletteFromSummary("Theme: Academic Neutral, Font: Montserrat").bg === "#F4EAE4");
-  check("the obsidian palette resolves", paletteFromSummary("Theme: Obsidian, Font: Montserrat").bg === "#000000");
-  check("the nature palette resolves by its full name", paletteFromSummary("Theme: Nature Green, Font: Montserrat").accent === "#16A34A");
-  check("a palette carries its secondary and support colours", paletteFromSummary("Theme: Midnight").secondary === "#9CA3AF" && paletteFromSummary("Theme: Midnight").support === "#1F2937");
+  const reloadedLegacy = JSON.parse(JSON.stringify({ filename: "saved.pptx", html: SLIDE1 + SLIDE2, palette: THEME_MAP.midnight }));
+  check("a saved legacy deck survives serialization and is preview/download ready", pptxCardHtml({ id: "reload", pptx: reloadedLegacy }).includes("2 slides") && pptxRenderHtml(reloadedLegacy).includes("background: #111827"));
+  const reloadedNew = JSON.parse(JSON.stringify(built));
+  check("a new semantic deck survives serialization without changing its validated markup", reloadedNew.format === "semantic-html-v1" && pptxRenderHtml(reloadedNew) === built.html);
+  check("legacy secondary and support palette variables are preserved", stripThemeVars("var(--secondary) var(--support)", THEME_MAP.academic) === "#62596A #D6BFB5");
+  check("legacy theme names continue to resolve", paletteFromSummary("Theme: Vintage Olive").bg === "#EDE6D1" && paletteFromSummary("Theme: Academic Neutral").bg === "#F4EAE4");
+  check("the existing subject theme selector remains available", getRandomTheme("space technology").name === "Midnight" && getRandomTheme("nature and ecology").name === "Nature Green");
+  check("conversion remains on-demand and occurs in one place", !/exportToPptx\s*\(/.test(extract("runPptxOps")) && (src.match(/await exportToPptx\(/g) || []).length === 1);
+  check("service-worker cache was bumped for the changed shell", /openchat-v42/.test(fs.readFileSync(path.join(__dirname, "sw.js"), "utf8")));
 
   console.log("\n" + pass + " passed, " + fails.length + " failed");
-  if (fails.length) {
-    console.log("failed:");
-    fails.forEach((f) => console.log("  - " + f));
-  }
+  if (fails.length) fails.forEach((f) => console.log("  - " + f));
   process.exit(fails.length ? 1 : 0);
-})();
+})().catch((e) => { console.error(e); process.exit(1); });

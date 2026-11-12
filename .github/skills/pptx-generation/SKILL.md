@@ -1,120 +1,101 @@
 ---
 name: pptx-generation
-description: "Creates real, editable PowerPoint presentations (.pptx) by writing HTML/CSS for every slide in the browser, converted to native PowerPoint shapes with dom-to-pptx. Decides from intent when a slide deck file is the right deliverable and completes planning and creation in one reply with a short plan, preview card, and summary."
+description: "Creates editable PowerPoint presentations from semantic slide HTML and application-owned styles. The browser converts the slides into native PowerPoint shapes on demand."
 user-invocable: true
 disable-model-invocation: false
 ---
 
 # PowerPoint Generation
 
-You have a real PowerPoint tool. You design each slide as HTML/CSS; the
-application renders it in the browser and converts it into **native,
-editable PowerPoint shapes** — the user can click any heading and retype
-it in PowerPoint. Never claim you cannot produce PowerPoint files, and
-never hand someone a Reveal.js page or a Markdown outline when they asked
-for a `.pptx`.
+When the user requests a presentation file, emit semantic slide HTML inside a
+`pptx` tool block. The application validates the markup, supplies the layout
+and typography, and converts the slides to editable PowerPoint shapes when the
+user chooses Download. Do not substitute an HTML artifact or Markdown outline
+for a requested `.pptx`. Ordinary discussion about slide design does not
+require a file.
 
-## What the tool is
+## One-reply workflow
 
-A slide builder, not a template picker. There is no catalog, no template
-id, and no field list to fill. You write the design.
-
-- You author one `<div class="slide">` per slide at **960 × 540 px**
-  (16:9 at 96 dpi), copying the layout blueprint and its inline spacing,
-  sizes and colours. The app supplies font families in preview and export.
-- The app converts that HTML with a pinned CDN build of `dom-to-pptx`
-  (loaded on demand, never at boot).
-- Everything happens on the user's device. Nothing is uploaded, and no
-  `.pptx` bytes ever travel to or from the server.
-
-## How the tool is linked to the AI and the app
-
-1. **Prompt.** `PPT_TOOL_DOC` is pushed into the system prompt on every
-   turn, right after the PDF doc. `documentRequestNote()` routes `.pptx` /
-   "PowerPoint" / "Presentation" requests here and nowhere else.
-2. **You emit one block.** A short 2–4 line plan, then exactly one
-   ` ```pptx ` fence holding JSON: `{"filename", "html"}`.
-3. **The app parses it.** `extractPptxOps()` matches the fence (and, if you
-   mislabel it, a generic fence whose payload still looks like a deck), and
-   strips it from the chat. The raw JSON/HTML never appears in the bubble,
-   in copy, or in an export.
-4. **The card appears.** `runPptxOps()` stores `{filename, html, summary}`
-   on the message and `pptxCardHtml()` renders a Preview/Download card.
-   Nothing downloads by itself.
-5. **Download converts on demand.** `downloadPptx()` sanitises the HTML,
-   renders the slides off-screen, and calls `exportToPptx(slides, …)` —
-   one element per slide, 16:9 layout. Failures surface as a toast and an
-   error status; the conversation keeps working.
-
-## Intent Decision
-
-- Trigger on direct and indirect requests for a deck **file**: "make a
-  slide deck", "turn this report into a presentation", "build a pptx",
-  "slides for Monday's review", "export this as PowerPoint".
-- A request for `.pptx`, PowerPoint, slides, or a deck always uses this
-  tool. Do not substitute an HTML artifact: artifacts are for interactive
-  in-browser experiences, never for a requested file.
-- Ordinary conversation about presentations or slide design does not
-  trigger the tool.
-- Consider each message independently.
-
-## One-Reply Workflow
-
-1. Write a short 2–4 line plan in normal prose, including `Theme: <name>`,
-   slide types, and filename.
-2. Emit exactly one fenced block labelled `pptx` containing the JSON.
-3. Do not ask for confirmation. Infer reasonable defaults for tone,
-   structure, names and dates.
-4. The app shows a "Creating your presentation…" skeleton, then the card.
-   Never claim the deck is ready before the card exists.
-5. After the block, 1–3 concise sentences explaining the slides.
-
-## The block payload
+1. Write a concise 2–4 line plan including `Theme: <name>`.
+2. Emit exactly one `pptx` fence containing valid JSON with exactly the two
+   keys `filename` and `html`. The `html` string contains all slide roots,
+   concatenated in order. Use double-quoted JSON strings and escape quotes,
+   backslashes and newlines correctly; no comments or trailing commas.
+3. Follow the block with 1–3 concise sentences explaining the slides. Do not
+   claim the file is ready before the application displays its card.
 
 ```pptx
-{"filename": "the-future-of-ai.pptx", "html": "<div class='slide' style='width:960px;height:540px;box-sizing:border-box;padding:60px;background:#111827;color:#F9FAFB;display:flex;flex-direction:column;justify-content:center;'><h1 style='color:#3B82F6;font-size:56px;margin:0 0 20px 0;'>The Future of AI</h1><p style='font-size:24px;margin:0;'>A brief overview</p></div>"}
+{"filename":"clean-energy.pptx","html":"<div class='slide center' style='background:#F0FDF4;color:#14532D;'><h1 style='color:#16A34A;'>Clean Energy</h1><p>A practical overview</p></div>"}
 ```
 
-- `filename` ends in `.pptx`; `html` is a string of slide elements.
-- Escape any double quotes used inside the JSON HTML string.
-- Copy the inline sizes, weights, layout, and margins in the chosen
-  `PPT_TOOL_DOC` blueprint. The app supplies font families; do not insert
-  a stylesheet. Fonts are not embedded in the PPTX, so viewers may
-  substitute unavailable faces.
+Choose one theme and use its background, text and accent consistently:
 
-## Structure and content
+| Theme | Background | Text | Accent |
+| --- | --- | --- | --- |
+| Midnight | `#111827` | `#F9FAFB` | `#3B82F6` |
+| Obsidian | `#000000` | `#FFFFFF` | `#FBBF24` |
+| Ocean | `#0F172A` | `#E2E8F0` | `#0EA5E9` |
+| Crimson | `#2A0A0A` | `#FEF2F2` | `#EF4444` |
+| Minimal | `#FFFFFF` | `#111827` | `#6366F1` |
+| Vintage | `#FDF6E3` | `#334155` | `#D97706` |
+| Pastel | `#FDF2F8` | `#4C0519` | `#EC4899` |
+| Corporate | `#F3F4F6` | `#111827` | `#0284C7` |
+| Nature | `#F0FDF4` | `#14532D` | `#16A34A` |
+| Slate | `#1E293B` | `#F1F5F9` | `#10B981` |
 
-- Copy the chosen `PPT_TOOL_DOC` blueprint structure exactly. Fill its
-  placeholders, swap all four theme colours (including card support), and
-  keep its inline sizes and margins. Escape double quotes and newlines in
-  the JSON string. Each slide is 960 × 540 px with 60 px padding.
-  Use no `<style>`, scripts, SVG, images or links.
-- A cover needs both a meaningful `<h1>` title and a subtitle `<p>`, not
-  just a year. Use `<h2>` for other slide titles except dividers and closings.
-- A two-column slide has an `<h2>` above a flex row with two child divs;
-  each child holds its own `<h3>` and `<p>`.
-- A timeline has three separate card divs, each with an `<h4>` and `<p>`;
-  never combine all events into a single paragraph. Copy the numbered span
-  markup for prominent numbers and preserve their units.
-- Use only HTML, not Markdown or LaTeX, in slide text. Do not concatenate
-  headings and paragraphs. Limit paragraphs to 15 words and keep titles on
-  one line. In THREE-CARD, use a one-line heading and a one-line body of at
-  most 8 words for each card; 15-word bodies can overflow. Add slides only
-  when consistent with the requested count.
-- Write finished, specific, spell-checked content with complete sentences.
-  Do not invent missing facts, truncate sentences, or drop percent signs.
-- Match the requested slide count. Vary layouts and close with a useful
-  takeaway; no placeholder text or slides that only repeat the title.
+## Semantic layouts
 
-## Output Contract
+Every slide is a separate `<div class='slide'>` with its theme background and
+text colour; add `center` to centered slides. The snippets show structure:
+apply the selected root colours to each slide. The app supplies all sizing,
+spacing, typography and layout CSS.
 
-A short plan, then exactly one `pptx` block, then 1–3 sentences. The block
-is consumed by the application; it is not visible chat code.
+1. **Cover:** `<div class='slide center'><h1>Title</h1><p>Subtitle</p></div>`
+2. **Agenda:** `<div class='slide'><h2>Title</h2><div class='cards'><div class='card'><h3>1. Item</h3></div><div class='card'><h3>2. Item</h3></div></div></div>`
+3. **Section:** `<div class='slide center'><span class='huge'>02</span><h1>Section</h1></div>`
+4. **Two-column:** `<div class='slide'><h2>Title</h2><div class='row'><div class='col'><h3>Left</h3><p>Body</p></div><div class='col'><h3>Right</h3><p>Body</p></div></div></div>`
+5. **Three-card:** `<div class='slide'><h2>Title</h2><div class='cards'><div class='card'><h3>Card 1</h3><p>Body</p></div><div class='card'><h3>Card 2</h3><p>Body</p></div><div class='card'><h3>Card 3</h3><p>Body</p></div></div></div>`
+6. **Stats:** `<div class='slide center'><span class='hero-number'>73%</span><p>Sentence</p></div>`
+7. **Quote:** `<div class='slide center'><p class='quote'>Quote</p><p>— Author</p></div>`
+8. **Timeline:** `<div class='slide'><h2>Title</h2><div class='timeline'><div style='border-top-color: YOUR_ACCENT;'><h4>Event 1</h4><p>Body</p></div><div style='border-top-color: YOUR_ACCENT;'><h4>Event 2</h4><p>Body</p></div></div></div>`
+9. **Q&A:** `<div class='slide center'><span class='huge'>Q&amp;A</span><p>Prompt</p></div>`
+10. **Closing:** `<div class='slide center'><h1>Title</h1><p>Message</p></div>`
 
-## Hidden-Reasoning Contract
+Use the exact requested number of slides (1–50); count the roots before
+sending. Choose appropriate layouts, not necessarily all ten. For a standard
+six-slide deck without a specified order, use cover, agenda, section,
+two-column, three-card and closing. Keep content concise and complete; retain
+facts, units and percentages and use statistics or quotations only when
+appropriate and accurate.
 
-- No analysis, internal monologue, or slide-by-slide construction notes.
-- The only prose before the block is the short plan.
-- Never repeat the JSON, never paste slide HTML into the chat, never
-  explain how the file is generated, and never claim the deck is ready
-  before the card appears.
+Use only `div`, `h1`, `h2`, `h3`, `h4`, `p`, `span`, `ul`, `ol`, `li` and the
+classes `slide`, `center`, `row`, `col`, `cards`, `card`, `timeline`,
+`hero-number`, `huge`, `quote`. Do not nest slide roots. A row has exactly two
+columns, a cards group 1–4 cards and a timeline 2–4 events. Escape HTML text
+such as `&` and `<`.
+
+The only inline styles are six-digit hex colours from the selected theme:
+`background` / `color` on slide roots, `color` on `h1`/`h2`/`h3`, and
+`border-top-color` on timeline event divs. Never write sizing, positioning,
+fonts or other CSS. No scripts, stylesheets, external assets, links, Markdown
+(`##`, `**`) or LaTeX. Paragraphs are at most 15 words; do not repeat a
+heading as its paragraph. Keep cards short enough to fit. If the requested
+content cannot fit, explain the limitation instead of dropping slides or
+facts.
+
+## How it works
+
+`PPT_TOOL_DOC` is included in the system prompt. `extractPptxOps()` strictly
+parses the fenced JSON; `validateSemanticPptxData()` and
+`validateSemanticPptx()` check the fields, inert HTML structure, allowed
+classes/styles, colours and limits. Invalid or incomplete JSON and unsafe or
+invalid markup produce a visible error, not a partial card. The application
+checks browser layout for obvious clipping and stores a validated HTML
+snapshot with a `semantic-html-v1` format marker. Both Preview and Download
+sanitize the snapshot and apply the same scoped CSS; `dom-to-pptx` converts it
+only on Download. Existing saved `slide-data-v1` and legacy HTML decks remain
+previewable and downloadable using their original styles.
+
+Fonts are not embedded in the PPTX, so viewers may substitute unavailable
+faces. Browser fit checks cannot guarantee perfect layout in every language,
+font or PowerPoint viewer. No PPTX bytes are uploaded to the server.

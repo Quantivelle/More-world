@@ -1,8 +1,10 @@
 # Download Card UI — the file card and its wiring
 
-**Purpose:** copy-paste reference so the new PPT card looks and behaves
-identically to the DOCX/PDF cards. **Scope:** `app.js` on post-removal
-`main` (+ `style.css` classes). Line numbers refer to that revision.
+**Purpose:** reference for the shared DOCX/PDF/PPTX card UI. The DOCX/PDF
+code excerpts and line numbers below are historical; `app.js` is canonical.
+PPTX generation validates semantic slide HTML from the JSON payload and
+applies app-owned styles when rendering. The resulting snapshot and older
+saved decks use the same card, preview and on-demand download paths.
 
 ---
 
@@ -217,8 +219,8 @@ if (!last || last.kind !== "document") {
 }
 ```
 
-PPT needs a `showPptxCreating()` twin (new `pptx` status kind + icon +
-step-info entries in `STATUS` / `STATUS_ICON` / `STEP_INFO`).
+PPT has its own `showPptxCreating()` skeleton and `pptx` / `pptxerror`
+status kinds. `refreshDocCard()` removes the skeleton on success or failure.
 
 ---
 
@@ -227,13 +229,13 @@ step-info entries in `STATUS` / `STATUS_ICON` / `STEP_INFO`).
 The pattern to copy — **op → build → stash `{filename, data…}` on the
 message → refresh card → lazy rebuild on Download:**
 
-| Step | DOCX | PDF | PPT must add |
+| Step | DOCX | PDF | PPTX |
 |---|---|---|---|
-| Build one op | `buildDocument(op)` L6587 | `buildPdf(op)` L6505 | `buildPptx(op)` |
-| Run all ops, stash on message | `runDocOps` L6603 → `assistant.doc = {template, filename, data, size, summary}` | `runPdfOps` L6523 → `assistant.pdf = {...}` | `runPptxOps` → `assistant.pptx = {...}` |
-| Card refresh | `refreshDocCard(assistant, live)` | same | same (+ pptx lines) |
-| Download (lazy rebuild from `data`) | `downloadDocx(saved)` L6634 via dynamic `import("./docx.js")` | `downloadPdf(saved)` L6551 via dynamic `import("./pdf.js")` | `downloadPptx(saved)` |
-| Full preview in side pane | `openDocPreview(m)` L6490 renders `docPreviewHtml` into `#apBody` | `openPdfPreview(saved)` L6566 renders `pdfPreviewHtml` | `openPptxPreview(saved)` |
+| Build one op | `buildDocument(op)` | `buildPdf(op)` | `validateSemanticPptxData`, `validateSemanticPptx`, `ensurePptxFits` |
+| Stash on message | `runDocOps` → `assistant.doc` | `runPdfOps` → `assistant.pdf` | `runPptxOps` → `assistant.pptx` HTML snapshot |
+| Card refresh | `refreshDocCard(assistant, live)` | same | same |
+| Download | `downloadDocx(saved)` | `downloadPdf(saved)` | `downloadPptx(saved)` converts the snapshot on demand |
+| Full preview in side pane | `openDocPreview(m)` | `openPdfPreview(saved)` | `openPptxPreview(m)` |
 
 `openDocPreview()` (the pane pattern both tools share):
 
@@ -255,12 +257,9 @@ function openDocPreview(m) {
 }
 ```
 
-Note: nothing is persisted — Download regenerates the blob from the
-`data` stashed on the message (the old IndexedDB deck cache was deleted
-with the legacy PPT system). If PPT blobs are expensive to rebuild, that
-trade-off needs revisiting.
-
-Sheet previews (`docPreviewHtml` L6134, `pdfPreviewHtml` L6245) render
-the data as HTML for both the compact card and the full pane; the PPT
-card needs a `pptxPreviewHtml` twin that draws slides from the deck
-data.
+No generated file blob is persisted: Word/PDF regenerate from stored data,
+and PPTX converts the stored HTML snapshot. The old IndexedDB deck cache is
+gone. `openPptxPreview()` sanitizes the snapshot and renders it directly in
+the side pane. The preview and download use the same scoped design CSS for
+new semantic decks; saved `slide-data-v1` and unmarked legacy decks keep
+their original style branch.

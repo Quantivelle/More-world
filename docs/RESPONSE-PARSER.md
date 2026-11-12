@@ -1,82 +1,44 @@
 # Response Parser — how fenced tool blocks are found and extracted
 
-**Purpose:** reference for the fenced-tool-block parsers in `app.js` —
-DOCX, PDF and PPTX. Shows the exact regexes and methods each tool uses.
-**Scope:** `app.js` with the HTML-to-PPTX pipeline live. Line numbers refer
-to that revision and drift; the function names are the stable anchor.
+**Purpose:** reference for DOCX, PDF and PPTX tool-block parsing in
+`app.js`. Function names, rather than line numbers in the older DOC/PDF
+examples below, are the stable anchors. The application source is canonical.
+
+## 1. Architecture
+
+Streaming detects labelled fences and hides machine data behind a skeleton.
+Final processing extracts **PPTX first**, then memory, task, PDF and DOC
+operations. DOC/PDF/task parsing is tolerant; PPTX uses strict `JSON.parse`
+and returns `{ops, clean, summary, error}`. Invalid or incomplete PPTX data
+is removed from `clean` but is reported to the user, never repaired into a
+presentation. Object and markup validation happen in
+`validateSemanticPptxData()` and `validateSemanticPptx()`.
+
+## 2. Fence labels and rendering
+
+`isDocFenceLang`, `isPdfFenceLang` and `isPptxFenceLang` reserve their labels;
+`md()`, `visibleDocumentText()` and `visibleDocumentPlan()` hide labelled file
+tool payloads even during streaming. `pptx`/`powerpoint` do not collide with
+the `html` artifact label. Generic JSON is treated as a deck only when it has
+clear deck markers; before those markers arrive it is indistinguishable from
+ordinary JSON, which remains visible.
+
+## 3. Streaming detection and continuations
+
+`PPTX_FENCE_RE` recognizes a labelled deck as soon as its label arrives;
+`extractPptxOps()` also recognizes clearly deck-shaped generic JSON. An
+incomplete deck remains hidden while `unfinishedWork()` asks the model to
+continue. A completed deck is removed before counting other fences, so triple
+backticks inside a JSON string are not misread as Markdown fence markers.
+When the turn ends, an incomplete block is an error unless the user stopped
+it. The final card refresh removes the skeleton on success and failure.
 
 ---
 
-## 1. Architecture in one line
+## 4. `parseOpsBody()` — the tolerant DOC/PDF/task JSON parser (`app.js` L4395)
 
-Streaming detection via `*_FENCE_RE` (cheap regex on the accumulator) →
-final extraction via `extractDocOps` / `extractPdfOps` (fence-label regex
-+ `parseOpsBody` JSON parser + `isDocOpPayload` shape guard). Every
-extractor returns `{ ops, clean, summary }`:
-
-- `ops` — parsed payload objects, in order.
-- `clean` — chat-visible text with the block(s) stripped.
-- `summary` — prose found AFTER the block (becomes the card note).
-
----
-
-## 2. Fence-label helpers + render-side hiding
-
-```js
-// app.js L523-527
-const isDocFenceLang = (lang) => {
-    const l = String(lang || "").toLowerCase().trim();
-    return l === "files" || /^(?:doc|docx|docu|document|word|worddoc|worddocument)$/.test(l);
-};
-const isPdfFenceLang = (lang) => /^(?:pdf|pdf-form|pdfform)$/.test(String(lang || "").toLowerCase().trim());
-```
-
-Inside the `md()` renderer (L620–621) tool fences are never rendered —
-not even mid-stream:
-
-```js
-if (isDocFenceLang(lang)) continue;
-if (isPdfFenceLang(lang)) continue;
-```
-
-The PPTX parser has the equivalent — `isPptxFenceLang` — plus a shape
-guard, `isPptxOpPayload`. It never competes with the artifact language,
-because the deck fence label is `pptx`, not `html` (see §9).
-
----
-
-## 3. Streaming-detection regexes
-
-```js
-// app.js L6002
-const PDF_FENCE_RE = /```[ \t]*(?:pdf|pdf-form|pdfform)\b/i;
-
-// app.js L6353 — also matches a bare `document` marker line before JSON
-const DOC_FENCE_RE =
-    /(?:```[ \t]*(?:document|docx|word|doc|files)\b|(?:^|\n)[ \t]*(?:document|docx|word|doc|files)[ \t]*(?:\r?\n[ \t]*)?(?=[{\[]))/i;
-```
-
-Used in the stream `paintFrame` (L1963–1980) to flip into "document turn"
-mode (hide JSON, show plan + skeleton card):
-
-```js
-const detected = DOC_FENCE_RE.test(acc) || extractDocOps(acc).ops.length > 0 ||
-    typeof extractPdfOps === "function" && (PDF_FENCE_RE.test(acc) || extractPdfOps(acc).ops.length > 0);
-docTurn = detected;
-...
-const pdfParsed = typeof extractPdfOps === "function" ? extractPdfOps(acc).ops : [];
-const parsed = extractDocOps(acc).ops;
-const fallbackPlan = parsed.length ? deriveDocumentPlan(parsed[0]) : "";
-...
-if (pdfDetected) showPdfCreating(assistant, live, chat);
-else showDocCreating(assistant, live, chat);
-```
-
----
-
-## 4. `parseOpsBody()` — the shared JSON parser (`app.js` L4395)
-
-Tolerant by design: strict parse → repaired parse → truncated-JSON
+**PPTX does not use this parser.** For the other tools it is tolerant by
+design: strict parse → repaired parse → truncated-JSON
 salvage → one-op-per-line → fragment-in-prose. Accepts a single object
 or an array of objects.
 
@@ -346,100 +308,47 @@ function extractDocOps(text) {
 
 ---
 
-## 8. The call chain (where extraction runs)
+## 8. Final extraction order
 
-Final extraction in `stream()`'s `finally` (`app.js` L2399–2405),
-chained so each stage strips from the previous stage's `clean`:
+In `stream()`'s final processing, `extractPptxOps(acc)` runs first. Its
+`clean` goes to `extractOps` → `extractTaskOps` → `extractPdfOps` →
+`extractDocOps`. This order prevents the tolerant parsers from interpreting
+fields or prose inside slide HTML as a different tool call. The resulting
+`clean` becomes the visible answer. Builders run on their own parsed ops.
 
-```js
-const { memory: memOps, clean: afterMem } = extractOps(acc);
-const { ops: taskOps, clean: stripped } = extractTaskOps(afterMem);
-const { ops: pdfOps, clean: afterPdf, summary: pdfSummary } = typeof extractPdfOps === "function"
-    ? extractPdfOps(stripped)
-    : { ops: [], clean: stripped, summary: "" };
-const { ops: docOps, clean: afterDoc, summary: documentSummary } = extractDocOps(afterPdf);
-let clean = afterDoc;
-```
+PPTX parse errors or thrown validation/layout errors set `assistant.error`
+and `retryable`, record `pptxerror`, replace any success prose with an error,
+and leave no PPTX card. The final status cannot become `done`; the skeleton
+is removed. A user-stopped incomplete turn stays stopped. Network failures
+also remove pending deck data before rendering plain error text.
 
-then the builders (L2456–2467):
+`keepFileToolBlocks()` preserves labelled file fences across tool rounds;
+`visibleDocumentText()` strips deck data first for clipboard, speech, export
+and model history; `visibleDocumentPlan()` hides it while streaming.
 
-```js
-let builtDoc = null;
-if (docOps.length) {
-    showDocCreating(assistant, null, chat);
-    builtDoc = await runDocOps(docOps, chat, assistant, documentSummary);
-}
-let builtPdf = null;
-if (pdfOps.length) {
-    if (typeof showPdfCreating === "function") showPdfCreating(assistant, null, chat);
-    builtPdf = await runPdfOps(pdfOps, chat, assistant, pdfSummary);
-}
-```
+## 9. Strict PPTX parsing and compatibility
 
-Same strip-everywhere rule the HTML extractor must join:
-`keepFileToolBlocks()` (L585, preserves file fences across tool rounds),
-`visibleDocumentText()` (L4477, strips tool blocks before
-clipboard/speech/export), `visibleDocumentPlan()` (L6356, hides the
-block while streaming but keeps the plan).
+`extractPptxOps()` scans complete fences and uses `JSON.parse` on the entire
+payload. It rejects malformed JSON, missing closing fences, oversized bodies
+and multiple deck blocks. It deliberately does not use `parseOpsBody()`,
+`repairJson()` or `closeTruncatedJson()`. `findPptxFenceClose()` does not
+interpret backticks inside a JSON string as closing fences and recognizes a
+standalone closing fence even after an unterminated string.
 
----
+A `json`, `json5`, `javascript`, `js` or unlabeled fence is claimed only when
+`looksLikeSlideDeck()` / `looksLikeSlideDeckText()` find deck markers;
+claimed generic blocks are still strict JSON. A normal HTML artifact or
+unrelated JSON stays untouched. The supported new payload has exactly
+`{filename, html}`; the ten semantic layouts, allowed classes and theme
+colours are in `PPT_TOOL_DOC` and the skill.
 
-## 9. The ```html collision — how it was solved
-
-The original plan was to reuse the ```html fence for decks, which would
-have collided head-on with the artifact renderer: every ```html block
-becomes an interactive artifact in the chat. A deck emitted that way would
-have been swallowed as an artifact (or vice versa), and the "prose, not a
-tool call" rule from §7 would have had no way to tell them apart.
-
-**The label was changed instead.** Decks use `pptx` (or `powerpoint`),
-which no other tool claims:
-
-```js
-const isPptxFenceLang = (lang) => /^(?:pptx|powerpoint)$/.test(String(lang || "").toLowerCase().trim());
-```
-
-Consequences, all shipped:
-
-- **No artifact conflict.** ```html keeps meaning "artifact", untouched by
-  the deck path. `md()` skips `pptx` the same way it skips `doc`/`pdf`:
-
-  ```js
-  if (isPptxFenceLang(lang)) continue;
-  ```
-
-- **A shape guard still exists**, because a shape guard is cheap and the
-  cost of being wrong is a garbage card. `isPptxOpPayload` accepts only a
-  payload carrying real slide HTML:
-
-  ```js
-  const isPptxOpPayload = (o) =>
-    !!o && typeof o === "object" && typeof o.html === "string" && o.html.trim().length > 0;
-  ```
-
-  Anything else — prose in a ```pptx block, a payload with no `html` — is
-  left alone with `return m`, exactly like `extractDocOps`.
-
-- **A second, narrower guard exists for the wrong-label fallback.** Models
-  sometimes emit the payload under ```json. `extractPptxOps` recovers that,
-  but only when the payload *looks like a deck*:
-
-  ```js
-  const looksLikeSlideDeck = (o) =>
-    /\.pptx$/i.test(String(o.filename || "").trim()) ||
-    /class\s*=\s*["']slide["']/i.test(String(o.html || "")) ||
-    /width:\s*960px/i.test(String(o.html || ""));
-  ```
-
-  This is what keeps an ordinary ```json block that merely happens to carry
-  an `"html"` key from being converted into a presentation. The fallback
-  also runs only when the specific pass found nothing (`if (!out.length)`).
-
-- **Order in the `finally` chain** is `pdf → doc → pptx`, each stage
-  stripping from the previous stage's `clean`, so `pptx` is the last
-  extractor and its `clean` is the visible text. Artifact scanning is
-  unaffected because it only ever looks at ```html.
-
-The regression suite pins all of this: `test-pptx-pipeline.cjs` asserts
-that an html artifact is not a deck, that unrelated chat JSON survives,
-and that a mislabelled deck is still recovered (`npm run test:pptx`).
+`validateSemanticPptx()` parses the markup in an inert template, rejects
+unsupported elements, attributes, classes and CSS, and stores a validated
+snapshot with the `semantic-html-v1` marker. Existing `slide-data-v1` and
+unmarked HTML snapshots are not parsed as new model output: preview and
+download continue to support them with their original CSS. Both paths
+sanitize before DOM insertion. During state loading, a raw PPTX block from
+an interrupted reply is kept intact but removed from the input to tolerant
+Word/PDF recovery; it is not automatically built. `npm run test:pptx` covers
+strict parsing, validation errors, mixed file blocks, legacy snapshots and
+export wiring.
