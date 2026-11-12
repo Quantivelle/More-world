@@ -244,6 +244,7 @@ const loadPptxExporter = async () => {
 };
 const stripThemeVars = (html) => html;
 const sanitizeSlideHtml = () => ({ style: {}, querySelectorAll: () => [{}], getBoundingClientRect: () => events.push("layout") });
+const applyPptxStyles = (container) => { events.push("styles"); return container; };
 const setStatusFor = (chat, kind, message) => events.push("status:" + kind + ":" + message), activeChat = () => null;
 const toast = (message) => events.push("toast:" + message);
 const performance = { now: () => 0 }, URL = { createObjectURL: () => "blob:test", revokeObjectURL: () => {} };
@@ -256,6 +257,7 @@ return { downloadPptx, isBusy: () => pptxBusy };
   const resumeYield = () => { const resume = yields.shift(); if (resume) resume(); };
   const pendingDownload = runDownload({ filename: "font-test.pptx", html: "<div>test</div>" });
   await Promise.resolve();
+  check("trusted styles are injected before the off-screen slides are attached", events.includes("styles") && events.indexOf("styles") < events.indexOf("append"));
   check("off-screen slides are laid out before waiting for fonts", events.includes("append") && events.includes("layout"));
   check("conversion waits for the slide fonts", !events.includes("export"));
   finishFonts();
@@ -334,15 +336,10 @@ return { downloadPptx, isBusy: () => pptxBusy };
   check("the tool doc demands JSON with filename + html", /"filename": "my-deck\.pptx"/.test(docSrc) && /"html":/.test(docSrc));
   const layoutNames = docSrc.match(/^\d{1,2}\. (?:COVER|AGENDA|SECTION DIVIDER|TWO-COLUMN|THREE-CARD|STATS\/HERO|QUOTE|TIMELINE|Q&A|CLOSING):/gm) || [];
   check("the tool doc ships all 10 master layouts", layoutNames.length === 10, layoutNames.length + " layouts");
-  /* the six professional palettes, each with five colours */
-  const themeBlocks = docSrc.match(/^THEME \d - .+$/gm) || [];
-  const themeRows = docSrc.match(/^ {2}background #[0-9A-F]{6} \| text #[0-9A-F]{6} \| secondary #[0-9A-F]{6} \| accent #[0-9A-F]{6} \| support #[0-9A-F]{6}$/gm) || [];
-  check("the AI chooses from the professional matrix", /=== THE THEME MATRIX ===/.test(docSrc) && /Choose ONE theme/.test(docSrc) && /EVERY slide/.test(docSrc) && themeBlocks.length === 6, themeBlocks.length + " themes");
-  check("every theme carries five colours", themeRows.length === 6, themeRows.length + " colour rows");
-  check("the old palettes are gone", !/THEME .*(?:Ocean|Crimson|Minimal|Pastel|Slate)\b/.test(docSrc) && !/#0EA5E9|#EF4444|#6366F1|#EC4899|#10B981/.test(docSrc));
-  check("the example is written with real hex codes", /background: #111827; color: #F9FAFB/.test(docSrc) && /color: #3B82F6/.test(docSrc) && /color: #9CA3AF/.test(docSrc));
-  check("the prompt mentions no CSS variables at all", !/var\(--/.test(docSrc) && !/CSS variables/.test(docSrc));
-  check("the example still carries real hex codes", /background: #111827; color: #F9FAFB/.test(docSrc));
+  const themeRows = docSrc.match(/^- [A-Za-z]+: #[0-9A-F]{6} \/ #[0-9A-F]{6} \/ #[0-9A-F]{6}$/gm) || [];
+  check("the content-first prompt offers ten colour themes", /=== THE THEME MATRIX ===/.test(docSrc) && /Choose ONE theme/.test(docSrc) && themeRows.length === 10, themeRows.length + " themes");
+  check("the example uses real theme colours", /background: #111827; color: #F9FAFB/.test(docSrc) && /color: #3B82F6/.test(docSrc));
+  check("the prompt asks for hex values instead of CSS variables", /Use the hex values, not CSS variables/.test(docSrc));
   /* the deck may not carry an outside file: an <img> or an <svg> has no
      PowerPoint shape to become, so the runtime drops them instead */
   const sanitizeBody = extract("sanitizeSlideHtml");
@@ -373,92 +370,79 @@ return { downloadPptx, isBusy: () => pptxBusy };
   check("an unquoted primary with a quoted fallback is repaired", normalizeSlideHtml("<p style='font-family: Inter, 'Arial', sans-serif;' title='keep'>x</p>") === "<p style='font-family: Inter, Arial, sans-serif;' title='keep'>x</p>");
   check("a double-quoted primary with a quoted fallback is repaired", normalizeSlideHtml(`<p style='font-family: "Inter", 'Arial', sans-serif;' title='keep'>x</p>`) === `<p style='font-family: "Inter", Arial, sans-serif;' title='keep'>x</p>`);
   check("a fallback at the end of a style is repaired", normalizeSlideHtml("<p style='font-family: 'Inter', 'Arial'' class='copy'>x</p>") === "<p style='font-family: Inter, Arial' class='copy'>x</p>");
-  const rulesBlock = docSrc.slice(docSrc.indexOf("=== STRICT HTML RULES ==="));
+  const rulesBlock = docSrc.slice(docSrc.indexOf("=== STRICT CONTENT RULES ==="));
   const ruleCount = (rulesBlock.match(/^\d\. /gm) || []).length;
-  check("the rules block is the strict seven", ruleCount === 7, ruleCount + " rules");
-  check("LaTeX is banned in the copy", /NO LATEX/.test(docSrc) && /Use % instead of/.test(docSrc));
-  check("mashed sentences are banned", /NO CONCATENATION/.test(docSrc) && /Each bullet point MUST be wrapped in its own <p> or <div>/.test(docSrc));
-  check("walls of text are banned", /NO WALLS OF TEXT/.test(docSrc) && /Max 15 words per paragraph/.test(docSrc) && /split it into another slide/.test(docSrc));
+  check("the content rules block has seven rules", ruleCount === 7, ruleCount + " rules");
+  check("Markdown is banned from slide text", /NO MARKDOWN/.test(docSrc) && /Never write ##, \*\*/.test(docSrc));
+  check("LaTeX is banned from slide text", /NO LATEX/.test(docSrc) && /Use % instead of/.test(docSrc));
+  check("headings and sentences must not be concatenated", /NO CONCATENATION/.test(docSrc) && /Each bullet point MUST be wrapped in its own <p> or <div>/.test(docSrc));
+  check("walls of text are banned", /NO WALLS OF TEXT/.test(docSrc) && /Max 15 words per paragraph/.test(docSrc));
+  check("fixed slide counts are preserved when shortening content", /Edit for brevity when the slide count is fixed/.test(docSrc) && /Match the requested slide count/.test(docSrc));
   check("repeating a heading inside its paragraph is banned", /NO DUPLICATE HEADINGS/.test(docSrc) && /Never write <h3>Title<\/h3><p>Title description<\/p>/.test(docSrc));
-  check("every slide must keep its margin and hide its overflow", /padding: 60px; overflow: hidden;/.test(docSrc));
-  check("a timeline is a set of cards, not one paragraph", /DO NOT dump all timeline text into one paragraph/.test(docSrc));
-  check("slide titles are not h1", /Do NOT use <h1> for slide titles \(use <h2>\)/.test(docSrc));
-  check("cover, divider and closing are allowed to use h1", /except the cover, section divider and closing, which use <h1>/.test(docSrc));
-  check("the plan must name the theme it chose", /MUST explicitly state the Theme you chose/.test(docSrc));
+  check("the prompt requires cover title and subtitle", /COVER:.*meaningful h1 title AND a p subtitle, not just a year/.test(docSrc));
+  check("two-column layout keeps its title above two separate cards", /TWO-COLUMN:.*h2 above a flex row.*exactly two child divs.*h3 and a p/.test(docSrc));
+  check("timeline events are separate cards", /TIMELINE:.*3 or 4 separate card divs.*h4 and p.*never put all events in one paragraph/.test(docSrc));
+  check("statistics retain their units", /complete unit \(for example 73%\)/.test(docSrc) && /preserve units and percent signs/.test(docSrc));
+  check("slide titles use h2 with the specified exceptions", /Use <h2> for slide titles except the cover, section divider and closing, which use <h1>/.test(docSrc));
+  check("the plan must name the chosen theme", /Theme: <name>/.test(docSrc));
+  check("the model is not tasked with typography styling", /Typography is supplied by the app/.test(docSrc) && !/font-family:|font-weight:|letter-spacing:|line-height:/.test(docSrc));
 
-  /* ---------- 7b. the design system: Montserrat, Inter, six palettes ---------- */
-  console.log("\nthe design system (fonts + palettes)");
-  check("the prompt pins Montserrat and Inter with an Arial fallback", /You MUST use 'Montserrat' for all headings and 'Inter' for all body text, with 'Arial' as the fallback\. Do not use any other font\./.test(docSrc));
-  check("the old font list is gone", !/Arial, Calibri, Georgia, Trebuchet MS, Verdana, Courier New/.test(docSrc) && !/font-family: Arial/.test(docSrc));
-  check("the headings carry the Montserrat spec", /Every heading \(h1, h2, h3, h4\) must carry: font-family: 'Montserrat', 'Arial', sans-serif; font-weight: bold; letter-spacing: -0\.02em; line-height: 1\.15;/.test(docSrc));
-  check("the body carries the Inter spec", /Every paragraph and body element must carry: font-family: 'Inter', 'Arial', sans-serif; font-weight: normal; letter-spacing: 0; line-height: 1\.45;/.test(docSrc));
-  /* Evaluate the actual template literal: the example must be valid JSON,
-     and its nested font quotes must not terminate its style attributes. */
+  /* Evaluate the real prompt and both examples, not just the source text. */
   const runtimeDoc = new Function(docSrc + "`;\nreturn PPT_TOOL_DOC;")();
-  const typographyRule = "7. TYPOGRAPHY: Headings must be `font-family: 'Montserrat', 'Arial', sans-serif; font-weight: bold; letter-spacing: -0.02em; line-height: 1.15;`. Body must be `font-family: 'Inter', 'Arial', sans-serif; font-weight: normal; line-height: 1.45;`.";
-  check("the typography rule matches the requested specification", runtimeDoc.includes(typographyRule));
-  check("every named prompt font-family includes the Arial fallback", !/font-family: '(?:Montserrat|Inter)', sans-serif;/.test(runtimeDoc));
-  check("the prompt requests no numeric font weights", !/(?:font-weight\s*:\s*|\bweight\s+)\d+/i.test(runtimeDoc));
   const exampleText = (runtimeDoc.match(/```pptx\n([\s\S]*?)\n```/) || [])[1];
   let example = {};
   try { example = JSON.parse(exampleText); } catch (_) {}
-  check("the example is valid JSON containing HTML", example.filename === "my-deck.pptx" && typeof example.html === "string");
-  check("the example slide uses Inter with the Arial fallback", /<div class="slide" style="[^"]*font-family: 'Inter', 'Arial', sans-serif;/.test(example.html || ""));
-  check("the example head uses bold Montserrat with Arial fallback", /<h1 style="font-family: 'Montserrat', 'Arial', sans-serif; font-size: 56px; font-weight: bold; letter-spacing: -0\.02em; line-height: 1\.15;/.test(example.html || ""));
-  check("the example body uses normal Inter with Arial fallback", /<p style="font-family: 'Inter', 'Arial', sans-serif; font-size: 24px; font-weight: normal; letter-spacing: 0; line-height: 1\.45;/.test(example.html || ""));
-  check("the example style quotes are valid HTML", /<div class="slide" style="[^"]+"/.test(example.html || "") && normalizeSlideHtml(example.html) === example.html);
-  check("the prompt explains how to quote styles safely", /Use double-quoted style attributes, escaped inside JSON/.test(docSrc));
-  /* The server appends this skill to the live system prompt, so it must not
-     contradict the app's typography or teach malformed fallback stacks. */
+  check("the prompt example is valid JSON with a title and subtitle", example.filename === "my-deck.pptx" && /<h1\b[^>]*>Deck Title<\/h1><p>Subtitle here<\/p>/.test(example.html || ""));
+  check("the prompt example leaves typography to the app", !/font-family|font-weight|line-height|letter-spacing/.test(example.html || ""));
+  check("the runtime LaTeX example retains single backslashes", runtimeDoc.includes("\\( \\% \\)"));
   const pptSkill = fs.readFileSync(path.join(__dirname, ".github", "skills", "pptx-generation", "SKILL.md"), "utf8");
-  check("the workspace skill uses the same Arial fallback stacks", pptSkill.includes("font-family: 'Montserrat', 'Arial', sans-serif;") && pptSkill.includes("font-family: 'Inter', 'Arial', sans-serif;"));
-  check("the workspace skill no longer demands system fonts only", !/system fonts only|no web fonts|font-family:\s*system-ui/i.test(pptSkill));
   let skillExample = {};
   try { skillExample = JSON.parse((pptSkill.match(/```pptx\n([\s\S]*?)\n```/) || [])[1]); } catch (_) {}
-  check("the workspace skill example is valid JSON with safe font stacks", typeof skillExample.html === "string" && skillExample.html.includes("font-family: 'Montserrat', 'Arial', sans-serif;") && skillExample.html.includes("font-family: 'Inter', 'Arial', sans-serif;") && normalizeSlideHtml(skillExample.html) === skillExample.html);
-  check("the workspace skill does not promise embedded fonts", /Fonts are not\s+embedded in the PPTX/.test(pptSkill));
-  /* The layouts keep their sizes and colours using only bold or normal. */
-  check("the cover is 56px bold and 24px normal", /1\. COVER:.*h1 56px \/ weight bold \/ accent\. p 24px \/ weight normal \/ secondary\./.test(docSrc));
-  check("the agenda has bold headings and numbers, normal text", /2\. AGENDA:.*h2 40px \/ weight bold \/ accent\..*number 32px \/ weight bold \/ accent, text 22px \/ weight normal \/ text\./.test(docSrc));
-  check("the section divider is 96px bold", /3\. SECTION DIVIDER:.*Number 96px \/ weight bold \/ accent\. h1 48px \/ weight bold \/ text\./.test(docSrc));
-  check("the two-column headings are bold and body is normal", /4\. TWO-COLUMN:.*h2 40px \/ weight bold \/ accent.*gap: 40px.*h3 28px \/ weight bold \/ accent and a p 18px \/ weight normal \/ secondary/.test(docSrc));
-  check("the two-column title sits above a row of cards", /4\. TWO-COLUMN: outer slide flex-direction: column.*h2 40px.*above the columns.*inner flex-direction: row; gap: 40px/.test(docSrc));
-  check("the three-card layout keeps its spacing and weights", /5\. THREE-CARD:.*gap: 16px.*h2 40px \/ weight bold \/ accent.*padding: 24px, border-radius: 12px.*h3 24px \/ weight bold \/ accent and a p 18px \/ weight normal \/ secondary/.test(docSrc));
-  check("the hero number is 96px bold", /6\. STATS\/HERO:.*number 96px \/ weight bold \/ accent\. One p 24px \/ weight normal \/ secondary below\./.test(docSrc));
-  check("the quote is 32px italic and normal", /7\. QUOTE:.*Italicized p 32px \/ weight normal \/ text\. Author p 20px \/ weight normal \/ accent below\./.test(docSrc));
-  check("the timeline cards keep their padding, border and weights", /8\. TIMELINE:.*padding: 20px and a top border: 4px solid <accent>\..*h4 20px \/ weight bold \/ accent \+ p 16px \/ weight normal \/ secondary/.test(docSrc));
-  check("the Q&A mark is 72px bold", /9\. Q&A:.*"Q&A" 72px \/ weight bold \/ accent\. p 24px \/ weight normal \/ secondary\./.test(docSrc));
-  check("the closing is 48px bold", /10\. CLOSING:.*h1 48px \/ weight bold \/ accent\. p 24px \/ weight normal \/ secondary\./.test(docSrc));
+  check("the server-loaded skill example is valid content-first JSON", typeof skillExample.html === "string" && !/font-family|font-weight/.test(skillExample.html) && /<h1\b/.test(skillExample.html) && /<p>/.test(skillExample.html));
+  check("the server-loaded skill delegates typography to the app", /app supplies typography/i.test(pptSkill) && !/font-family:|font-weight:/.test(pptSkill));
+  check("the skill preserves distinct timeline cards and units", /separate card divs/.test(pptSkill) && /preserve their units/.test(pptSkill));
+  check("the skill does not promise embedded fonts", /Fonts are not embedded\s+in the PPTX/.test(pptSkill));
 
-  /* The page can load webfonts for preview, but exports must not embed them. */
+  /* The actual injector adds a trusted stylesheet after model HTML is
+     sanitized, scoped to its wrapper and reused by preview and export. */
+  console.log("\nthe runtime design system");
+  const injector = extract("applyPptxStyles");
+  const fakeStyleDoc = { createElement(tag) { return { tagName: tag.toUpperCase(), textContent: "" }; } };
+  const addStyles = new Function("document", injector + "\nreturn applyPptxStyles;")(fakeStyleDoc);
+  const firstChild = {};
+  const scope = { firstChild, classList: { names: [], add(name) { this.names.push(name); } }, insertBefore(node, before) { this.injected = node; this.before = before; } };
+  check("the style injector returns its original container", addStyles(scope) === scope);
+  check("the stylesheet is trusted and added before slide content", scope.injected.tagName === "STYLE" && scope.before === firstChild);
+  check("the wrapper is scoped to PPTX rendering", scope.classList.names.includes("pptx-render-scope"));
+  const css = scope.injected.textContent;
+  check("headings use bold Montserrat with Arial fallback", /font-family: 'Montserrat', 'Arial', sans-serif !important/.test(css) && /font-weight: bold !important/.test(css));
+  check("body text uses Inter with Arial fallback", /font-family: 'Inter', 'Arial', sans-serif !important/.test(css) && /font-weight: normal !important/.test(css));
+  check("headings have the requested spacing and line height", /letter-spacing: -0\.02em !important/.test(css) && /line-height: 1\.15 !important/.test(css) && /margin: 0 0 16px 0 !important/.test(css));
+  check("body text has the requested line height and zero margins", /line-height: 1\.45 !important/.test(css) && /\.slide p, [^\n]*\.slide li \{ margin: 0 !important; \}/.test(css));
+  check("structural div margins remain overridable", /\.slide div \{ margin: 0; \}/.test(css) && !/\.slide div \{ margin: 0 !important/.test(css));
+  check("default title sizes and number styles are supplied by the app", /\.slide h1 \{ font-size: 56px; \}/.test(css) && /\.slide h2 \{ font-size: 40px; \}/.test(css) && /\.slide \.pptx-number \{[\s\S]*?font-size: 72px;/.test(css));
+  check("slide overflow is clipped within the scoped stylesheet", /\.slide \{[^}]*overflow: hidden !important/s.test(css));
+  check("the default sizes do not override explicit inline sizes", !/font-size:[^;]*!important/.test(css));
+  check("the styles target only scoped slides", css.split("\n").filter((line) => line.trim().startsWith(".pptx-render-scope")).length >= 9 && !/^\s*\.slide /m.test(css));
+  check("model styles are removed before injection", /script, style, iframe/.test(sanitizeBody));
+  check("download injects styles after sanitization", /applyPptxStyles\(sanitizeSlideHtml\(stripThemeVars\(pptx\.html, pptx\.palette\)\)\)/.test(dl));
+  check("preview injects the same styles after sanitization", /sanitizeSlideHtml\(stripThemeVars\(pptx\.html, pptx\.palette\)\)/.test(pv) && /applyPptxStyles\(wrap\)/.test(pv));
+  check("the trusted style element is never a fallback slide", /\.filter\(\(el\) => el\.tagName !== "STYLE"\)/.test(dl));
+
   const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
   check("the page loads Montserrat and Inter", /fonts\.googleapis\.com\/css2\?family=Inter:wght@400;500;600;700;800&family=Montserrat:wght@400;500;600;700;800/.test(html));
-  check("the font stylesheet is cross-origin readable", /fonts\.googleapis\.com[^"]*"[^>]*crossorigin="anonymous"/.test(html) || /crossorigin="anonymous"[^>]*fonts\.googleapis\.com/.test(html));
-  check("the download disables font embedding", /autoEmbedFonts:\s*false/.test(dl), dl.match(/autoEmbedFonts:\s*\w+/)?.[0]);
-  check("font embedding is never turned on", !/autoEmbedFonts:\s*true/.test(src));
+  check("font embedding remains disabled", /autoEmbedFonts:\s*false/.test(dl) && !/autoEmbedFonts:\s*true/.test(src));
 
-  /* the app-side palette map and the prompt must never drift apart */
+  /* Match the ten new themes exactly, while retaining legacy palette names
+     for presentations saved before the prompt was simplified. */
   const promptThemes = {};
-  const themeRe = /THEME \d - ([A-Za-z ]+)\([^)]*\):\n {2}background (#[0-9A-F]{6}) \| text (#[0-9A-F]{6}) \| secondary (#[0-9A-F]{6}) \| accent (#[0-9A-F]{6}) \| support (#[0-9A-F]{6})/g;
+  const themeRe = /^- ([A-Za-z]+): (#[0-9A-F]{6}) \/ (#[0-9A-F]{6}) \/ (#[0-9A-F]{6})$/gm;
   let tm;
-  while ((tm = themeRe.exec(docSrc))) {
-    promptThemes[tm[1].trim().toLowerCase()] = { bg: tm[2], text: tm[3], secondary: tm[4], accent: tm[5], support: tm[6] };
-  }
-  check("the matrix parses into six named themes", Object.keys(promptThemes).length === 6, Object.keys(promptThemes).join(", "));
-  const appThemes = {};
-  for (const key of Object.keys(THEME_MAP)) appThemes[THEME_MAP[key].name.toLowerCase()] = THEME_MAP[key];
-  check("the app knows every theme the prompt offers", Object.keys(promptThemes).every((n) => appThemes[n]), Object.keys(promptThemes).filter((n) => !appThemes[n]).join(", "));
-  check("the app has no theme the prompt does not offer", Object.keys(appThemes).every((n) => promptThemes[n]), Object.keys(appThemes).filter((n) => !promptThemes[n]).join(", "));
-  const drift = Object.keys(promptThemes).filter(
-    (n) =>
-      appThemes[n] &&
-      (appThemes[n].bg !== promptThemes[n].bg ||
-        appThemes[n].text !== promptThemes[n].text ||
-        appThemes[n].secondary !== promptThemes[n].secondary ||
-        appThemes[n].accent !== promptThemes[n].accent ||
-        appThemes[n].support !== promptThemes[n].support)
-  );
-  check("the palettes agree on every colour", drift.length === 0, drift.join(", "));
+  while ((tm = themeRe.exec(runtimeDoc))) promptThemes[tm[1].toLowerCase()] = { bg: tm[2], text: tm[3], accent: tm[4] };
+  check("the matrix parses into ten named themes", Object.keys(promptThemes).length === 10, Object.keys(promptThemes).join(", "));
+  const drift = Object.keys(promptThemes).filter((n) => !THEME_MAP[n] || ["bg", "text", "accent"].some((k) => THEME_MAP[n][k] !== promptThemes[n][k]));
+  check("the app and prompt agree on all ten palette colours", drift.length === 0, drift.join(", "));
+  check("legacy palette names still resolve for saved decks", paletteFromSummary("Theme: Vintage Olive").bg === "#EDE6D1" && paletteFromSummary("Theme: Academic Neutral").bg === "#F4EAE4");
 
   /* ---------- 8. the streaming guard ----------
      The deck is written token by token, so its JSON never parses until the
