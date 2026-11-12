@@ -275,26 +275,35 @@
               msgs: chat.msgs.map((message) => {
                 if (!message || message.role !== "assistant" || typeof message.content !== "string") return message;
                 const storedContent = message.content;
-                const pdf = typeof extractPdfOps === "function" ? extractPdfOps(storedContent) : { ops: [], clean: storedContent };
+                // A reply may have been saved while a deck was still streaming.
+                // Do not let the tolerant DOC/PDF recovery parsers interpret
+                // anything inside that payload as a different file operation.
+                const deck = typeof extractPptxOps === "function"
+                  ? extractPptxOps(storedContent) : { ops: [], clean: storedContent, error: "" };
+                const hasDeckPayload = deck.ops.length > 0 || !!deck.error;
+                const fileContent = hasDeckPayload ? deck.clean : storedContent;
+                const pdf = typeof extractPdfOps === "function" ? extractPdfOps(fileContent) : { ops: [], clean: fileContent };
                 if (pdf.ops.length) {
                   const op = pdf.ops[0];
                   const data = op.data && typeof op.data === "object" ? op.data : {};
                   const filename = String(op.filename || "filled.pdf").trim().replace(/[\\/:*?"<>|]+/g, "-");
                   return {
                     ...message,
-                    content: String(pdf.clean || "").trim(),
+                    // Keep an unprocessed deck payload intact in storage. It is
+                    // hidden in chat and is not auto-built after interruption.
+                    content: hasDeckPayload ? storedContent : String(pdf.clean || "").trim(),
                     pdf: { filename: /\.pdf$/i.test(filename) ? filename : filename + ".pdf", template: String(op.template || "form"), data, size: 0, summary: "" },
                   };
                 }
-                const extracted = typeof extractDocOps === "function" ? extractDocOps(storedContent) : { ops: [], clean: storedContent };
-                if (!extracted.ops.length) return { ...message, content: extracted.clean };
+                const extracted = typeof extractDocOps === "function" ? extractDocOps(fileContent) : { ops: [], clean: fileContent };
+                if (!extracted.ops.length) return { ...message, content: hasDeckPayload ? storedContent : extracted.clean };
                 const op = extracted.ops[0];
                 const data = op.data && typeof op.data === "object" ? op.data : op;
                 const filename = typeof safeDocxName === "function" ? safeDocxName(op.filename, op.template || "document") : String(op.filename || "document.docx");
                 const template = typeof docTemplateKey === "function" ? docTemplateKey(op.template || op.kind || "document") : String(op.template || op.kind || "document");
                 return {
                   ...message,
-                  content: typeof condenseDocumentPlan === "function"
+                  content: hasDeckPayload ? storedContent : typeof condenseDocumentPlan === "function"
                     ? condenseDocumentPlan(extracted.clean) || (typeof deriveDocumentPlan === "function" ? deriveDocumentPlan(op) : "")
                     : extracted.clean,
                   doc: {
@@ -525,7 +534,7 @@
     return l === "files" || /^(?:doc|docx|docu|document|word|worddoc|worddocument)$/.test(l);
   };
   const isPdfFenceLang = (lang) => /^(?:pdf|pdf-form|pdfform)$/.test(String(lang || "").toLowerCase().trim());
-  /* the HTML-to-PPTX tool block — JSON payload, machine data, never rendered */
+  /* the PPTX tool block — JSON slide data, never rendered in chat */
   const isPptxFenceLang = (lang) => /^(?:pptx|powerpoint)$/.test(String(lang || "").toLowerCase().trim());
   /* the task tool block — tool data, never rendered */
   const isTaskToolFenceLang = (lang) => /^(?:task|tasks|reminder|reminders|todo|todos|remind)$/.test(String(lang || "").toLowerCase().trim());
@@ -876,8 +885,8 @@
     pptx: {
       info: "The slide deck is being prepared on this device.",
       lines: [
-        "Wrote every slide as HTML and CSS — a 960x540 page per slide — and kept the payload out of the chat.",
-        "Recorded the filename and the slide markup from the tool call.",
+        "Checks the slide data and keeps the payload out of the chat.",
+        "Uses app-owned templates and a theme to lay out each 960x540 slide.",
         "The card under the answer carries the Preview and the Download buttons.",
         "The .pptx itself is converted on demand, in your browser, when you ask for it.",
       ],
@@ -1371,14 +1380,20 @@
     return chat.msgs.find((x) => x.id === id) || null;
   };
 
-  /* status follows the chat you are looking at */
-  function setStatusFor(chat, key, meta) {
+  /* Status follows the current turn. Async file builds can finish after a
+     later turn starts, so an explicit message must never update that turn. */
+  function setStatusFor(chat, key, meta, message) {
     if (!chat) return;
-    const rec = liveStreams.get(chat.id) || {};
+    const active = liveStreams.get(chat.id);
+    if (message && (!active || active.msgId !== message.id)) {
+      logStep(message, key, (STATUS[key] || {}).text, meta);
+      return;
+    }
+    const rec = active || {};
     rec.status = key;
     rec.meta = meta || "";
     liveStreams.set(chat.id, rec);
-    const m = chat.msgs.find((x) => x.id === rec.msgId) || currentStatusMsg();
+    const m = message || chat.msgs.find((x) => x.id === rec.msgId) || currentStatusMsg();
     logStep(m, key, (STATUS[key] || {}).text, meta);
   }
   function syncStatus() {
@@ -1681,7 +1696,7 @@
     parts.push(documentToolDoc());
     // the assistant can hand back a filled PDF form
     parts.push(pdfToolDoc());
-    // the assistant can hand back a real PowerPoint file via HTML
+    // the assistant can hand back a real PowerPoint file from slide data
     parts.push(PPT_TOOL_DOC);
     // only when this turn's message really asks for a file
     const docNote = documentRequestNote(chat);
@@ -1896,8 +1911,12 @@ Never explain. Output only the JSON.`;
   function unfinishedWork(text) {
     const s = String(text || "");
     if (!s.trim()) return "";
-    /* an odd number of fences means a block was opened and never closed */
-    const fences = (s.match(/```/g) || []).length;
+    /* Triple backticks inside a JSON string are text, not a fence. Strip a
+       completed deck before counting other fences, but continue a genuinely
+       unclosed presentation block instead of trying to build it. */
+    const deck = typeof extractPptxOps === "function" ? extractPptxOps(s) : { clean: s, error: "" };
+    if (/^The presentation block is incomplete/.test(deck.error || "")) return "a code or file block was left open";
+    const fences = (deck.clean.match(/```/g) || []).length;
     if (fences % 2 !== 0) return "a code or file block was left open";
     return "";
   }
@@ -2052,25 +2071,24 @@ Never explain. Output only the JSON.`;
         // the document is written behind the scenes: its JSON and the half
         // written block never reach the chat. A brief plan before the block
         // remains visible, while the skeleton replaces only the tool payload.
+        const pptxParsed = typeof extractPptxOps === "function" ? extractPptxOps(acc) : { ops: [], error: "" };
+        const pptxDetected = (typeof PPTX_FENCE_RE !== "undefined" && PPTX_FENCE_RE.test(acc)) ||
+          pptxParsed.ops.length > 0 || !!pptxParsed.error;
         if (!docTurn) {
-          const detected = DOC_FENCE_RE.test(acc) || extractDocOps(acc).ops.length > 0 ||
-            typeof extractPdfOps === "function" && (PDF_FENCE_RE.test(acc) || extractPdfOps(acc).ops.length > 0) ||
-            typeof extractPptxOps === "function" && (PPTX_FENCE_RE.test(acc) || extractPptxOps(acc).ops.length > 0);
+          const detected = pptxDetected || DOC_FENCE_RE.test(acc) || extractDocOps(acc).ops.length > 0 ||
+            typeof extractPdfOps === "function" && (PDF_FENCE_RE.test(acc) || extractPdfOps(acc).ops.length > 0);
           docTurn = detected;
         }
         const lb = live.querySelector(".body");
         if (docTurn) {
           const plan = condenseDocumentPlan(visibleDocumentPlan(acc));
           const pdfParsed = typeof extractPdfOps === "function" ? extractPdfOps(acc).ops : [];
-          const parsed = extractDocOps(acc).ops;
+          const parsed = pptxDetected ? [] : extractDocOps(acc).ops;
           const fallbackPlan = parsed.length
             ? deriveDocumentPlan(parsed[0])
             : "";
           const visiblePlan = plan || fallbackPlan;
           if (lb) lb.innerHTML = visiblePlan ? md(visiblePlan) : "";
-          const pptxDetected =
-            typeof extractPptxOps === "function" &&
-            ((typeof PPTX_FENCE_RE !== "undefined" && PPTX_FENCE_RE.test(acc)) || extractPptxOps(acc).ops.length > 0);
           const pdfDetected =
             (typeof PDF_FENCE_RE !== "undefined" && PDF_FENCE_RE.test(acc)) || pdfParsed.length > 0;
           if (pptxDetected) showPptxCreating(assistant, live, chat);
@@ -2128,7 +2146,8 @@ Never explain. Output only the JSON.`;
       const n = memCount();
       setStatusFor(chat, "memory", "Pulled " + n + " remembered item" + (n === 1 ? "" : "s") + " into the prompt.");
       setTimeout(() => {
-        if (!firstToken && streams.has(chat.id)) setStatusFor(chat, baseStatus);
+        const current = streams.get(chat.id);
+        if (!firstToken && current && current.ctrl === ctrl) setStatusFor(chat, baseStatus, "", assistant);
       }, 900);
     }
     /* the web search: the assistant decides by itself whether the answer
@@ -2467,11 +2486,17 @@ Never explain. Output only the JSON.`;
           e instanceof TypeError
             ? "Lost the connection to the server. Make sure server.js is running, then retry."
             : e.message || String(e);
-        const hasPendingToolPayload =
-          DOC_FENCE_RE.test(acc) ||
-          (typeof PDF_FENCE_RE !== "undefined" && PDF_FENCE_RE.test(acc)) ||
-          (typeof PPTX_FENCE_RE !== "undefined" && PPTX_FENCE_RE.test(acc));
-        if (!hasPendingToolPayload) acc += (acc ? "\n\n" : "") + `⚠︎ ${msg}`;
+        const pendingDeck = typeof extractPptxOps === "function" ? extractPptxOps(acc) : { ops: [], error: "" };
+        const hasPendingDeck = (typeof PPTX_FENCE_RE !== "undefined" && PPTX_FENCE_RE.test(acc)) ||
+          pendingDeck.ops.length > 0 || !!pendingDeck.error;
+        const hasPendingToolPayload = DOC_FENCE_RE.test(acc) ||
+          (typeof PDF_FENCE_RE !== "undefined" && PDF_FENCE_RE.test(acc)) || hasPendingDeck;
+        if (hasPendingDeck) {
+          // A failed request is rendered as plain error text, not by md().
+          // Remove the in-flight payload first so it cannot appear there.
+          const plan = condenseDocumentPlan(visibleDocumentPlan(acc));
+          acc = (plan ? plan + "\n\n" : "") + `⚠︎ ${msg}`;
+        } else if (!hasPendingToolPayload) acc += (acc ? "\n\n" : "") + `⚠︎ ${msg}`;
         assistant.retryable = true;
         toast("Request failed");
         setStatusFor(chat, "error", "The request failed: " + msg);
@@ -2491,20 +2516,27 @@ Never explain. Output only the JSON.`;
       setBusy(false, chat.id);
       syncStatus();
 
-      // the model may have emitted memory / task / file / doc tool calls
+      // The PPTX payload must be removed first: the other, more tolerant tool
+      // parsers must never repair or interpret anything inside slide data.
       let memChangedHere = false;
+      let presentationFailure = "";
+      let presentationSeen = false;
+      const stopped = ((assistant.steps || []).slice(-1)[0] || {}).kind === "stopped";
       try {
         if (!failed && acc) {
-          const { memory: memOps, clean: afterMem } = extractOps(acc);
+          const pptxResult = typeof extractPptxOps === "function"
+            ? extractPptxOps(acc)
+            : { ops: [], clean: acc, summary: "", error: "" };
+          const { ops: pptxOps, clean: afterPptx, summary: pptxSummary } = pptxResult;
+          presentationFailure = pptxResult.error || "";
+          presentationSeen = pptxOps.length > 0 || !!presentationFailure;
+          const { memory: memOps, clean: afterMem } = extractOps(afterPptx);
           const { ops: taskOps, clean: stripped } = extractTaskOps(afterMem);
           const { ops: pdfOps, clean: afterPdf, summary: pdfSummary } = typeof extractPdfOps === "function"
             ? extractPdfOps(stripped)
             : { ops: [], clean: stripped, summary: "" };
           const { ops: docOps, clean: afterDoc, summary: documentSummary } = extractDocOps(afterPdf);
-          const { ops: pptxOps, clean: afterPptx, summary: pptxSummary } = typeof extractPptxOps === "function"
-            ? extractPptxOps(afterDoc)
-            : { ops: [], clean: afterDoc, summary: "" };
-          let clean = afterPptx;
+          let clean = afterDoc;
 
           // Keep only a short plan from document turns; never expose internal
           // document-writing analysis or the payload as chat prose.
@@ -2566,17 +2598,36 @@ Never explain. Output only the JSON.`;
             if (typeof showPdfCreating === "function") showPdfCreating(assistant, null, chat);
             builtPdf = await runPdfOps(pdfOps, chat, assistant, pdfSummary);
           }
-          // the presentation: the HTML is stashed on the message, the file
-          // itself is only built when the user presses Download (step 4)
+          // Validation and template rendering happen here; conversion remains
+          // on demand when the user presses Download.
           let builtPptx = null;
-          if (pptxOps.length) {
+          if (!stopped && !presentationFailure && pptxOps.length) {
             if (typeof showPptxCreating === "function") showPptxCreating(assistant, null, chat);
-            builtPptx = await runPptxOps(pptxOps, chat, assistant, pptxSummary);
+            try {
+              builtPptx = await runPptxOps(pptxOps, chat, assistant, pptxSummary);
+            } catch (e) {
+              presentationFailure = (e && e.message) || "The slide data could not be processed.";
+            }
           }
           if (!acc && (builtDoc || builtPdf || builtPptx)) acc = "";
         }
       } catch (e) {
         console.warn("[tool-ops]", (e && e.message) || e);
+        if (presentationSeen || PPTX_FENCE_RE.test(acc)) {
+          presentationFailure = presentationFailure || "The slide data could not be processed.";
+        }
+      }
+      if (presentationFailure && !stopped) {
+        // Do not show model prose claiming a deck exists, or keep a partial
+        // card. The persistent message and step both explain the failure.
+        delete assistant.pptx;
+        failed = true;
+        assistant.error = true;
+        assistant.retryable = true;
+        const detail = String(presentationFailure).slice(0, 300);
+        acc = "The presentation could not be created: " + detail + " Please retry.";
+        setStatusFor(chat, "pptxerror", detail + " Please retry.", assistant);
+        toast("Couldn't create the presentation — " + detail);
       }
 
       if (!acc && reason && !(assistant.doc && assistant.doc.filename) && !(assistant.pdf && assistant.pdf.filename) && !(assistant.pptx && assistant.pptx.filename)) {
@@ -2595,25 +2646,28 @@ Never explain. Output only the JSON.`;
         setStatusFor(
           chat,
           "done",
-          "Answer ready — " + readyDoc.filename + " was generated. Preview it on the card below, or press Download to save it."
+          "Answer ready — " + readyDoc.filename + " was generated. Preview it on the card below, or press Download to save it.",
+          assistant
         );
       } else if (readyPdf) {
         setStatusFor(
           chat,
           "done",
-          "Answer ready — " + readyPdf.filename + " was generated. Preview it on the card below, or press Download to save it."
+          "Answer ready — " + readyPdf.filename + " was generated. Preview it on the card below, or press Download to save it.",
+          assistant
         );
       } else if (readyPptx) {
         setStatusFor(
           chat,
           "done",
-          "Answer ready — " + readyPptx.filename + " was generated. Preview it on the card below, or press Download to save it."
+          "Answer ready — " + readyPptx.filename + " was generated. Preview it on the card below, or press Download to save it.",
+          assistant
         );
         /* an answer the model never finished is never reported as complete */
-      } else if (!failed && !readyDoc && !readyPdf && !readyPptx && acc && lastKind !== "stopped" && lastKind !== "error" && lastKind !== "docerror" && lastKind !== "pdferror" && lastKind !== "truncated" && lastKind !== "docskip") {
+      } else if (!failed && !readyDoc && !readyPdf && !readyPptx && acc && lastKind !== "stopped" && lastKind !== "error" && lastKind !== "docerror" && lastKind !== "pdferror" && lastKind !== "pptxerror" && lastKind !== "truncated" && lastKind !== "docskip") {
         const chars = acc.length;
         const words = acc.trim() ? acc.trim().split(/\s+/).length : 0;
-        setStatusFor(chat, "done", "The reply is complete — " + chars + " characters, " + words + " word" + (words === 1 ? "" : "s") + ".");
+        setStatusFor(chat, "done", "The reply is complete — " + chars + " characters, " + words + " word" + (words === 1 ? "" : "s") + ".", assistant);
       }
       assistant.content = acc;
       assistant.reason = reason;
@@ -2628,8 +2682,10 @@ Never explain. Output only the JSON.`;
         // failed or interrupted build just clears the skeleton away
         refreshDocCard(assistant, liveNode);
       }
-      setBusy(false, chat.id);
-      liveStreams.delete(chat.id);
+      // A later turn may have started while an async file was being built.
+      // Do not clear its busy state or status record when this one finishes.
+      if (!streams.has(chat.id)) setBusy(false, chat.id);
+      if ((liveStreams.get(chat.id) || {}).msgId === assistant.id) liveStreams.delete(chat.id);
       const endKind = ((assistant.steps || []).slice(-1)[0] || {}).kind;
       const completedDocument = !failed && assistant.doc && assistant.doc.filename;
       if (!failed && acc && endKind !== "stopped" && !completedDocument) {
@@ -4016,115 +4072,28 @@ Guidelines:
 - Keep artifacts self-contained and working offline when possible (use CDN with fallbacks).
 - The artifact is NOT a replacement for answering — use it when the user explicitly asks for an interactive dashboard, tool, or interactive experience, or when a visual/interactive format is clearly better than text.`;
 
-  /* The model supplies content, structure and theme colours; the app owns
-     the shared typography applied to both preview and export. */
-  const PPT_TOOL_DOC = `You can generate a real, downloadable PowerPoint presentation (.pptx) for the user.
-
-Before the PPTX block, write a short 2-4 line plan stating the chosen theme as "Theme: <name>". Immediately emit exactly ONE fenced block using the label pptx.
+  /* The model supplies only slide data; the app owns the layouts and styles. */
+  const PPT_TOOL_DOC = `You can create a real, downloadable PowerPoint presentation (.pptx). Write a short 2-4 line plan including "Theme: <name>", then emit exactly ONE fenced pptx block containing only valid JSON. Example:
 
 ${"```"}pptx
-{"filename": "my-deck.pptx", "html": "<div class='slide' style='width:960px;height:540px;box-sizing:border-box;padding:60px;background:#111827;color:#F9FAFB;display:flex;flex-direction:column;justify-content:center;'><h1 style='color:#3B82F6;font-size:56px;margin:0 0 20px 0;'>Deck Title</h1><p style='font-size:24px;margin:0;'>Subtitle here</p></div>"}
+{"version":1,"filename":"my-deck.pptx","theme":"Nature","slides":[{"layout":"cover","title":"Clean Energy","subtitle":"A practical overview"},{"layout":"three-card","title":"Priorities","cards":[{"heading":"Generate","body":"Expand renewable power."},{"heading":"Store","body":"Balance supply and demand."},{"heading":"Connect","body":"Modernize the grid."}]}]}
 ${"```"}
 
-=== THE THEME MATRIX ===
-Choose ONE theme. Each row is background / text / accent / card support. Use hex values, not CSS variables.
-- Midnight: #111827 / #F9FAFB / #3B82F6 / #1F2937
-- Obsidian: #000000 / #FFFFFF / #FBBF24 / #1A1A1A
-- Ocean: #0F172A / #E2E8F0 / #0EA5E9 / #1E293B
-- Crimson: #2A0A0A / #FEF2F2 / #EF4444 / #451A1A
-- Minimal: #FFFFFF / #111827 / #6366F1 / #F3F4F6
-- Vintage: #FDF6E3 / #334155 / #D97706 / #F5E9CD
-- Pastel: #FDF2F8 / #4C0519 / #EC4899 / #FCE7F3
-- Corporate: #F3F4F6 / #111827 / #0284C7 / #E5E7EB
-- Nature: #F0FDF4 / #14532D / #16A34A / #DCFCE7
-- Slate: #1E293B / #F1F5F9 / #10B981 / #334155
+The top-level object has exactly four required fields: version (the number 1), filename (text, at most 100 characters; use .pptx), theme (one of Midnight, Obsidian, Ocean, Crimson, Minimal, Vintage, Pastel, Corporate, Nature, Slate), and slides (an array of 1-50 slide objects). Select a theme that fits the user's subject. The app supplies all colours and styles.
 
-=== THE 10 MASTER LAYOUTS (copy the structure exactly) ===
-Choose the layouts needed for the requested slide count, not all ten unless requested. Each root is a 960x540 flex-column slide with 60px padding. The colours below are Midnight examples: replace them with the selected theme, including the card support colour. Inline sizes and margins are part of the blueprint; do not omit the inner wrappers or merge elements. Escape double quotes and newlines when putting these blueprints inside the JSON html string.
+Each slide must use one of the exact lowercase layout names below and only the specified fields. All text fields are required, nonempty, single-line plain text strings. The limits are maximum characters / whitespace-separated words; characters are Unicode code points. Array sizes are enforced exactly as stated. Do not add extra keys.
+- cover: title 44/8, subtitle 90/15.
+- agenda: title 36/6, items: 1-4 text strings, each 64/10.
+- section: number 8/2 (a string such as "02"), title 40/8.
+- two-column: title 36/6, columns: exactly 2 objects with heading 30/5 and body 140/15.
+- three-card: title 36/6, cards: exactly 3 objects with heading 28/5 and body 40/8. Keep each heading and body to one short line.
+- stat: value 12/2 (a string, preserving units, e.g. "73%"), description 90/15.
+- quote: quote 140/15, author 50/8.
+- timeline: title 36/6, events: exactly 3 objects with heading 28/5 and body 100/15.
+- qa: title 16/3 (e.g. "Q&A"), prompt 90/15.
+- closing: title 40/8, message 90/15.
 
-LAYOUT 1 — COVER:
-<div class="slide" style="width:960px;height:540px;box-sizing:border-box;padding:60px;background:#111827;color:#F9FAFB;display:flex;flex-direction:column;justify-content:center;">
-  <h1 style="color:#3B82F6;font-size:56px;margin:0 0 20px 0;">{{Deck Title}}</h1>
-  <p style="font-size:24px;margin:0;">{{Subtitle}}</p>
-</div>
-
-LAYOUT 2 — AGENDA:
-<div class="slide" style="width:960px;height:540px;box-sizing:border-box;padding:60px;background:#111827;color:#F9FAFB;display:flex;flex-direction:column;justify-content:flex-start;">
-  <h2 style="color:#3B82F6;font-size:40px;margin:0 0 40px 0;">{{Agenda Title}}</h2>
-  <div style="display:flex;align-items:center;gap:20px;margin-bottom:20px;"><span style="color:#3B82F6;font-size:32px;font-weight:bold;">1</span><p style="font-size:22px;margin:0;">{{Item 1}}</p></div>
-  <div style="display:flex;align-items:center;gap:20px;margin-bottom:20px;"><span style="color:#3B82F6;font-size:32px;font-weight:bold;">2</span><p style="font-size:22px;margin:0;">{{Item 2}}</p></div>
-  <div style="display:flex;align-items:center;gap:20px;margin-bottom:20px;"><span style="color:#3B82F6;font-size:32px;font-weight:bold;">3</span><p style="font-size:22px;margin:0;">{{Item 3}}</p></div>
-  <div style="display:flex;align-items:center;gap:20px;margin-bottom:20px;"><span style="color:#3B82F6;font-size:32px;font-weight:bold;">4</span><p style="font-size:22px;margin:0;">{{Item 4}}</p></div>
-</div>
-
-LAYOUT 3 — SECTION DIVIDER:
-<div class="slide" style="width:960px;height:540px;box-sizing:border-box;padding:60px;background:#111827;color:#F9FAFB;display:flex;flex-direction:column;justify-content:center;text-align:center;align-items:center;">
-  <span style="color:#3B82F6;font-size:96px;font-weight:bold;line-height:1;">{{02}}</span>
-  <h1 style="color:#F9FAFB;font-size:48px;margin:20px 0 0 0;">{{Section Title}}</h1>
-</div>
-
-LAYOUT 4 — TWO-COLUMN:
-<div class="slide" style="width:960px;height:540px;box-sizing:border-box;padding:60px;background:#111827;color:#F9FAFB;display:flex;flex-direction:column;justify-content:flex-start;">
-  <h2 style="color:#3B82F6;font-size:40px;margin:0 0 40px 0;">{{Slide Title}}</h2>
-  <div style="display:flex;flex-direction:row;gap:40px;">
-    <div style="flex:1;"><h3 style="color:#3B82F6;font-size:28px;margin:0 0 12px 0;">{{Left Heading}}</h3><p style="font-size:18px;margin:0;line-height:1.5;">{{Left Body}}</p></div>
-    <div style="flex:1;"><h3 style="color:#3B82F6;font-size:28px;margin:0 0 12px 0;">{{Right Heading}}</h3><p style="font-size:18px;margin:0;line-height:1.5;">{{Right Body}}</p></div>
-  </div>
-</div>
-
-LAYOUT 5 — THREE-CARD:
-<div class="slide" style="width:960px;height:540px;box-sizing:border-box;padding:60px;background:#111827;color:#F9FAFB;display:flex;flex-direction:column;justify-content:flex-start;">
-  <h2 style="color:#3B82F6;font-size:40px;margin:0 0 30px 0;">{{Slide Title}}</h2>
-  <div style="display:flex;flex-direction:column;gap:16px;">
-    <div style="background:#1F2937;padding:20px;border-radius:8px;"><h3 style="color:#3B82F6;font-size:24px;margin:0 0 8px 0;">{{Card 1 Title}}</h3><p style="font-size:18px;margin:0;">{{Card 1 Body}}</p></div>
-    <div style="background:#1F2937;padding:20px;border-radius:8px;"><h3 style="color:#3B82F6;font-size:24px;margin:0 0 8px 0;">{{Card 2 Title}}</h3><p style="font-size:18px;margin:0;">{{Card 2 Body}}</p></div>
-    <div style="background:#1F2937;padding:20px;border-radius:8px;"><h3 style="color:#3B82F6;font-size:24px;margin:0 0 8px 0;">{{Card 3 Title}}</h3><p style="font-size:18px;margin:0;">{{Card 3 Body}}</p></div>
-  </div>
-</div>
-
-LAYOUT 6 — STATS/HERO:
-<div class="slide" style="width:960px;height:540px;box-sizing:border-box;padding:60px;background:#111827;color:#F9FAFB;display:flex;flex-direction:column;justify-content:center;text-align:center;align-items:center;">
-  <span style="color:#3B82F6;font-size:96px;font-weight:bold;line-height:1;">{{73%}}</span>
-  <p style="font-size:24px;margin:20px 0 0 0;max-width:700px;">{{Full sentence explaining the statistic}}</p>
-</div>
-
-LAYOUT 7 — QUOTE:
-<div class="slide" style="width:960px;height:540px;box-sizing:border-box;padding:60px;background:#111827;color:#F9FAFB;display:flex;flex-direction:column;justify-content:center;">
-  <p style="font-size:32px;font-style:italic;margin:0 0 30px 0;line-height:1.4;">"{{The quote}}"</p>
-  <p style="font-size:20px;color:#3B82F6;margin:0;">— {{Author}}</p>
-</div>
-
-LAYOUT 8 — TIMELINE:
-<div class="slide" style="width:960px;height:540px;box-sizing:border-box;padding:60px;background:#111827;color:#F9FAFB;display:flex;flex-direction:column;justify-content:flex-start;">
-  <h2 style="color:#3B82F6;font-size:40px;margin:0 0 40px 0;">{{Slide Title}}</h2>
-  <div style="display:flex;flex-direction:row;gap:20px;align-items:flex-start;">
-    <div style="flex:1;border-top:4px solid #3B82F6;padding-top:16px;"><h4 style="color:#3B82F6;font-size:20px;margin:0 0 8px 0;">{{Event 1 Title}}</h4><p style="font-size:16px;margin:0;">{{Event 1 Body}}</p></div>
-    <div style="flex:1;border-top:4px solid #3B82F6;padding-top:16px;"><h4 style="color:#3B82F6;font-size:20px;margin:0 0 8px 0;">{{Event 2 Title}}</h4><p style="font-size:16px;margin:0;">{{Event 2 Body}}</p></div>
-    <div style="flex:1;border-top:4px solid #3B82F6;padding-top:16px;"><h4 style="color:#3B82F6;font-size:20px;margin:0 0 8px 0;">{{Event 3 Title}}</h4><p style="font-size:16px;margin:0;">{{Event 3 Body}}</p></div>
-  </div>
-</div>
-
-LAYOUT 9 — Q&A:
-<div class="slide" style="width:960px;height:540px;box-sizing:border-box;padding:60px;background:#111827;color:#F9FAFB;display:flex;flex-direction:column;justify-content:center;text-align:center;align-items:center;">
-  <span style="color:#3B82F6;font-size:72px;font-weight:bold;">Q&A</span>
-  <p style="font-size:24px;margin:20px 0 0 0;">{{Prompt for the audience}}</p>
-</div>
-
-LAYOUT 10 — CLOSING:
-<div class="slide" style="width:960px;height:540px;box-sizing:border-box;padding:60px;background:#111827;color:#F9FAFB;display:flex;flex-direction:column;justify-content:center;text-align:center;align-items:center;">
-  <h1 style="color:#3B82F6;font-size:48px;margin:0 0 20px 0;">{{Closing Title}}</h1>
-  <p style="font-size:24px;margin:0;">{{Closing message}}</p>
-</div>
-
-=== STRICT RULES ===
-1. Copy the layout blueprints EXACTLY. Do not change the div structure. Use only the number of slides requested.
-2. Replace the {{curly brace}} placeholders with complete, specific content, then remove the braces. The cover needs a title and subtitle; preserve units and percent signs. Use a statistic or quote only when appropriate and accurate.
-3. Apply the chosen theme by replacing #111827 (background), #F9FAFB (text), #3B82F6 (accent), and #1F2937 (card support) with that theme's four hex colours.
-4. NEVER use Markdown (##, **) or LaTeX in slide text. Only HTML tags; no scripts, stylesheets, images, SVG, or external assets.
-5. NEVER write a paragraph longer than 15 words. Keep titles short enough to fit on one line. In THREE-CARD, keep each card heading on one line and each body to one short line of at most 8 words; 15 words can overflow this layout. If the requested count is fixed, shorten text instead of adding slides.
-6. NEVER duplicate the heading inside its paragraph or concatenate unrelated text.
-7. Inside the pptx block output ONLY valid JSON with "filename" and "html" keys. The html value is one long string containing all slides; escape double quotes, backslashes, and newlines in JSON.
-8. After the JSON block, add 1-3 sentences explaining the slides.`;
+Rules: Match the requested slide count when it fits the 1-50 limit; vary layouts and write finished, specific content. Preserve facts, units and percent signs; use quotations and statistics only when appropriate and accurate. Shorten content yourself to fit the limits, without silently dropping important facts. If the requested content cannot fit, explain the limitation instead of emitting invalid data. Do not write HTML, CSS, Markdown, LaTeX, images, URLs as assets, or custom styles; the app builds the slide markup. Escape quotes and backslashes correctly for JSON; never use trailing commas, comments, or single-quoted JSON. After the block, add 1-3 concise sentences explaining the slides. Never claim a file is ready before the card appears.`;
 
   const PDF_TOOL_DOC = `You can generate a real premium PDF (.pdf) for the user. Before the PDF block, write a short 2-5 line plan describing the PDF purpose, the document style, the visual theme, and the filename. Emit exactly one fenced block using the label pdf:
 
@@ -4719,17 +4688,14 @@ Before generating the payload, design the document for its audience and purpose:
   /* One message-level boundary: document JSON is machine data and is never
      allowed to become clipboard, speech, export, rendering, or model context text. */
   function visibleDocumentText(text) {
-    // tool-call code is stripped first: it is shown as system status only
-    const untooled = typeof stripToolCallCode === "function" ? stripToolCallCode(text) : String(text == null ? "" : text);
-    /* a PDF payload is machine data too — strip it before it can
-       reach the clipboard, speech, or an export */
-    const afterPdfOps = typeof extractPdfOps === "function" ? extractPdfOps(untooled) : { ops: [], clean: untooled };
-    /* a PPTX payload is machine data too */
-    const afterPptxOps = typeof extractPptxOps === "function" ? extractPptxOps(afterPdfOps.clean) : { ops: [], clean: afterPdfOps.clean };
-    /* a deck cut short by an auto-continuation never parses, so whatever
-       extractPptxOps could not strip is removed here by label alone */
+    /* Strip deck data first, even when malformed, before other tool parsers
+       or renderers can mistake its contents for calls or visible prose. */
+    const original = String(text == null ? "" : text);
+    const afterPptxOps = typeof extractPptxOps === "function" ? extractPptxOps(original) : { ops: [], clean: original };
     const afterDeck = stripPptxPayload(afterPptxOps.clean);
-    const extracted = extractDocOps(afterDeck);
+    const untooled = typeof stripToolCallCode === "function" ? stripToolCallCode(afterDeck) : afterDeck;
+    const afterPdfOps = typeof extractPdfOps === "function" ? extractPdfOps(untooled) : { ops: [], clean: untooled };
+    const extracted = extractDocOps(afterPdfOps.clean);
     if (!extracted.ops.length) return extracted.clean || "";
     const plan = condenseDocumentPlan(extracted.clean);
     return plan || deriveDocumentPlan(extracted.ops[0]);
@@ -6250,57 +6216,95 @@ Rules: only save personal, durable facts about the user — never secrets, crede
 
   const PDF_FENCE_RE = /```[ \t]*(?:pdf|pdf-form|pdfform)\b/i;
 
-  /* the HTML-to-PPTX tool: same shape as extractPdfOps, but the payload is
-     {filename, html} — only a payload carrying real slide HTML counts, so a
-     stray ```pptx block of prose is left alone instead of being swallowed */
-  const isPptxOpPayload = (o) =>
-    !!o &&
-    typeof o === "object" &&
-    typeof o.html === "string" &&
-    o.html.trim().length > 0;
+  /* Generic JSON fences are only claimed when they have clear deck markers.
+     This also recognizes old HTML-shaped model output so it is rejected by
+     the new validator, not silently displayed or built as a new deck. */
+  function looksLikeSlideDeck(value) {
+    if (Array.isArray(value)) return value.some((item) => !Array.isArray(item) && looksLikeSlideDeck(item));
+    if (!value || typeof value !== "object") return false;
+    const has = (key) => Object.prototype.hasOwnProperty.call(value, key);
+    return (typeof value.filename === "string" && /\.pptx$/i.test(value.filename.trim()) &&
+        (has("slides") || has("theme") || has("version") || has("html"))) ||
+      (has("slides") && has("theme")) ||
+      (typeof value.html === "string" && /class\s*=\s*["']slide["']/i.test(value.html));
+  }
 
-  /* a deck payload is recognisable by its filename or by real slide markup —
-     this gate keeps an ordinary ```json blob that happens to carry an "html"
-     key from being turned into a presentation */
-  const looksLikeSlideDeck = (o) =>
-    /\.pptx$/i.test(String(o.filename || "").trim()) ||
-    /class\s*=\s*["']slide["']/i.test(String(o.html || "")) ||
-    /width:\s*960px/i.test(String(o.html || ""));
+  /* A malformed generic deck still needs an error, not a repaired JSON parse.
+     The incomplete-fence case also recognizes the filename early enough to
+     keep a streaming payload out of the chat. */
+  function looksLikeSlideDeckText(body, incomplete) {
+    const text = String(body || "");
+    const filename = /["']filename["']\s*:\s*["'][^"'\r\n]*\.pptx["']/i.test(text);
+    const marker = /["'](?:slides|theme|version|html)["']\s*:/i.test(text);
+    const slides = /["']slides["']\s*:/i.test(text);
+    const theme = /["']theme["']\s*:/i.test(text);
+    return (filename && (marker || incomplete)) || (slides && theme);
+  }
 
+  /* Find a closing fence outside JSON strings. A standalone closing line
+     also ends an invalid, unterminated string, so malformed data stays hidden. */
+  function findPptxFenceClose(text, start) {
+    let inString = false, escaped = false;
+    for (let i = start; i < text.length; i++) {
+      const c = text[i];
+      if (text.startsWith("```", i)) {
+        const lineStart = text.lastIndexOf("\n", i - 1) + 1;
+        const standalone = /^[ \t]*$/.test(text.slice(lineStart, i)) &&
+          /^[ \t]*(?:\r?\n|$)/.test(text.slice(i + 3));
+        if (!inString || standalone) return i;
+      }
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (c === "\\") escaped = true;
+        else if (c === '"') inString = false;
+      } else if (c === '"') inString = true;
+    }
+    return -1;
+  }
+
+  /* PPTX data is intentionally stricter than the DOC/PDF parsers: exactly
+     one complete fence and JSON.parse, with no repair or truncated recovery.
+     Recognized blocks are removed even on error. The caller validates the
+     parsed object and reports `error` visibly instead of making a card. */
   function extractPptxOps(text) {
     const original = String(text == null ? "" : text);
-    let s = original;
-    const out = [];
-    s = s.replace(/```[ \t]*(?:pptx|powerpoint)[ \t]*\r?\n?([\s\S]*?)```/gi, (m, body) => {
-      const ops = parseOpsBody(body).filter(isPptxOpPayload);
-      ops.forEach((o) => out.push(o));
-      return ops.length ? "" : m; // prose, not a tool call -> leave the block alone
-    });
-    /* Accept a model that emits the payload under a generic fence label
-       (e.g. ```json). Narrow on purpose: only a payload that looks like a deck
-       qualifies, so a fenced JSON blob in ordinary chat is left alone. */
-    if (!out.length) {
-      s = s.replace(/```[^\r\n]*\r?\n([\s\S]*?)```/gi, (m, body) => {
-        const ops = parseOpsBody(body).filter(isPptxOpPayload).filter(looksLikeSlideDeck);
-        if (!ops.length) return m;
-        ops.forEach((o) => out.push(o));
-        return "";
-      });
-    }
-    if (!out.length) {
-      const open = original.match(/```[ \t]*(?:pptx|powerpoint)[ \t]*\r?\n/i);
-      if (open) {
-        const payload = original.slice(open.index + open[0].length).replace(/```[\s\S]*$/, "");
-        parseOpsBody(payload).filter(isPptxOpPayload).forEach((o) => out.push(o));
-        if (out.length) s = s.slice(0, open.index).trim();
+    const opener = /```[ \t]*([A-Za-z0-9_+-]*)[ \t]*(?:\r?\n)?/g;
+    const parts = [], values = [];
+    let cursor = 0, found = 0, payloadEnd = -1, error = "", match;
+    while ((match = opener.exec(original))) {
+      const lang = match[1].toLowerCase();
+      const start = opener.lastIndex;
+      const close = findPptxFenceClose(original, start);
+      const end = close < 0 ? original.length : close + 3;
+      const body = original.slice(start, close < 0 ? original.length : close);
+      const explicit = lang === "pptx" || lang === "powerpoint";
+      const generic = !lang || /^(?:json|json5|javascript|js)$/.test(lang);
+      let value, parsed = false;
+      if ((explicit || generic) && body.length <= 100000) {
+        try { value = JSON.parse(body.trim()); parsed = true; } catch {}
       }
+      const candidate = explicit || (generic &&
+        (parsed ? looksLikeSlideDeck(value) : looksLikeSlideDeckText(body, close < 0)));
+      if (candidate) {
+        parts.push(original.slice(cursor, match.index));
+        cursor = end;
+        payloadEnd = end;
+        found++;
+        if (found > 1) error = "Only one presentation block is allowed.";
+        else if (close < 0) error = "The presentation block is incomplete (missing its closing fence).";
+        else if (body.length > 100000) error = "The presentation data is too large.";
+        else if (!parsed) error = "Invalid JSON in the presentation block.";
+        else values.push(value);
+      }
+      if (close < 0) break;
+      opener.lastIndex = end;
     }
-    const payloadEnd = out.length ? (() => {
-      const m = original.match(/```[ \t]*(?:pptx|powerpoint)[ \t]*\r?\n?([\s\S]*?)```/i);
-      return m ? (m.index + m[0].length) : original.length;
-    })() : -1;
-    const summary = payloadEnd >= 0 ? original.slice(payloadEnd).replace(/```[\s\S]*$/g, "").replace(/\s+/g, " ").trim() : "";
-    return { ops: out, clean: s.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim(), summary };
+    parts.push(original.slice(cursor));
+    const clean = parts.join("").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+    const summary = !error && found === 1 && payloadEnd >= 0
+      ? original.slice(payloadEnd).replace(/```[\s\S]*$/g, "").replace(/\s+/g, " ").trim()
+      : "";
+    return { ops: error ? [] : values, clean, summary, error };
   }
 
   const PPTX_FENCE_RE = /```[ \t]*(?:pptx|powerpoint)\b/i;
@@ -6686,17 +6690,17 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     const s = String(text || "");
     /* a deck opens a hole in the stream the moment its label lands, exactly
        like a document does. It has to be cut here, by label alone: the
-       generic branch below only recognises a deck once extractPptxOps can
-       parse it, and a half-written deck never parses, so a mid-stream
-       `{"filename": ...` / `"html": "<div ...` used to slip through and
-       render as prose. Cut at the fence, keep the plan above it. */
+       generic branch below recognizes deck-shaped JSON where possible. A
+       partial labelled block must be cut at its fence, before it parses,
+       so the payload never slips into the visible plan. */
     const fence = s.match(/```[ \t]*(?:document|docx|word|doc|files|pptx|powerpoint)\b/i);
     const plain = /(?:^|\n)[ \t]*(?:document|docx|word|doc|files)[ \t]*(?:\r?\n[ \t]*)?(?=[{\[])/i.exec(s);
     let genericFenceIndex = -1;
     const genericFence = /```[^\r\n]*\r?\n([\s\S]*?)(?:```|$)/gi;
     let genericMatch;
     while ((genericMatch = genericFence.exec(s))) {
-      const isDeck = typeof extractPptxOps === "function" && extractPptxOps(genericMatch[0]).ops.length > 0;
+      const deck = typeof extractPptxOps === "function" ? extractPptxOps(genericMatch[0]) : { ops: [], error: "" };
+      const isDeck = deck.ops.length > 0 || !!deck.error;
       if (isDeck || (typeof extractDocOps === "function" && extractDocOps(genericMatch[0]).ops.length)) {
         genericFenceIndex = genericMatch.index;
         break;
@@ -6800,7 +6804,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
         `<div class="doc-sheet"><span class="sk-block" style="width:55%;height:16px"></span><span class="sk-block" style="width:100%;height:11px"></span><span class="sk-block" style="width:92%;height:11px"></span><span class="sk-block" style="width:100%;height:92px;margin-top:14px"></span></div></figure>`
       );
     }
-    setStatusFor(chat || activeChat(), "pdf", "Authoring the PDF document and preparing its preview.");
+    setStatusFor(chat || activeChat(), "pdf", "Authoring the PDF document and preparing its preview.", m);
   }
 
   /* the model is writing its deck: the JSON never renders (md skips the
@@ -6822,7 +6826,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
         `<div class="doc-sheet"><span class="sk-block" style="width:55%;height:16px"></span><span class="sk-block" style="width:100%;height:11px"></span><span class="sk-block" style="width:92%;height:11px"></span><span class="sk-block" style="width:100%;height:92px;margin-top:14px"></span></div></figure>`
       );
     }
-    setStatusFor(chat || activeChat(), "pptx", "Laying out the slides and preparing the presentation card.");
+    setStatusFor(chat || activeChat(), "pptx", "Laying out the slides and preparing the presentation card.", m);
   }
 
   /* show the skeleton (once) and move the system indicator to "creating" */
@@ -6844,7 +6848,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     const steps = m.steps || [];
     const last = steps[steps.length - 1];
     if (!last || last.kind !== "document") {
-      setStatusFor(chat || activeChat(), "document", "Creating your document — your content is being prepared in the background.");
+      setStatusFor(chat || activeChat(), "document", "Creating your document — your content is being prepared in the background.", m);
     }
   }
 
@@ -6884,7 +6888,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
   }
 
   /* ---------------------------------------------------------
-     the presentation engine — dom-to-pptx turns the model's HTML
+     the presentation engine — dom-to-pptx turns app-generated HTML
      into native, editable PowerPoint shapes, in this browser
      --------------------------------------------------------- */
   const PPTX_CDN_ESM = "https://esm.sh/dom-to-pptx@2.1.2";
@@ -6935,9 +6939,8 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       );
   }
 
-  /* The slide HTML comes from the model and is inserted into the live page,
-     so it is neutralised first: a deck is markup, not code. The converter
-     only reads geometry, so stripping these changes nothing it can see. */
+  /* Sanitize before inserting slides into the live page. New deck markup is
+     app-owned; saved legacy decks can still contain older model-authored HTML. */
   function sanitizeSlideHtml(html) {
     const box = document.createElement("div");
     box.innerHTML = normalizeSlideHtml(html);
@@ -7011,9 +7014,8 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     return container;
   }
 
-  /* the model is told to substitute the theme values, but a deck that copies
-     the shorthand anyway would render transparent, so whatever variable
-     survives is swapped for the palette the app actually handed over */
+  /* Resolve CSS variables in saved legacy decks. New templates use literal
+     trusted colours and must not rewrite occurrences in slide text. */
   function stripThemeVars(html, theme) {
     const t = theme || THEME_MAP.midnight;
     return String(html == null ? "" : html)
@@ -7025,6 +7027,14 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       .replace(/var\(--font[^)]*\)/g, t.font || "Montserrat");
   }
 
+  /* Legacy HTML decks may use theme variables. New generated templates have
+     literal colours, so leave their escaped slide text completely unchanged. */
+  function pptxRenderHtml(pptx) {
+    return pptx && pptx.format === "slide-data-v1"
+      ? String(pptx.html || "")
+      : stripThemeVars(pptx && pptx.html, pptx && pptx.palette);
+  }
+
   async function downloadPptx(pptx) {
     if (!pptx || !pptx.html || !pptx.filename) return toast("That presentation is no longer available");
     if (pptxBusy) return toast("The presentation is still being prepared");
@@ -7034,7 +7044,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       const exportToPptx = await loadPptxExporter();
 
       /* render off-screen: it must be laid out, but never seen */
-      container = applyPptxStyles(sanitizeSlideHtml(stripThemeVars(pptx.html, pptx.palette)));
+      container = applyPptxStyles(sanitizeSlideHtml(pptxRenderHtml(pptx)));
       container.style.position = "absolute";
       container.style.left = "-9999px";
       container.style.top = "0";
@@ -7102,109 +7112,201 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     }
   }
 
-  /* the deck is NOT converted here — this only records the filename and the
-     slide HTML on the message, so the card can render and a reload keeps it.
-     The .pptx is built on demand when the user downloads (step 4) */
+  /* Version 1 slide data. `chars` counts Unicode code points; `words`
+     counts whitespace-separated words. These limits are conservative layout
+     guards, not a guarantee against every viewer's font substitution. */
+  const PPTX_LAYOUT_SCHEMAS = {
+    cover: { title: { chars: 44, words: 8 }, subtitle: { chars: 90, words: 15 } },
+    agenda: { title: { chars: 36, words: 6 }, items: { min: 1, max: 4, text: { chars: 64, words: 10 } } },
+    section: { number: { chars: 8, words: 2 }, title: { chars: 40, words: 8 } },
+    "two-column": { title: { chars: 36, words: 6 }, columns: { min: 2, max: 2, fields: { heading: { chars: 30, words: 5 }, body: { chars: 140, words: 15 } } } },
+    "three-card": { title: { chars: 36, words: 6 }, cards: { min: 3, max: 3, fields: { heading: { chars: 28, words: 5 }, body: { chars: 40, words: 8 } } } },
+    stat: { value: { chars: 12, words: 2 }, description: { chars: 90, words: 15 } },
+    quote: { quote: { chars: 140, words: 15 }, author: { chars: 50, words: 8 } },
+    timeline: { title: { chars: 36, words: 6 }, events: { min: 3, max: 3, fields: { heading: { chars: 28, words: 5 }, body: { chars: 100, words: 15 } } } },
+    qa: { title: { chars: 16, words: 3 }, prompt: { chars: 90, words: 15 } },
+    closing: { title: { chars: 40, words: 8 }, message: { chars: 90, words: 15 } },
+  };
+
+  const PPTX_THEME_KEYS = {
+    midnight: true, obsidian: true, ocean: true, crimson: true, minimal: true,
+    vintage: true, pastel: true, corporate: true, nature: true, slate: true,
+  };
+
+  /* Reject invalid data rather than guessing, truncating, or accepting HTML.
+     Every nested object has an exact set of keys, including the slide layout. */
+  function validatePptxData(data) {
+    const has = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
+    const object = (value, keys, path) => {
+      if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(path + " must be an object.");
+      for (const key of keys) if (!has(value, key)) throw new Error(path + "." + key + " is required.");
+      if (Object.keys(value).some((key) => !keys.includes(key))) throw new Error(path + " contains an unsupported field.");
+    };
+    const text = (value, rule, path) => {
+      if (typeof value !== "string" || !value.trim()) throw new Error(path + " must be a nonempty text string.");
+      if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u.test(value)) throw new Error(path + " must be a single line without control characters.");
+      const chars = Array.from(value);
+      if (chars.some((ch) => ch.length === 1 && ch.charCodeAt(0) >= 0xd800 && ch.charCodeAt(0) <= 0xdfff)) {
+        throw new Error(path + " contains an invalid Unicode character.");
+      }
+      if (chars.length > rule.chars) throw new Error(path + " exceeds " + rule.chars + " characters.");
+      if (rule.words && value.trim().split(/\s+/u).length > rule.words) throw new Error(path + " exceeds " + rule.words + " words.");
+    };
+    const fields = (value, schema, path, extraKeys) => {
+      object(value, (extraKeys || []).concat(Object.keys(schema)), path);
+      for (const [key, rule] of Object.entries(schema)) {
+        const field = value[key], at = path + "." + key;
+        if (rule.chars) {
+          text(field, rule, at);
+        } else {
+          if (!Array.isArray(field) || field.length < rule.min || field.length > rule.max) {
+            const size = rule.min === rule.max ? "exactly " + rule.min : rule.min + "-" + rule.max;
+            throw new Error(at + " must contain " + size + " items.");
+          }
+          field.forEach((item, i) => {
+            const itemPath = at + "[" + (i + 1) + "]";
+            if (rule.text) text(item, rule.text, itemPath);
+            else fields(item, rule.fields, itemPath);
+          });
+        }
+      }
+    };
+
+    object(data, ["version", "filename", "theme", "slides"], "Presentation");
+    if (data.version !== 1) throw new Error("Presentation.version must be 1.");
+    text(data.filename, { chars: 100 }, "Presentation.filename");
+    if (typeof data.theme !== "string" || !has(PPTX_THEME_KEYS, data.theme.trim().toLowerCase())) {
+      throw new Error("Presentation.theme must be one of the supported themes.");
+    }
+    if (!Array.isArray(data.slides) || data.slides.length < 1 || data.slides.length > 50) {
+      throw new Error("Presentation.slides must contain 1-50 slides.");
+    }
+    data.slides.forEach((slide, i) => {
+      const path = "Slide " + (i + 1);
+      if (!slide || typeof slide !== "object" || Array.isArray(slide) ||
+          typeof slide.layout !== "string" || !has(PPTX_LAYOUT_SCHEMAS, slide.layout)) {
+        throw new Error(path + " must have a supported layout.");
+      }
+      fields(slide, PPTX_LAYOUT_SCHEMAS[slide.layout], path, ["layout"]);
+    });
+    return data;
+  }
+
+  /* All markup, colours, dimensions and CSS below are app-owned. The only
+     model-derived values are escaped text nodes, never attributes or CSS. */
+  function renderPptxSlide(slide, palette) {
+    const e = (value) => esc(value);
+    const accent = palette.accent, fg = palette.text;
+    const root = (content, centered, align) =>
+      `<div class="slide" style="width:960px;height:540px;box-sizing:border-box;padding:60px;background:${palette.bg};color:${fg};display:flex;flex-direction:column;justify-content:${centered ? "center" : "flex-start"};${align ? "text-align:center;align-items:center;" : ""}overflow:hidden;">${content}</div>`;
+    const title = (value, margin) => `<h2 style="color:${accent};font-size:40px;margin:0 0 ${margin}px 0;">${e(value)}</h2>`;
+    switch (slide.layout) {
+      case "cover":
+        return root(`<h1 style="color:${accent};font-size:56px;margin:0 0 20px 0;">${e(slide.title)}</h1><p style="font-size:24px;margin:0;">${e(slide.subtitle)}</p>`, true, false);
+      case "agenda":
+        return root(title(slide.title, 40) + slide.items.map((item, i) =>
+          `<div style="display:flex;align-items:center;gap:20px;margin-bottom:20px;"><span style="color:${accent};font-size:32px;font-weight:bold;">${i + 1}</span><p style="font-size:22px;margin:0;">${e(item)}</p></div>`).join(""), false, false);
+      case "section":
+        return root(`<span style="color:${accent};font-size:96px;font-weight:bold;line-height:1;">${e(slide.number)}</span><h1 style="color:${fg};font-size:48px;margin:20px 0 0 0;">${e(slide.title)}</h1>`, true, true);
+      case "two-column":
+        return root(title(slide.title, 40) + `<div style="display:flex;flex-direction:row;gap:40px;">` + slide.columns.map((column) =>
+          `<div style="flex:1;"><h3 style="color:${accent};font-size:28px;margin:0 0 12px 0;">${e(column.heading)}</h3><p style="font-size:18px;margin:0;line-height:1.5;">${e(column.body)}</p></div>`).join("") + `</div>`, false, false);
+      case "three-card":
+        return root(title(slide.title, 30) + `<div style="display:flex;flex-direction:column;gap:16px;">` + slide.cards.map((card) =>
+          `<div style="background:${palette.support};padding:20px;border-radius:8px;"><h3 style="color:${accent};font-size:24px;margin:0 0 8px 0;">${e(card.heading)}</h3><p style="font-size:18px;margin:0;">${e(card.body)}</p></div>`).join("") + `</div>`, false, false);
+      case "stat":
+        return root(`<span style="color:${accent};font-size:96px;font-weight:bold;line-height:1;">${e(slide.value)}</span><p style="font-size:24px;margin:20px 0 0 0;max-width:700px;">${e(slide.description)}</p>`, true, true);
+      case "quote":
+        return root(`<p style="font-size:32px;font-style:italic;margin:0 0 30px 0;line-height:1.4;">&ldquo;${e(slide.quote)}&rdquo;</p><p style="font-size:20px;color:${accent};margin:0;">— ${e(slide.author)}</p>`, true, false);
+      case "timeline":
+        return root(title(slide.title, 40) + `<div style="display:flex;flex-direction:row;gap:20px;align-items:flex-start;">` + slide.events.map((event) =>
+          `<div style="flex:1;border-top:4px solid ${accent};padding-top:16px;"><h4 style="color:${accent};font-size:20px;margin:0 0 8px 0;">${e(event.heading)}</h4><p style="font-size:16px;margin:0;">${e(event.body)}</p></div>`).join("") + `</div>`, false, false);
+      case "qa":
+        return root(`<span style="color:${accent};font-size:72px;font-weight:bold;">${e(slide.title)}</span><p style="font-size:24px;margin:20px 0 0 0;">${e(slide.prompt)}</p>`, true, true);
+      case "closing":
+        return root(`<h1 style="color:${accent};font-size:48px;margin:0 0 20px 0;">${e(slide.title)}</h1><p style="font-size:24px;margin:0;">${e(slide.message)}</p>`, true, true);
+      default:
+        throw new Error("Unsupported presentation layout.");
+    }
+  }
+
+  function renderPptxSlides(data) {
+    validatePptxData(data);
+    const palette = THEME_MAP[data.theme.trim().toLowerCase()];
+    return data.slides.map((slide) => renderPptxSlide(slide, palette)).join("");
+  }
+
+  /* Check the actual browser layout before offering a new deck. Character
+     limits alone cannot catch very wide words or wrapped rows. This catches
+     visible clipping without altering the content; other PowerPoint viewers
+     may still substitute different fonts. Legacy snapshots are not changed. */
+  async function ensurePptxFits(html) {
+    const container = applyPptxStyles(sanitizeSlideHtml(html));
+    let timer = 0;
+    try {
+      container.style.cssText = "position:fixed;left:-100000px;top:0;width:960px;visibility:hidden;pointer-events:none;";
+      container.setAttribute("aria-hidden", "true");
+      document.body.appendChild(container);
+      container.getBoundingClientRect(); // start loading fonts for these slides
+      if (document.fonts && document.fonts.ready) {
+        await Promise.race([
+          document.fonts.ready.catch(() => {}),
+          new Promise((resolve) => { timer = setTimeout(resolve, 1500); }),
+        ]);
+      }
+      const slides = Array.from(container.querySelectorAll(".slide"));
+      for (let i = 0; i < slides.length; i++) {
+        const slide = slides[i], bounds = slide.getBoundingClientRect();
+        const text = Array.from(slide.querySelectorAll("h1,h2,h3,h4,p,span"));
+        const clipped = slide.scrollWidth > slide.clientWidth + 2 || slide.scrollHeight > slide.clientHeight + 2 ||
+          text.some((el) => {
+            const r = el.getBoundingClientRect();
+            // Tight numeric line heights can have a few pixels of glyph
+            // overhang without clipping; a wrapped extra line is much taller.
+            const fontSize = parseFloat(getComputedStyle(el).fontSize) || 16;
+            const verticalTolerance = Math.max(3, fontSize * 0.15);
+            return el.scrollWidth > el.clientWidth + 2 || el.scrollHeight > el.clientHeight + verticalTolerance ||
+              r.left < bounds.left - 1 || r.top < bounds.top - 1 || r.right > bounds.right + 1 || r.bottom > bounds.bottom + 1;
+          });
+        if (clipped) throw new Error("Slide " + (i + 1) + " content does not fit its layout. Shorten the text.");
+      }
+    } finally {
+      if (timer) clearTimeout(timer);
+      container.remove();
+    }
+  }
+
+  function safePptxName(name) {
+    const raw = name.trim()
+      .replace(/[\\/:*?"<>|]+/g, "-")
+      .replace(/^[.\-\s]+/, "")
+      .replace(/-{2,}/g, "-")
+      .replace(/\.pptx?$/i, "")
+      .replace(/[.\s]+$/, "");
+    return (raw || "presentation") + ".pptx";
+  }
+
+  /* Keep the generated HTML as a stable snapshot for reload/preview/export.
+     Previously saved decks have HTML without this marker and remain supported. */
   async function runPptxOps(ops, chat, assistant, modelSummary) {
     if (!ops.length) return null;
-    const op = ops[0];
-    const raw = String(op.filename || "presentation")
-      .trim()
-      .replace(/[\\/:*?"<>|]+/g, "-") // never a path
-      .replace(/^[.\-\s]+/, "")        // no leading dots or dashes
-      .replace(/-{2,}/g, "-")
-      .replace(/\.pptx?$/i, "")         // exactly one extension, added below
-      .trim();
-    const filename = (raw || "presentation") + ".pptx";
-    /* the slide HTML comes from the model, so it is repaired here before it
-       is ever shown or converted: the prompt asks for clean slides, but
-       obedience is not a guarantee and a broken slide is a broken download */
-    let safeHtml = normalizeSlideHtml(String(op.html || ""));
-
-    /* ---------- the runtime sanitizer ----------
-       Five defects are repaired here, before the deck reaches the user:
-         1. LaTeX leaking into the copy ("\(25\%\)" -> "25%")
-         2. text overflowing the slide box
-         3. two words mashed together ("alliesReliant" -> "allies. Reliant")
-         4. the heading repeated at the head of its own paragraph
-         5. a paragraph that runs to a wall of words                     */
-
-    // 1. Strip LaTeX formatting, including a missing escape before the closer.
-    safeHtml = safeHtml.replace(/\\\((.*?)\\?\)/g, '$1').replace(/\\\[(.*?)\\?\]/g, '$1');
-    safeHtml = safeHtml.replace(/\\%/g, '%');
-
-    // 2. Prevent text from overflowing the slide boundaries
-    safeHtml = safeHtml.replace(/<div class=(['"])slide\1((?:[^>'"]|'[^']*'|"[^"]*")*)>/g, (match, quote, attrs) => {
-      /* the rule has to land INSIDE the style attribute: written after the
-         closing quote it becomes a stray attribute, and the text still
-         runs past the edge of the slide */
-      const style = attrs.match(/style=(['"])([\s\S]*?)\1/);
-      if (!style) return "<div class=" + quote + "slide" + quote + attrs + " style='overflow: hidden;'>";
-      if (/overflow\s*:/i.test(style[2])) return match;
-      const body = style[2].replace(/;\s*$/, "") + "; overflow: hidden;";
-      return "<div class=" + quote + "slide" + quote + attrs.replace(style[0], "style=" + style[1] + body + style[1]) + ">";
-    });
-
-    // 3. Split welded words in text only, never in attributes, CSS or scripts.
-    // Keep quoted attribute values intact even when they contain a `>`.
-    safeHtml = safeHtml.replace(/<!--[\s\S]*?-->|<(style|script)\b(?:"[^"]*"|'[^']*'|[^<>'"])*>[\s\S]*?<\/\1\s*>|<(?:"[^"]*"|'[^']*'|[^<>'"])*>|[^<]+/gi, (part) =>
-      part[0] === '<' ? part : part.replace(/([a-z])([A-Z])/g, '$1. $2')
-    );
-
-    /* 4. the duplicate heading guard
-       only a bare concatenation is a defect: "DriversHumans seek" is the
-       model writing the heading twice, while "Ocean temperatures are rising"
-       is a sentence that happens to open with its own heading. So strip only
-       when the heading text runs straight into a non-space character.
-       The heading carries a style attribute in every real slide, so the
-       tag is matched with its attributes - a guard that only knows the
-       bare "<h3>" would never fire on a deck. */
-    safeHtml = safeHtml.replace(
-      /(<h([23])(?=\s|>)(?:"[^"]*"|'[^']*'|[^<>'"])*>)([^<]+)(<\/h\2>)\s*(<p(?=\s|>)(?:"[^"]*"|'[^']*'|[^<>'"])*>)\s*([^<]*)/gi,
-      (match, open, level, hText, close, pOpen, pText) => {
-        const head = String(hText || "").trim();
-        if (!head) return match;
-        const body = String(pText || "").replace(/^\s+/, "");
-        if (!body) return match;
-        if (body.length <= head.length) return match;
-        if (body.slice(0, head.length).toLowerCase() !== head.toLowerCase()) return match;
-        const rest = body.slice(head.length);
-        /* a space here means prose, not a repeat */
-        if (/^\s/.test(rest)) return match;
-        return open + hText + close + pOpen + rest;
-      }
-    );
-    /* the split above leaves the sentence it cut in front of the paragraph
-       ("<h3>Drivers</h3><p>. Humans seek autonomy."), so that orphaned
-       full stop is taken away with it */
-    safeHtml = safeHtml.replace(/(<h([23])(?=\s|>)(?:"[^"]*"|'[^']*'|[^<>'"])*>[^<]+<\/h\2>)\s*(<p(?=\s|>)(?:"[^"]*"|'[^']*'|[^<>'"])*>)\s*\.\s+/gi, (match, hBlock, level, pOpen) => hBlock + pOpen);
-
-    /* 5. a wall of text is still a wall of text
-       the prompt asks for 15 words a paragraph; a paragraph that runs to
-       several times that is a dump, and it is cut back to a readable
-       length with an ellipsis. Ordinary copy is never touched. */
-    safeHtml = safeHtml.replace(/<p(?=\s|>)((?:"[^"]*"|'[^']*'|[^<>'"])*)>([^<]*)<\/p>/gi, (match, attrs, body) => {
-      const text = String(body || "").replace(/\s+/g, " ").trim();
-      if (!text) return match;
-      const words = text.split(" ");
-      if (words.length <= 40) return match;
-      const cut = words.slice(0, 40).join(" ").replace(/[,;:.\s]+$/, "");
-      return "<p" + (attrs || "") + ">" + cut + "…</p>";
-    });
+    if (ops.length !== 1) throw new Error("Only one presentation block is allowed.");
+    const data = ops[0];
+    const html = renderPptxSlides(data); // validates before producing anything
+    await ensurePptxFits(html);
     const built = {
-      filename,
-      html: safeHtml,
+      filename: safePptxName(data.filename),
+      html,
+      format: "slide-data-v1",
+      palette: THEME_MAP[data.theme.trim().toLowerCase()],
       summary: String(modelSummary || "").trim() || "Your presentation is ready to download.",
-      /* the closing note does not always carry the plan, so the reply text is
-         read too: whichever mentions the theme wins */
-      palette: paletteFromSummary(String(modelSummary || "") + " " + String((assistant && assistant.content) || "")),
     };
     if (assistant) {
       assistant.pptx = built;
       const live = $("#threadInner").querySelector('[data-id="' + assistant.id + '"]');
       if (live) refreshDocCard(assistant, live);
     }
-    setStatusFor(chat, "pptx", "Prepared " + built.filename + " — preview and download are on the card.");
+    setStatusFor(chat, "pptx", "Prepared " + built.filename + " — preview and download are on the card.", assistant);
     toast("Presentation ready — " + built.filename);
     return built;
   }
@@ -7226,11 +7328,11 @@ Rules: only save personal, durable facts about the user — never secrets, crede
           const live = $("#threadInner").querySelector('[data-id="' + assistant.id + '"]');
           if (live) refreshDocCard(assistant, live);
         }
-        setStatusFor(chat, "pdf", "Built " + pdf.filename + " on this device — preview and download are available on the card.");
+        setStatusFor(chat, "pdf", "Built " + pdf.filename + " on this device — preview and download are available on the card.", assistant);
         toast("PDF ready — " + pdf.filename);
       } catch (e) {
         console.warn("[pdf-ops]", (e && e.message) || e);
-        setStatusFor(chat, "pdferror", "The PDF was not built: " + ((e && e.message) || e));
+        setStatusFor(chat, "pdferror", "The PDF was not built: " + ((e && e.message) || e), assistant);
         toast("Couldn't build the PDF — " + ((e && e.message) || e));
       }
     }
@@ -7289,7 +7391,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       const wrap = document.createElement("div");
       wrap.className = "pptx-preview-container";
       wrap.style.cssText = "display:flex;flex-direction:column;gap:24px;align-items:center;padding:20px;background:#333;border-radius:10px;";
-      const inner = sanitizeSlideHtml(stripThemeVars(pptx.html, pptx.palette));
+      const inner = sanitizeSlideHtml(pptxRenderHtml(pptx));
       while (inner.firstChild) wrap.appendChild(inner.firstChild);
       applyPptxStyles(wrap);
       $("#apBody").innerHTML = "";
@@ -7354,12 +7456,13 @@ Rules: only save personal, durable facts about the user — never secrets, crede
         setStatusFor(
           chat,
           "document",
-          "Built " + doc.filename + " on this device — the card below carries its preview and download."
+          "Built " + doc.filename + " on this device — the card below carries its preview and download.",
+          assistant
         );
         toast("Document ready — " + doc.filename);
       } catch (e) {
         console.warn("[doc-ops]", (e && e.message) || e);
-        setStatusFor(chat, "docerror", "The file was not built: " + ((e && e.message) || e));
+        setStatusFor(chat, "docerror", "The file was not built: " + ((e && e.message) || e), assistant);
         toast("Couldn't build the document — " + ((e && e.message) || e));
       }
     }
@@ -7463,7 +7566,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
   /* the extra line this turn's system prompt gets when a file was asked for */
   function documentRequestNote() {
     return (
-      "For each user message, choose the deliverable format from the user's explicit request and intent: .pdf means use the PDF tool and PDF catalog only; .docx or 'Word document' means use the Word document tool and Word catalog only; .pptx or 'PowerPoint' or 'Presentation' means use the PPTX HTML tool only. " +
+      "For each user message, choose the deliverable format from the user's explicit request and intent: .pdf means use the PDF tool and PDF catalog only; .docx or 'Word document' means use the Word document tool and Word catalog only; .pptx or 'PowerPoint' or 'Presentation' means use the PPTX slide-data tool only. " +
       "Never route a PDF request through the Word document tool, and never answer a request for a file with an HTML artifact, a Markdown outline, or instructions to build it by hand. An unspecified file request lets you decide from the purpose. " +
       "If the user asks for ordinary conversation, explanation, comparison, rewriting, or code without requesting a file, answer normally without a file tool block. " +
       "Use this skill-level judgment every turn. When you decide that a file is appropriate, complete planning and creation in one reply with exactly one tool block for that format. Keep the brief plan visible and let the application render the preview and summary."

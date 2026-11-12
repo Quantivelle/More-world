@@ -70,7 +70,7 @@ const sw = read("sw.js");
    PowerPoint, so the old blanket "app.js must not contain 'ppt'" proxies are
    retired. What must stay gone is the template/catalog machinery itself —
    these checks now target the legacy identifiers directly, and assert that
-   the new HTML-based tool is defined and wired. */
+   the data-only tool and its app-owned slide renderer are defined and wired. */
 check(
   "app.js: legacy template PPT system absent",
   /ppt_catalog|PPT_TEMPLATES|pptTemplateName|buildPptFromTemplate|data-ppt-card|deck-card|make_pptx_templates|js\/ppt\.js/i.test(

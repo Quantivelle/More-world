@@ -1,10 +1,7 @@
 # Tool Instructions — how DOCX/PDF prompt docs reach the model
 
-**Purpose:** reference for writing the new HTML-specific `PPT_TOOL_DOC` for the
-dom-to-pptx replacement. Shows the exact pattern the surviving tools use.
-**Scope:** `app.js` on post-removal `main` (7,991 lines). Line numbers below
-refer to that revision.
-
+**Purpose:** reference for how DOCX/PDF/PPTX instructions reach the model.
+Code excerpts for DOCX/PDF are historical; `app.js` is authoritative.
 ---
 
 ## 1. The pattern (three pieces per tool)
@@ -39,6 +36,8 @@ function systemPrompt(chat, extra, taskNote) {
     parts.push(documentToolDoc());
     // the assistant can hand back a filled PDF form
     parts.push(pdfToolDoc());
+    // the assistant can hand back a real PowerPoint file from slide data
+    parts.push(PPT_TOOL_DOC);
     // only when this turn's message really asks for a file
     const docNote = documentRequestNote(chat);
     if (docNote) parts.push(docNote);
@@ -48,8 +47,8 @@ function systemPrompt(chat, extra, taskNote) {
 }
 ```
 
-The new PPT tool plugs in as `parts.push(pptToolDoc())` right after
-`pdfToolDoc()` — exactly where the deleted lines were.
+The PowerPoint tool is pushed as `parts.push(PPT_TOOL_DOC)` immediately
+after `pdfToolDoc()`.
 
 ---
 
@@ -251,65 +250,38 @@ prompt always works even with zero network.
 
 ---
 
-## 6. The seam where `PPT_TOOL_DOC` was
+## 6. `PPT_TOOL_DOC` — the data-only PowerPoint contract
 
-`pdfToolDoc()` is now immediately followed by the safety-net section.
-The new `PPT_TOOL_DOC` + `pptToolDoc()` (+ loader, if it needs runtime
-data) slots naturally between them:
+The static `PPT_TOOL_DOC` sits near `PDF_TOOL_DOC` in `app.js` and is pushed
+raw by `systemPrompt()` immediately after `pdfToolDoc()`. It has no loader
+or catalog. The authoritative schema and limits are maintained in that
+prompt, `PPTX_LAYOUT_SCHEMAS`, and
+`.github/skills/pptx-generation/SKILL.md`; change them together.
 
-```js
-function pdfToolDoc() {
-    return PDF_TOOL_DOC.replace("__PDF_CATALOG__", PDF_CATALOG_TEXT);
-}
+The one-reply contract is a short plan naming the theme, exactly one
+`pptx` fence containing valid JSON `{version: 1, filename, theme, slides}`,
+and a short note. Each slide uses one of ten named layouts with exactly the
+required fields. The application owns the HTML and styles. Invalid JSON,
+unknown fields or oversize content cause a visible error, not JSON repair or
+silent truncation. A browser fit check also rejects obvious clipping.
 
-/* ---------------------------------------------------------
-     the safety net — read the request ourselves
-     ... (task auto-detection)
-```
+## 7. `documentRequestNote()` — the per-turn router
 
-If the new PPT doc needs no runtime data, it can be pushed raw like
-`ARTIFACT_TOOL_DOC` (no accessor, no catalog slot).
+`documentRequestNote()` routes `.pptx`, PowerPoint and presentation file
+requests to the PPTX **slide-data** tool, `.pdf` to the PDF tool, and `.docx`
+or Word to the Word tool. It does not substitute an HTML artifact or a
+Markdown outline for a requested file. Ordinary conversation remains normal
+chat. Its current wording lives in `app.js`.
 
----
+## 8. Wiring and regression checks
 
-## 7. `documentRequestNote()` — the per-turn router (`app.js`)
-
-Appended after the tool docs on every turn. It routes `.pptx` /
-"PowerPoint" / "Presentation" requests to the PPTX HTML tool, alongside the
-existing `.pdf` and `.docx` routes. This is the state shipped in step 2:
-
-```js
-function documentRequestNote() {
-    return (
-      "For each user message, choose the deliverable format from the user's explicit request and intent: .pdf means use the PDF tool and PDF catalog only; .docx or 'Word document' means use the Word document tool and Word catalog only; .pptx or 'PowerPoint' or 'Presentation' means use the PPTX HTML tool only. " +
-      "Never route a PDF request through the Word document tool, and never answer a request for a file with an HTML artifact, a Markdown outline, or instructions to build it by hand. An unspecified file request lets you decide from the purpose. " +
-      "If the user asks for ordinary conversation, explanation, comparison, rewriting, or code without requesting a file, answer normally without a file tool block. " +
-      "Use this skill-level judgment every turn. When you decide that a file is appropriate, complete planning and creation in one reply with exactly one tool block for that format. Keep the brief plan visible and let the application render the preview and summary."
-    );
-}
-```
-
----
-
-## 8. Checklist for the new HTML-specific `PPT_TOOL_DOC` — all DONE
-
-1. ✅ **Done** — `const PPT_TOOL_DOC` lives directly above
-   `PDF_TOOL_DOC`. No `__PLACEHOLDER__`: the doc carries no runtime data,
-   so there is nothing to splice at boot.
-2. ✅ **Done** — pushed raw (like `ARTIFACT_TOOL_DOC`); no `pptToolDoc()`
-   accessor and no catalog loader were needed.
-3. ✅ **Done (step 2)** — `parts.push(PPT_TOOL_DOC);` in
-   `systemPrompt()`, immediately after `pdfToolDoc()`.
-4. ✅ **Done (step 2)** — `documentRequestNote()` routes `.pptx` /
-   "PowerPoint" / "Presentation" to the PPTX HTML tool (see §7).
-5. ✅ **Not needed** — no boot loader: the tool description is a constant
-   and the conversion library is imported on demand at download time, so
-   boot never waits on the network.
-6. ✅ **Kept** — the single-turn contract still holds: short visible plan
-   → exactly ONE ` ```pptx ` fence carrying `{"filename", "html"}` → 1–3
-   sentence note. `extractPptxOps()` and `pptxCardHtml()` rely on it.
-7. ✅ **Done** — `test-pptx-pipeline.cjs` (`npm run test:pptx`, zero
-   dependencies) lifts the real parser/builder out of `app.js` and checks
-   the ten HTML blueprints, spacing rules, and download/preview wiring. It
-   is also syntax-gated by `npm run check`; visual rendering still needs a
-   browser and a presentation viewer.
+- `systemPrompt()` pushes `PPT_TOOL_DOC`; no boot-time PowerPoint loader is
+  necessary. The converter loads lazily on Download.
+- `extractPptxOps()` parses PPTX JSON strictly and strips the payload before
+  the tolerant DOC/PDF/task parsers see it. `validatePptxData()` and
+  `renderPptxSlides()` enforce the contract and generate escaped markup.
+- `runPptxOps()` checks browser fit and stores an HTML snapshot. Saved legacy
+  HTML decks remain previewable and downloadable through the same card.
+- `test-pptx-pipeline.cjs` checks the parser, schema bounds, app templates,
+  errors, legacy compatibility and download/preview wiring. Use `npm run
+  test:pptx` and `npm run check`; visual QA still needs a browser and viewer.
