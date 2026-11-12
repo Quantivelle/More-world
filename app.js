@@ -4023,43 +4023,108 @@ Guidelines:
 Before the PPTX block, write a short 2-4 line plan stating the chosen theme as "Theme: <name>". Immediately emit exactly ONE fenced block using the label pptx.
 
 ${"```"}pptx
-{"filename": "my-deck.pptx", "html": "<div class='slide' style='width: 960px; height: 540px; background: #111827; color: #F9FAFB; display: flex; flex-direction: column; justify-content: center; padding: 60px; box-sizing: border-box;'><h1 style='color: #3B82F6;'>Deck Title</h1><p>Subtitle here</p></div>"}
+{"filename": "my-deck.pptx", "html": "<div class='slide' style='width:960px;height:540px;box-sizing:border-box;padding:60px;background:#111827;color:#F9FAFB;display:flex;flex-direction:column;justify-content:center;'><h1 style='color:#3B82F6;font-size:56px;margin:0 0 20px 0;'>Deck Title</h1><p style='font-size:24px;margin:0;'>Subtitle here</p></div>"}
 ${"```"}
 
 === THE THEME MATRIX ===
-Choose ONE theme and apply its exact background, text and accent colours to EVERY slide. Use the hex values, not CSS variables. Typography is supplied by the app.
-- Midnight: #111827 / #F9FAFB / #3B82F6
-- Obsidian: #000000 / #FFFFFF / #FBBF24
-- Ocean: #0F172A / #E2E8F0 / #0EA5E9
-- Crimson: #2A0A0A / #FEF2F2 / #EF4444
-- Minimal: #FFFFFF / #111827 / #6366F1
-- Vintage: #FDF6E3 / #334155 / #D97706
-- Pastel: #FDF2F8 / #4C0519 / #EC4899
-- Corporate: #F3F4F6 / #111827 / #0284C7
-- Nature: #F0FDF4 / #14532D / #16A34A
-- Slate: #1E293B / #F1F5F9 / #10B981
+Choose ONE theme. Each row is background / text / accent / card support. Use hex values, not CSS variables.
+- Midnight: #111827 / #F9FAFB / #3B82F6 / #1F2937
+- Obsidian: #000000 / #FFFFFF / #FBBF24 / #1A1A1A
+- Ocean: #0F172A / #E2E8F0 / #0EA5E9 / #1E293B
+- Crimson: #2A0A0A / #FEF2F2 / #EF4444 / #451A1A
+- Minimal: #FFFFFF / #111827 / #6366F1 / #F3F4F6
+- Vintage: #FDF6E3 / #334155 / #D97706 / #F5E9CD
+- Pastel: #FDF2F8 / #4C0519 / #EC4899 / #FCE7F3
+- Corporate: #F3F4F6 / #111827 / #0284C7 / #E5E7EB
+- Nature: #F0FDF4 / #14532D / #16A34A / #DCFCE7
+- Slate: #1E293B / #F1F5F9 / #10B981 / #334155
 
-=== THE 10 MASTER LAYOUTS ===
-Every .slide MUST have width: 960px; height: 540px; box-sizing: border-box; padding: 60px; and the chosen theme colours. Use inline styles for layout and colour only; no <style>, <script>, <img>, <link>, <svg>, or external assets. Use <h2> for slide titles except the cover, section divider and closing, which use <h1>. Use class='pptx-number' for prominent numbers or Q&A.
-1. COVER: centered. Include a meaningful h1 title AND a p subtitle, not just a year.
-2. AGENDA: h2 and separate flex-row divs, each with a number and text.
-3. SECTION DIVIDER: centered prominent number and h1.
-4. TWO-COLUMN: a column slide with h2 above a flex row with gap: 40px. The row has exactly two child divs (flex: 1), each with an h3 and a p.
-5. THREE-CARD: three separate card divs with a tinted background, padding: 20px and border-radius: 8px. Each has an h3 and a p; use gap: 16px.
-6. STATS/HERO: centered prominent number with its complete unit (for example 73%) and a p explaining it.
-7. QUOTE: italic p and a separate p for the author.
-8. TIMELINE: a flex row with gap: 20px and 3 or 4 separate card divs. Each card has a top border, h4 and p; never put all events in one paragraph.
-9. Q&A: centered prominent "Q&A" and a p.
-10. CLOSING: centered h1 and p with a complete takeaway.
+=== THE 10 MASTER LAYOUTS (copy the structure exactly) ===
+Choose the layouts needed for the requested slide count, not all ten unless requested. Each root is a 960x540 flex-column slide with 60px padding. The colours below are Midnight examples: replace them with the selected theme, including the card support colour. Inline sizes and margins are part of the blueprint; do not omit the inner wrappers or merge elements. Escape double quotes and newlines when putting these blueprints inside the JSON html string.
 
-=== STRICT CONTENT RULES ===
-1. NO MARKDOWN: Never write ##, ** or other Markdown syntax in slide text. Use HTML tags.
-2. NO LATEX: Write plain text. Use % instead of \\( \\% \\).
-3. NO CONCATENATION: Do not mash headings, sentences or events together. Each bullet point MUST be wrapped in its own <p> or <div>.
-4. NO WALLS OF TEXT: Max 15 words per paragraph and 3-4 cards per slide. Edit for brevity when the slide count is fixed; otherwise split excess content into another slide.
-5. NO DUPLICATE HEADINGS: Never write <h3>Title</h3><p>Title description</p>. The paragraph must only contain the description.
-6. Write complete, accurate, spell-checked sentences and preserve units and percent signs. Match the requested slide count. Escape any double quotes inside the JSON HTML string.
-7. After the JSON block, add 1-3 concise sentences explaining the slides.`;
+LAYOUT 1 — COVER:
+<div class="slide" style="width:960px;height:540px;box-sizing:border-box;padding:60px;background:#111827;color:#F9FAFB;display:flex;flex-direction:column;justify-content:center;">
+  <h1 style="color:#3B82F6;font-size:56px;margin:0 0 20px 0;">{{Deck Title}}</h1>
+  <p style="font-size:24px;margin:0;">{{Subtitle}}</p>
+</div>
+
+LAYOUT 2 — AGENDA:
+<div class="slide" style="width:960px;height:540px;box-sizing:border-box;padding:60px;background:#111827;color:#F9FAFB;display:flex;flex-direction:column;justify-content:flex-start;">
+  <h2 style="color:#3B82F6;font-size:40px;margin:0 0 40px 0;">{{Agenda Title}}</h2>
+  <div style="display:flex;align-items:center;gap:20px;margin-bottom:20px;"><span style="color:#3B82F6;font-size:32px;font-weight:bold;">1</span><p style="font-size:22px;margin:0;">{{Item 1}}</p></div>
+  <div style="display:flex;align-items:center;gap:20px;margin-bottom:20px;"><span style="color:#3B82F6;font-size:32px;font-weight:bold;">2</span><p style="font-size:22px;margin:0;">{{Item 2}}</p></div>
+  <div style="display:flex;align-items:center;gap:20px;margin-bottom:20px;"><span style="color:#3B82F6;font-size:32px;font-weight:bold;">3</span><p style="font-size:22px;margin:0;">{{Item 3}}</p></div>
+  <div style="display:flex;align-items:center;gap:20px;margin-bottom:20px;"><span style="color:#3B82F6;font-size:32px;font-weight:bold;">4</span><p style="font-size:22px;margin:0;">{{Item 4}}</p></div>
+</div>
+
+LAYOUT 3 — SECTION DIVIDER:
+<div class="slide" style="width:960px;height:540px;box-sizing:border-box;padding:60px;background:#111827;color:#F9FAFB;display:flex;flex-direction:column;justify-content:center;text-align:center;align-items:center;">
+  <span style="color:#3B82F6;font-size:96px;font-weight:bold;line-height:1;">{{02}}</span>
+  <h1 style="color:#F9FAFB;font-size:48px;margin:20px 0 0 0;">{{Section Title}}</h1>
+</div>
+
+LAYOUT 4 — TWO-COLUMN:
+<div class="slide" style="width:960px;height:540px;box-sizing:border-box;padding:60px;background:#111827;color:#F9FAFB;display:flex;flex-direction:column;justify-content:flex-start;">
+  <h2 style="color:#3B82F6;font-size:40px;margin:0 0 40px 0;">{{Slide Title}}</h2>
+  <div style="display:flex;flex-direction:row;gap:40px;">
+    <div style="flex:1;"><h3 style="color:#3B82F6;font-size:28px;margin:0 0 12px 0;">{{Left Heading}}</h3><p style="font-size:18px;margin:0;line-height:1.5;">{{Left Body}}</p></div>
+    <div style="flex:1;"><h3 style="color:#3B82F6;font-size:28px;margin:0 0 12px 0;">{{Right Heading}}</h3><p style="font-size:18px;margin:0;line-height:1.5;">{{Right Body}}</p></div>
+  </div>
+</div>
+
+LAYOUT 5 — THREE-CARD:
+<div class="slide" style="width:960px;height:540px;box-sizing:border-box;padding:60px;background:#111827;color:#F9FAFB;display:flex;flex-direction:column;justify-content:flex-start;">
+  <h2 style="color:#3B82F6;font-size:40px;margin:0 0 30px 0;">{{Slide Title}}</h2>
+  <div style="display:flex;flex-direction:column;gap:16px;">
+    <div style="background:#1F2937;padding:20px;border-radius:8px;"><h3 style="color:#3B82F6;font-size:24px;margin:0 0 8px 0;">{{Card 1 Title}}</h3><p style="font-size:18px;margin:0;">{{Card 1 Body}}</p></div>
+    <div style="background:#1F2937;padding:20px;border-radius:8px;"><h3 style="color:#3B82F6;font-size:24px;margin:0 0 8px 0;">{{Card 2 Title}}</h3><p style="font-size:18px;margin:0;">{{Card 2 Body}}</p></div>
+    <div style="background:#1F2937;padding:20px;border-radius:8px;"><h3 style="color:#3B82F6;font-size:24px;margin:0 0 8px 0;">{{Card 3 Title}}</h3><p style="font-size:18px;margin:0;">{{Card 3 Body}}</p></div>
+  </div>
+</div>
+
+LAYOUT 6 — STATS/HERO:
+<div class="slide" style="width:960px;height:540px;box-sizing:border-box;padding:60px;background:#111827;color:#F9FAFB;display:flex;flex-direction:column;justify-content:center;text-align:center;align-items:center;">
+  <span style="color:#3B82F6;font-size:96px;font-weight:bold;line-height:1;">{{73%}}</span>
+  <p style="font-size:24px;margin:20px 0 0 0;max-width:700px;">{{Full sentence explaining the statistic}}</p>
+</div>
+
+LAYOUT 7 — QUOTE:
+<div class="slide" style="width:960px;height:540px;box-sizing:border-box;padding:60px;background:#111827;color:#F9FAFB;display:flex;flex-direction:column;justify-content:center;">
+  <p style="font-size:32px;font-style:italic;margin:0 0 30px 0;line-height:1.4;">"{{The quote}}"</p>
+  <p style="font-size:20px;color:#3B82F6;margin:0;">— {{Author}}</p>
+</div>
+
+LAYOUT 8 — TIMELINE:
+<div class="slide" style="width:960px;height:540px;box-sizing:border-box;padding:60px;background:#111827;color:#F9FAFB;display:flex;flex-direction:column;justify-content:flex-start;">
+  <h2 style="color:#3B82F6;font-size:40px;margin:0 0 40px 0;">{{Slide Title}}</h2>
+  <div style="display:flex;flex-direction:row;gap:20px;align-items:flex-start;">
+    <div style="flex:1;border-top:4px solid #3B82F6;padding-top:16px;"><h4 style="color:#3B82F6;font-size:20px;margin:0 0 8px 0;">{{Event 1 Title}}</h4><p style="font-size:16px;margin:0;">{{Event 1 Body}}</p></div>
+    <div style="flex:1;border-top:4px solid #3B82F6;padding-top:16px;"><h4 style="color:#3B82F6;font-size:20px;margin:0 0 8px 0;">{{Event 2 Title}}</h4><p style="font-size:16px;margin:0;">{{Event 2 Body}}</p></div>
+    <div style="flex:1;border-top:4px solid #3B82F6;padding-top:16px;"><h4 style="color:#3B82F6;font-size:20px;margin:0 0 8px 0;">{{Event 3 Title}}</h4><p style="font-size:16px;margin:0;">{{Event 3 Body}}</p></div>
+  </div>
+</div>
+
+LAYOUT 9 — Q&A:
+<div class="slide" style="width:960px;height:540px;box-sizing:border-box;padding:60px;background:#111827;color:#F9FAFB;display:flex;flex-direction:column;justify-content:center;text-align:center;align-items:center;">
+  <span style="color:#3B82F6;font-size:72px;font-weight:bold;">Q&A</span>
+  <p style="font-size:24px;margin:20px 0 0 0;">{{Prompt for the audience}}</p>
+</div>
+
+LAYOUT 10 — CLOSING:
+<div class="slide" style="width:960px;height:540px;box-sizing:border-box;padding:60px;background:#111827;color:#F9FAFB;display:flex;flex-direction:column;justify-content:center;text-align:center;align-items:center;">
+  <h1 style="color:#3B82F6;font-size:48px;margin:0 0 20px 0;">{{Closing Title}}</h1>
+  <p style="font-size:24px;margin:0;">{{Closing message}}</p>
+</div>
+
+=== STRICT RULES ===
+1. Copy the layout blueprints EXACTLY. Do not change the div structure. Use only the number of slides requested.
+2. Replace the {{curly brace}} placeholders with complete, specific content, then remove the braces. The cover needs a title and subtitle; preserve units and percent signs. Use a statistic or quote only when appropriate and accurate.
+3. Apply the chosen theme by replacing #111827 (background), #F9FAFB (text), #3B82F6 (accent), and #1F2937 (card support) with that theme's four hex colours.
+4. NEVER use Markdown (##, **) or LaTeX in slide text. Only HTML tags; no scripts, stylesheets, images, SVG, or external assets.
+5. NEVER write a paragraph longer than 15 words. Keep titles short enough to fit on one line. In THREE-CARD, keep each card heading on one line and each body to one short line of at most 8 words; 15 words can overflow this layout. If the requested count is fixed, shorten text instead of adding slides.
+6. NEVER duplicate the heading inside its paragraph or concatenate unrelated text.
+7. Inside the pptx block output ONLY valid JSON with "filename" and "html" keys. The html value is one long string containing all slides; escape double quotes, backslashes, and newlines in JSON.
+8. After the JSON block, add 1-3 sentences explaining the slides.`;
 
   const PDF_TOOL_DOC = `You can generate a real premium PDF (.pdf) for the user. Before the PDF block, write a short 2-5 line plan describing the PDF purpose, the document style, the visual theme, and the filename. Emit exactly one fenced block using the label pdf:
 
@@ -6893,6 +6958,16 @@ Rules: only save personal, durable facts about the user — never secrets, crede
      same rules; removing their wrapper also removes the stylesheet. Defaults
      for font sizes remain overridable by inline layout choices on older decks. */
   function applyPptxStyles(container) {
+    /* Centered flex children otherwise export as text boxes only as wide as
+       the browser's font metrics. A viewer substituting fonts can wrap a
+       short label (such as Q&A) onto the next element. Keep these boxes as
+       wide as their content area without changing inline sizes or margins. */
+    container.querySelectorAll(".slide").forEach((slide) => {
+      if (slide.style.display === "flex" && slide.style.flexDirection === "column" &&
+          slide.style.alignItems === "center" && slide.style.textAlign === "center") {
+        slide.classList.add("pptx-centered-content");
+      }
+    });
     const globalStyles = `
 .pptx-render-scope .slide {
   font-family: 'Inter', 'Arial', sans-serif;
@@ -6905,21 +6980,23 @@ Rules: only save personal, durable facts about the user — never secrets, crede
   font-weight: bold !important;
   letter-spacing: -0.02em !important;
   line-height: 1.15 !important;
-  margin: 0 0 16px 0 !important;
 }
 .pptx-render-scope .slide h1 { font-size: 56px; }
 .pptx-render-scope .slide h2 { font-size: 40px; }
 .pptx-render-scope .slide h3 { font-size: 26px; }
 .pptx-render-scope .slide h4 { font-size: 20px; }
+/* Inline line heights in the blueprints take precedence over this default. */
 .pptx-render-scope .slide p, .pptx-render-scope .slide li,
-.pptx-render-scope .slide div {
+.pptx-render-scope .slide span {
   font-family: 'Inter', 'Arial', sans-serif !important;
-  font-weight: normal !important;
-  line-height: 1.45 !important;
+  line-height: 1.45;
 }
-.pptx-render-scope .slide p, .pptx-render-scope .slide li { margin: 0 !important; }
-/* Do not override explicit margins on structural divs used for layout. */
-.pptx-render-scope .slide div { margin: 0; }
+.pptx-render-scope .slide p, .pptx-render-scope .slide li { font-weight: normal !important; }
+/* Blueprint numbers set bold inline; do not override that weight. */
+.pptx-render-scope .slide span { font-weight: normal; }
+.pptx-render-scope .slide.pptx-centered-content > h1,
+.pptx-render-scope .slide.pptx-centered-content > p,
+.pptx-render-scope .slide.pptx-centered-content > span { width: 100%; }
 .pptx-render-scope .slide .pptx-number {
   font-family: 'Montserrat', 'Arial', sans-serif !important;
   font-weight: bold !important;

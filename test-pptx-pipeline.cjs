@@ -334,12 +334,12 @@ return { downloadPptx, isBusy: () => pptxBusy };
   const docAt = src.indexOf("const PPT_TOOL_DOC = `");
   const docSrc = src.slice(docAt, src.indexOf("`;", docAt));
   check("the tool doc demands JSON with filename + html", /"filename": "my-deck\.pptx"/.test(docSrc) && /"html":/.test(docSrc));
-  const layoutNames = docSrc.match(/^\d{1,2}\. (?:COVER|AGENDA|SECTION DIVIDER|TWO-COLUMN|THREE-CARD|STATS\/HERO|QUOTE|TIMELINE|Q&A|CLOSING):/gm) || [];
-  check("the tool doc ships all 10 master layouts", layoutNames.length === 10, layoutNames.length + " layouts");
-  const themeRows = docSrc.match(/^- [A-Za-z]+: #[0-9A-F]{6} \/ #[0-9A-F]{6} \/ #[0-9A-F]{6}$/gm) || [];
-  check("the content-first prompt offers ten colour themes", /=== THE THEME MATRIX ===/.test(docSrc) && /Choose ONE theme/.test(docSrc) && themeRows.length === 10, themeRows.length + " themes");
-  check("the example uses real theme colours", /background: #111827; color: #F9FAFB/.test(docSrc) && /color: #3B82F6/.test(docSrc));
-  check("the prompt asks for hex values instead of CSS variables", /Use the hex values, not CSS variables/.test(docSrc));
+  const layoutNames = docSrc.match(/^LAYOUT \d+ — (?:COVER|AGENDA|SECTION DIVIDER|TWO-COLUMN|THREE-CARD|STATS\/HERO|QUOTE|TIMELINE|Q&A|CLOSING):/gm) || [];
+  check("the tool doc ships all 10 exact master blueprints", layoutNames.length === 10, layoutNames.length + " layouts");
+  const themeRows = docSrc.match(/^- [A-Za-z]+: #[0-9A-F]{6} \/ #[0-9A-F]{6} \/ #[0-9A-F]{6} \/ #[0-9A-F]{6}$/gm) || [];
+  check("the prompt offers ten colour themes including card support", /=== THE THEME MATRIX ===/.test(docSrc) && /Choose ONE theme/.test(docSrc) && themeRows.length === 10, themeRows.length + " themes");
+  check("the example uses real theme colours", /background:#111827;color:#F9FAFB/.test(docSrc) && /color:#3B82F6/.test(docSrc));
+  check("the prompt asks for hex values instead of CSS variables", /Use hex values, not CSS variables/.test(docSrc));
   /* the deck may not carry an outside file: an <img> or an <svg> has no
      PowerPoint shape to become, so the runtime drops them instead */
   const sanitizeBody = extract("sanitizeSlideHtml");
@@ -370,37 +370,75 @@ return { downloadPptx, isBusy: () => pptxBusy };
   check("an unquoted primary with a quoted fallback is repaired", normalizeSlideHtml("<p style='font-family: Inter, 'Arial', sans-serif;' title='keep'>x</p>") === "<p style='font-family: Inter, Arial, sans-serif;' title='keep'>x</p>");
   check("a double-quoted primary with a quoted fallback is repaired", normalizeSlideHtml(`<p style='font-family: "Inter", 'Arial', sans-serif;' title='keep'>x</p>`) === `<p style='font-family: "Inter", Arial, sans-serif;' title='keep'>x</p>`);
   check("a fallback at the end of a style is repaired", normalizeSlideHtml("<p style='font-family: 'Inter', 'Arial'' class='copy'>x</p>") === "<p style='font-family: Inter, Arial' class='copy'>x</p>");
-  const rulesBlock = docSrc.slice(docSrc.indexOf("=== STRICT CONTENT RULES ==="));
+  const rulesBlock = docSrc.slice(docSrc.indexOf("=== STRICT RULES ==="));
   const ruleCount = (rulesBlock.match(/^\d\. /gm) || []).length;
-  check("the content rules block has seven rules", ruleCount === 7, ruleCount + " rules");
-  check("Markdown is banned from slide text", /NO MARKDOWN/.test(docSrc) && /Never write ##, \*\*/.test(docSrc));
-  check("LaTeX is banned from slide text", /NO LATEX/.test(docSrc) && /Use % instead of/.test(docSrc));
-  check("headings and sentences must not be concatenated", /NO CONCATENATION/.test(docSrc) && /Each bullet point MUST be wrapped in its own <p> or <div>/.test(docSrc));
-  check("walls of text are banned", /NO WALLS OF TEXT/.test(docSrc) && /Max 15 words per paragraph/.test(docSrc));
-  check("fixed slide counts are preserved when shortening content", /Edit for brevity when the slide count is fixed/.test(docSrc) && /Match the requested slide count/.test(docSrc));
-  check("repeating a heading inside its paragraph is banned", /NO DUPLICATE HEADINGS/.test(docSrc) && /Never write <h3>Title<\/h3><p>Title description<\/p>/.test(docSrc));
-  check("the prompt requires cover title and subtitle", /COVER:.*meaningful h1 title AND a p subtitle, not just a year/.test(docSrc));
-  check("two-column layout keeps its title above two separate cards", /TWO-COLUMN:.*h2 above a flex row.*exactly two child divs.*h3 and a p/.test(docSrc));
-  check("timeline events are separate cards", /TIMELINE:.*3 or 4 separate card divs.*h4 and p.*never put all events in one paragraph/.test(docSrc));
-  check("statistics retain their units", /complete unit \(for example 73%\)/.test(docSrc) && /preserve units and percent signs/.test(docSrc));
-  check("slide titles use h2 with the specified exceptions", /Use <h2> for slide titles except the cover, section divider and closing, which use <h1>/.test(docSrc));
+  check("the strict blueprint rules contain eight rules", ruleCount === 8, ruleCount + " rules");
+  check("blueprint structure must be copied exactly", /Copy the layout blueprints EXACTLY\. Do not change the div structure/.test(rulesBlock));
+  check("placeholders are replaced and braces removed", /Replace the \{\{curly brace\}\} placeholders/.test(rulesBlock) && /remove the braces/.test(rulesBlock));
+  check("all four theme colours, including card support, are replaced", /#111827 \(background\).*#F9FAFB \(text\).*#3B82F6 \(accent\).*#1F2937 \(card support\)/.test(rulesBlock));
+  check("Markdown and LaTeX are banned from slide text", /NEVER use Markdown \(##, \*\*\) or LaTeX/.test(rulesBlock));
+  check("long paragraphs and duplicate headings are banned", /paragraph longer than 15 words/.test(rulesBlock) && /NEVER duplicate the heading inside its paragraph/.test(rulesBlock));
+  check("three-card copy is short enough for its tight vertical layout", /THREE-CARD.*heading on one line.*body to one short line of at most 8 words/.test(rulesBlock));
+  check("fixed slide counts are preserved", /Use only the number of slides requested/.test(rulesBlock) && /shorten text instead of adding slides/.test(rulesBlock));
+  check("units and percentages are preserved", /preserve units and percent signs/.test(rulesBlock));
+  check("JSON quotes and newlines must be escaped", /escape double quotes, backslashes, and newlines in JSON/.test(rulesBlock));
   check("the plan must name the chosen theme", /Theme: <name>/.test(docSrc));
-  check("the model is not tasked with typography styling", /Typography is supplied by the app/.test(docSrc) && !/font-family:|font-weight:|letter-spacing:|line-height:/.test(docSrc));
 
-  /* Evaluate the real prompt and both examples, not just the source text. */
+  /* Evaluate the actual prompt. Parse every blueprint's element tree without
+     browser dependencies, then pin its nested structure and inline spacing. */
   const runtimeDoc = new Function(docSrc + "`;\nreturn PPT_TOOL_DOC;")();
   const exampleText = (runtimeDoc.match(/```pptx\n([\s\S]*?)\n```/) || [])[1];
   let example = {};
   try { example = JSON.parse(exampleText); } catch (_) {}
-  check("the prompt example is valid JSON with a title and subtitle", example.filename === "my-deck.pptx" && /<h1\b[^>]*>Deck Title<\/h1><p>Subtitle here<\/p>/.test(example.html || ""));
-  check("the prompt example leaves typography to the app", !/font-family|font-weight|line-height|letter-spacing/.test(example.html || ""));
-  check("the runtime LaTeX example retains single backslashes", runtimeDoc.includes("\\( \\% \\)"));
+  check("the prompt example is valid JSON with a title and subtitle", example.filename === "my-deck.pptx" && /<h1\b[^>]*>Deck Title<\/h1><p\b[^>]*>Subtitle here<\/p>/.test(example.html || ""));
+  check("the example preserves the cover spacing", /font-size:56px;margin:0 0 20px 0/.test(example.html || ""));
+  const blueprints = {};
+  const bpRe = /^LAYOUT (\d+) — ([^\n:]+):\n([\s\S]*?)(?=\n\nLAYOUT \d+ —|\n\n=== STRICT RULES ===)/gm;
+  let bp;
+  while ((bp = bpRe.exec(runtimeDoc))) blueprints[Number(bp[1])] = { name: bp[2], html: bp[3] };
+  const parseTree = (html) => {
+    const root = { children: [] }, stack = [root];
+    const tokens = String(html).match(/<\/?[a-z][^>]*>/gi) || [];
+    for (const token of tokens) {
+      const match = /^<(\/)?([a-z][a-z0-9-]*)\b/i.exec(token);
+      if (!match) return null;
+      const tag = match[2].toLowerCase();
+      if (match[1]) { if (stack.length === 1 || stack.pop().tag !== tag) return null; }
+      else { const node = { tag, open: token, children: [] }; stack[stack.length - 1].children.push(node); stack.push(node); }
+    }
+    return stack.length === 1 && root.children.length === 1 ? root.children[0] : null;
+  };
+  const tags = (node) => (node && node.children || []).map((n) => n.tag).join(",");
+  const trees = Object.fromEntries(Object.entries(blueprints).map(([id, data]) => [id, parseTree(data.html)]));
+  check("all ten blueprints contain one balanced slide root", Object.keys(blueprints).length === 10 && Object.values(trees).every((tree) => tree && tree.tag === "div" && /class="slide"/.test(tree.open)));
+  check("every blueprint carries the required dimensions and padding", Object.values(trees).every((tree) => tree && /width:960px;height:540px;box-sizing:border-box;padding:60px;/.test(tree.open)));
+  check("cover has distinct title and subtitle with a 20px gap", tags(trees[1]) === "h1,p" && /margin:0 0 20px 0/.test(trees[1].children[0].open));
+  check("agenda has four separate number-and-text flex rows", tags(trees[2]) === "h2,div,div,div,div" && trees[2].children.slice(1).every((row) => tags(row) === "span,p" && /display:flex/.test(row.open) && /gap:20px/.test(row.open)));
+  check("agenda keeps its title and row margins and bold numbers", /margin:0 0 40px 0/.test(trees[2].children[0].open) && trees[2].children.slice(1).every((row) => /margin-bottom:20px/.test(row.open) && /font-weight:bold/.test(row.children[0].open) && /margin:0/.test(row.children[1].open)));
+  check("section divider has a number and title", tags(trees[3]) === "span,h1");
+  check("section divider keeps its tight number line height and title margin", /line-height:1;/.test(trees[3].children[0].open) && /margin:20px 0 0 0/.test(trees[3].children[1].open));
+  check("two-column blueprint has two independent heading-and-body columns", tags(trees[4]) === "h2,div" && /flex-direction:row;gap:40px/.test(trees[4].children[1].open) && tags(trees[4].children[1]) === "div,div" && trees[4].children[1].children.every((col) => tags(col) === "h3,p"));
+  check("two columns retain heading margins and body line heights", trees[4].children[1].children.every((col) => /margin:0 0 12px 0/.test(col.children[0].open) && /line-height:1\.5/.test(col.children[1].open)));
+  check("three-card blueprint has three rounded heading-and-body cards", tags(trees[5]) === "h2,div" && tags(trees[5].children[1]) === "div,div,div" && trees[5].children[1].children.every((card) => tags(card) === "h3,p" && /border-radius:8px/.test(card.open) && /background:#1F2937/.test(card.open)));
+  check("three-card blueprint retains its gap, padding and heading margin", /margin:0 0 30px 0/.test(trees[5].children[0].open) && /gap:16px/.test(trees[5].children[1].open) && trees[5].children[1].children.every((card) => /padding:20px/.test(card.open) && /margin:0 0 8px 0/.test(card.children[0].open)));
+  check("stats blueprint has a number with unit and separate explanation", tags(trees[6]) === "span,p" && blueprints[6].html.includes("{{73%}}") && /margin:20px 0 0 0/.test(trees[6].children[1].open));
+  check("stats number keeps its explicit line height", /line-height:1;/.test(trees[6].children[0].open));
+  check("quote and author are separate paragraphs", tags(trees[7]) === "p,p" && /font-style:italic/.test(trees[7].children[0].open) && /margin:0 0 30px 0/.test(trees[7].children[0].open) && /line-height:1\.4/.test(trees[7].children[0].open));
+  check("timeline blueprint has three separate bordered cards", tags(trees[8]) === "h2,div" && /flex-direction:row;gap:20px/.test(trees[8].children[1].open) && tags(trees[8].children[1]) === "div,div,div" && trees[8].children[1].children.every((card) => tags(card) === "h4,p" && /border-top:4px solid #3B82F6/.test(card.open)));
+  check("timeline keeps top padding and separate event margins", trees[8].children[1].children.every((card) => /padding-top:16px/.test(card.open) && /margin:0 0 8px 0/.test(card.children[0].open) && /margin:0/.test(card.children[1].open)));
+  check("Q&A and closing use separate heading and body elements", tags(trees[9]) === "span,p" && tags(trees[10]) === "h1,p");
+  check("Q&A and closing retain their 20px spacing", /margin:20px 0 0 0/.test(trees[9].children[1].open) && /margin:0 0 20px 0/.test(trees[10].children[0].open));
+  const quotedBlueprint = blueprints[7].html.replace(/\{\{[^}]+\}\}/g, "example");
+  const quotedJson = JSON.stringify({ filename: "quote.pptx", html: quotedBlueprint });
+  const roundTrip = extractPptxOps("```pptx\n" + quotedJson + "\n```");
+  check("blueprints with double quotes and newlines round-trip through the PPTX JSON parser", roundTrip.ops.length === 1 && roundTrip.ops[0].html === quotedBlueprint);
+
   const pptSkill = fs.readFileSync(path.join(__dirname, ".github", "skills", "pptx-generation", "SKILL.md"), "utf8");
   let skillExample = {};
   try { skillExample = JSON.parse((pptSkill.match(/```pptx\n([\s\S]*?)\n```/) || [])[1]); } catch (_) {}
-  check("the server-loaded skill example is valid content-first JSON", typeof skillExample.html === "string" && !/font-family|font-weight/.test(skillExample.html) && /<h1\b/.test(skillExample.html) && /<p>/.test(skillExample.html));
-  check("the server-loaded skill delegates typography to the app", /app supplies typography/i.test(pptSkill) && !/font-family:|font-weight:/.test(pptSkill));
-  check("the skill preserves distinct timeline cards and units", /separate card divs/.test(pptSkill) && /preserve their units/.test(pptSkill));
+  check("the server-loaded skill has a valid cover JSON example", typeof skillExample.html === "string" && /<h1\b/.test(skillExample.html) && /<p\b/.test(skillExample.html) && /margin:0 0 20px 0/.test(skillExample.html));
+  check("the skill agrees that blueprint sizes and margins are copied", /Copy the inline sizes, weights, layout, and margins/.test(pptSkill) && !/Do not write font styles/.test(pptSkill));
+  check("the skill preserves distinct timeline cards and units", /three separate card divs/.test(pptSkill) && /preserve their units/.test(pptSkill));
   check("the skill does not promise embedded fonts", /Fonts are not embedded\s+in the PPTX/.test(pptSkill));
 
   /* The actual injector adds a trusted stylesheet after model HTML is
@@ -410,16 +448,28 @@ return { downloadPptx, isBusy: () => pptxBusy };
   const fakeStyleDoc = { createElement(tag) { return { tagName: tag.toUpperCase(), textContent: "" }; } };
   const addStyles = new Function("document", injector + "\nreturn applyPptxStyles;")(fakeStyleDoc);
   const firstChild = {};
-  const scope = { firstChild, classList: { names: [], add(name) { this.names.push(name); } }, insertBefore(node, before) { this.injected = node; this.before = before; } };
+  const makeSlide = (style) => ({ style, classList: { names: [], add(name) { this.names.push(name); } } });
+  const centered = makeSlide({ display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center" });
+  const row = makeSlide({ display: "flex", flexDirection: "row", alignItems: "center", textAlign: "center" });
+  const agenda = makeSlide({ display: "flex", flexDirection: "column", alignItems: "", textAlign: "" });
+  const scope = {
+    firstChild,
+    classList: { names: [], add(name) { this.names.push(name); } },
+    querySelectorAll(selector) { return selector === ".slide" ? [centered, row, agenda] : []; },
+    insertBefore(node, before) { this.injected = node; this.before = before; },
+  };
   check("the style injector returns its original container", addStyles(scope) === scope);
   check("the stylesheet is trusted and added before slide content", scope.injected.tagName === "STYLE" && scope.before === firstChild);
   check("the wrapper is scoped to PPTX rendering", scope.classList.names.includes("pptx-render-scope"));
+  check("only centered flex columns get the font-substitution safeguard", centered.classList.names.includes("pptx-centered-content") && !row.classList.names.length && !agenda.classList.names.length);
   const css = scope.injected.textContent;
   check("headings use bold Montserrat with Arial fallback", /font-family: 'Montserrat', 'Arial', sans-serif !important/.test(css) && /font-weight: bold !important/.test(css));
   check("body text uses Inter with Arial fallback", /font-family: 'Inter', 'Arial', sans-serif !important/.test(css) && /font-weight: normal !important/.test(css));
-  check("headings have the requested spacing and line height", /letter-spacing: -0\.02em !important/.test(css) && /line-height: 1\.15 !important/.test(css) && /margin: 0 0 16px 0 !important/.test(css));
-  check("body text has the requested line height and zero margins", /line-height: 1\.45 !important/.test(css) && /\.slide p, [^\n]*\.slide li \{ margin: 0 !important; \}/.test(css));
-  check("structural div margins remain overridable", /\.slide div \{ margin: 0; \}/.test(css) && !/\.slide div \{ margin: 0 !important/.test(css));
+  check("headings have the requested letter spacing and line height", /letter-spacing: -0\.02em !important/.test(css) && /line-height: 1\.15 !important/.test(css));
+  check("body and span defaults preserve explicit inline line heights", /\.slide span \{[\s\S]*?font-family: 'Inter', 'Arial', sans-serif !important;[\s\S]*?line-height: 1\.45;/.test(css) && !/line-height: 1\.45 !important/.test(css));
+  check("the injector never resets margins on headings, body or structural divs", !/\bmargin(?:-[a-z]+)?\s*:/.test(css));
+  check("inline bold on blueprint number spans is not overridden", /\.slide span \{ font-weight: normal; \}/.test(css) && !/\.slide span \{ font-weight: normal !important/.test(css));
+  check("centered direct text gets wider export boxes without overriding inline widths", /\.pptx-centered-content > h1,[\s\S]*?\.pptx-centered-content > p,[\s\S]*?\.pptx-centered-content > span \{ width: 100%; \}/.test(css) && !/width:\s*100%\s*!important/.test(css));
   check("default title sizes and number styles are supplied by the app", /\.slide h1 \{ font-size: 56px; \}/.test(css) && /\.slide h2 \{ font-size: 40px; \}/.test(css) && /\.slide \.pptx-number \{[\s\S]*?font-size: 72px;/.test(css));
   check("slide overflow is clipped within the scoped stylesheet", /\.slide \{[^}]*overflow: hidden !important/s.test(css));
   check("the default sizes do not override explicit inline sizes", !/font-size:[^;]*!important/.test(css));
@@ -436,11 +486,11 @@ return { downloadPptx, isBusy: () => pptxBusy };
   /* Match the ten new themes exactly, while retaining legacy palette names
      for presentations saved before the prompt was simplified. */
   const promptThemes = {};
-  const themeRe = /^- ([A-Za-z]+): (#[0-9A-F]{6}) \/ (#[0-9A-F]{6}) \/ (#[0-9A-F]{6})$/gm;
+  const themeRe = /^- ([A-Za-z]+): (#[0-9A-F]{6}) \/ (#[0-9A-F]{6}) \/ (#[0-9A-F]{6}) \/ (#[0-9A-F]{6})$/gm;
   let tm;
-  while ((tm = themeRe.exec(runtimeDoc))) promptThemes[tm[1].toLowerCase()] = { bg: tm[2], text: tm[3], accent: tm[4] };
+  while ((tm = themeRe.exec(runtimeDoc))) promptThemes[tm[1].toLowerCase()] = { bg: tm[2], text: tm[3], accent: tm[4], support: tm[5] };
   check("the matrix parses into ten named themes", Object.keys(promptThemes).length === 10, Object.keys(promptThemes).join(", "));
-  const drift = Object.keys(promptThemes).filter((n) => !THEME_MAP[n] || ["bg", "text", "accent"].some((k) => THEME_MAP[n][k] !== promptThemes[n][k]));
+  const drift = Object.keys(promptThemes).filter((n) => !THEME_MAP[n] || ["bg", "text", "accent", "support"].some((k) => THEME_MAP[n][k] !== promptThemes[n][k]));
   check("the app and prompt agree on all ten palette colours", drift.length === 0, drift.join(", "));
   check("legacy palette names still resolve for saved decks", paletteFromSummary("Theme: Vintage Olive").bg === "#EDE6D1" && paletteFromSummary("Theme: Academic Neutral").bg === "#F4EAE4");
 

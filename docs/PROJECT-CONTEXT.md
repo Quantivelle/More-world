@@ -25,13 +25,13 @@ Related docs: `TOOL-INSTRUCTIONS.md` (prompt docs), `RESPONSE-PARSER.md`
 | `websearch.js` | DuckDuckGo/SearXNG search engine + guarded `web_fetch` (SSRF-safe, redirect + size caps). |
 | `webdecide.js` | When-to-search decision policy (ported from the Claude app, stricter). |
 | `webstate.js` | Tool-approval state (allow once/always/per-chat/per-site/deny) + over/under-trigger tuning signals. |
-| `sw.js` | Network-first service worker; app-shell + CDN precache; cache `openchat-v37`. |
+| `sw.js` | Network-first service worker; app-shell + CDN precache; cache `openchat-v40`. |
 | `tools/build-templates.js` | Regenerates every `.docx` + `catalog.json` from code (zero-dep OOXML zip). |
 | `tools/generate_pdf_templates.js` | Generates PDF reference renders + `pdf_catalog.json` (pdfkit/pdf-lib). |
 | `tools/verify-templates.js` | Fills every template with fixture data, asserts tags replaced. |
 | `tools/verify-ppt-app.mjs` | 56 checks: the legacy PPT system stays gone, the HTML/PPTX tool is wired, and DOC/PDF/boot still work (`npm run verify:ppt`). |
 | `test-doc-pipeline.cjs` | Lifts DOC pipeline functions from `app.js` text, exercises them with DOM stubs. |
-| `test-pptx-pipeline.cjs` | Lifts the PPTX parser/builder out of `app.js` text, exercises them with stubs, and asserts the download/preview wiring (`npm run test:pptx`, 249 checks, zero deps). |
+| `test-pptx-pipeline.cjs` | Lifts the PPTX parser/builder out of `app.js` text, exercises them with stubs, and asserts the blueprints and download/preview wiring (`npm run test:pptx`, zero deps). |
 | `test_pdf.html`, `sanity_pdf.html` | Manual browser QA pages. |
 | `sanity_pptx_export.html` | Manual QA for the live PPTX engine: renders a hidden 960x540 slide, converts it with `dom-to-pptx`, and prints PASS/FAIL while downloading `sanity-test.pptx`. Open it with any static server (it is deliberately outside `PUBLIC_FILES`, like the other sanity pages). |
 | `.github/skills/{document,pdf,pptx}-generation,web-search/SKILL.md` | Agent skill docs; `pptx-generation` teaches the HTML/`dom-to-pptx` pipeline. |
@@ -125,19 +125,22 @@ fill-from-template function, and the deck-only IndexedDB cache.
 
 **The live flow, end to end:**
 
-0. **The design system** — `PPT_TOOL_DOC` focuses on slide content and
-   structure, with ten background/text/accent palettes and concise layout
-   rules. The server-loaded PPTX skill follows the same content-first
-   contract. `THEME_MAP` matches those ten themes and retains older names
-   so saved decks can still resolve their palette variables.
+0. **The design system** — `PPT_TOOL_DOC` gives the model ten fill-in-place
+   HTML blueprints and ten background/text/accent/card-support palettes.
+   It asks for at most 15 words per paragraph and tighter one-line copy for
+   the three-card layout. The server-loaded PPTX skill follows the same
+   contract. These are prompt instructions, not runtime guarantees: overly
+   long content can still be clipped. `THEME_MAP` matches the ten themes and
+   retains older names so saved decks can still resolve palette variables.
    After model HTML is sanitized, `applyPptxStyles()` injects trusted CSS
    scoped to the preview or off-screen export wrapper. Headings use bold
    Montserrat; body text uses Inter, both with Arial and sans-serif CSS
-   fallbacks. Defaults supply a type scale, and `pptx-number` marks a large
-   statistic. Existing inline sizes and structural div margins remain
-   overridable. Model-supplied `<style>` elements are removed rather than
-   being allowed to affect the rest of the application. The legacy quote
-   repair remains in `normalizeSlideHtml()` for older slide HTML.
+   fallbacks. Inline sizes, margins, body line heights and number-span
+   weights are retained. Centered flex-column text is given wider text boxes
+   to reduce wrapping when a presentation viewer substitutes a font; inline
+   widths and max-widths still take precedence. Model-supplied
+   `<style>` elements are removed rather than affecting the rest of the app.
+   The legacy quote repair remains in `normalizeSlideHtml()` for older HTML.
    `index.html` loads Montserrat + Inter from Google Fonts with
    `crossorigin="anonymous"`. `downloadPptx()` waits for fonts used by the
    off-screen slides before conversion, but requests `autoEmbedFonts: false`
@@ -187,7 +190,7 @@ fill-from-template function, and the deck-only IndexedDB cache.
 6. **Download** — `downloadPptx()` loads the library on demand
    (`https://esm.sh/dom-to-pptx@2.1.2`, jsDelivr bundle as fallback),
    renders the slides off-screen, and calls
-   `exportToPptx(slides, { skipDownload: true, layout: "LAYOUT_16x9" })`.
+   `exportToPptx(slides, { skipDownload: true, autoEmbedFonts: false, layout: "LAYOUT_16x9" })`.
    Three API facts are load-bearing and were verified against the package:
    - **one element per slide** — handing over the wrapper collapses the
      deck into a single slide;
@@ -201,7 +204,7 @@ fill-from-template function, and the deck-only IndexedDB cache.
    in the browser; nothing is uploaded.
 
 **Statuses:** `pptx` / `pptxerror` in `STATUS`, `STATUS_ICON`, and
-`STEP_INFO`. **Tests:** `npm run test:pptx` (249 checks).
+`STEP_INFO`. **Tests:** `npm run test:pptx`.
 
 ## 5. Rebuild seams for dom-to-pptx — all DONE
 

@@ -20,8 +20,8 @@ A slide builder, not a template picker. There is no catalog, no template
 id, and no field list to fill. You write the design.
 
 - You author one `<div class="slide">` per slide at **960 × 540 px**
-  (16:9 at 96 dpi), using inline styles for geometry and colour. The app
-  supplies typography in preview and export.
+  (16:9 at 96 dpi), copying the layout blueprint and its inline spacing,
+  sizes and colours. The app supplies font families in preview and export.
 - The app converts that HTML with a pinned CDN build of `dom-to-pptx`
   (loaded on demand, never at boot).
 - Everything happens on the user's device. Nothing is uploaded, and no
@@ -72,29 +72,35 @@ id, and no field list to fill. You write the design.
 ## The block payload
 
 ```pptx
-{"filename": "the-future-of-ai.pptx", "html": "<div class='slide' style='width: 960px; height: 540px; background: #111827; color: #F9FAFB; display: flex; flex-direction: column; justify-content: center; padding: 60px; box-sizing: border-box;'><h1 style='color: #3B82F6;'>The Future of AI</h1><p>A brief overview</p></div>"}
+{"filename": "the-future-of-ai.pptx", "html": "<div class='slide' style='width:960px;height:540px;box-sizing:border-box;padding:60px;background:#111827;color:#F9FAFB;display:flex;flex-direction:column;justify-content:center;'><h1 style='color:#3B82F6;font-size:56px;margin:0 0 20px 0;'>The Future of AI</h1><p style='font-size:24px;margin:0;'>A brief overview</p></div>"}
 ```
 
 - `filename` ends in `.pptx`; `html` is a string of slide elements.
 - Escape any double quotes used inside the JSON HTML string.
-- Use inline styles for layout and colour; the app supplies typography.
-  Do not write font styles or insert a stylesheet. Fonts are not embedded
-  in the PPTX, so viewers may substitute unavailable faces.
+- Copy the inline sizes, weights, layout, and margins in the chosen
+  `PPT_TOOL_DOC` blueprint. The app supplies font families; do not insert
+  a stylesheet. Fonts are not embedded in the PPTX, so viewers may
+  substitute unavailable faces.
 
 ## Structure and content
 
-- Each slide is 960 × 540 px, with 60 px padding and a consistent theme.
-  Use flexbox and solid colours. No `<style>`, scripts, SVG, images or links.
+- Copy the chosen `PPT_TOOL_DOC` blueprint structure exactly. Fill its
+  placeholders, swap all four theme colours (including card support), and
+  keep its inline sizes and margins. Escape double quotes and newlines in
+  the JSON string. Each slide is 960 × 540 px with 60 px padding.
+  Use no `<style>`, scripts, SVG, images or links.
 - A cover needs both a meaningful `<h1>` title and a subtitle `<p>`, not
   just a year. Use `<h2>` for other slide titles except dividers and closings.
 - A two-column slide has an `<h2>` above a flex row with two child divs;
   each child holds its own `<h3>` and `<p>`.
-- A timeline has three or four separate card divs, each with an `<h4>` and
-  `<p>`; never combine all events into a single paragraph. Use
-  `class='pptx-number'` on prominent numbers and preserve their units.
+- A timeline has three separate card divs, each with an `<h4>` and `<p>`;
+  never combine all events into a single paragraph. Copy the numbered span
+  markup for prominent numbers and preserve their units.
 - Use only HTML, not Markdown or LaTeX, in slide text. Do not concatenate
-  headings and paragraphs. Limit paragraphs to 15 words and slides to
-  3–4 cards; add slides only when consistent with the requested count.
+  headings and paragraphs. Limit paragraphs to 15 words and keep titles on
+  one line. In THREE-CARD, use a one-line heading and a one-line body of at
+  most 8 words for each card; 15-word bodies can overflow. Add slides only
+  when consistent with the requested count.
 - Write finished, specific, spell-checked content with complete sentences.
   Do not invent missing facts, truncate sentences, or drop percent signs.
 - Match the requested slide count. Vary layouts and close with a useful
