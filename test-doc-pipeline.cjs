@@ -40,6 +40,9 @@ function extract(name) {
 const parts = [
   "isDocFenceLang",
   "isPdfFenceLang",
+  "isPptxFenceLang",
+  "isTaskToolFenceLang",
+  "looksLikeToolCallCode",
   "md",
   "docTemplateKey",
   "isDocOpPayload",
@@ -164,6 +167,8 @@ const html2 = api.md(stream);
 check("half-written fence label hidden while streaming", !/work-report|"template"|"sections"/.test(html2), html2);
 const html3 = api.md('```json\n{"a":1}\n```');
 check("ordinary json still renders", /class="code-block"/.test(html3) && /&quot;a&quot;/.test(html3), html3);
+const htmlPptx = api.md('Plan.\n\n```pptx\n{"filename":"slides.pptx","html":"<div class=slide>Secret payload</div>"}\n```');
+check("PPTX fences remain hidden in shared markdown", /Plan\./.test(htmlPptx) && !/Secret payload|slides\.pptx/.test(htmlPptx), htmlPptx);
 
 console.log("\n4. live AI and skill linkage");
 const serverSource = fs.readFileSync(path.join(__dirname, "server.js"), "utf8");
