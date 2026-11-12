@@ -1,83 +1,101 @@
 ---
 name: pptx-generation
-description: "Creates editable PowerPoint presentations from validated JSON slide data and application-owned layouts. The browser converts the slides into native PowerPoint shapes on demand."
+description: "Creates editable PowerPoint presentations from semantic slide HTML and application-owned styles. The browser converts the slides into native PowerPoint shapes on demand."
 user-invocable: true
 disable-model-invocation: false
 ---
 
 # PowerPoint Generation
 
-When a user asks for a presentation file, write slide **data**, not HTML.
-The application validates your JSON, renders each slide from its own layouts
-and themes, and converts the slides to native, editable PowerPoint shapes on
-Download. Never substitute an HTML artifact or a Markdown outline for a
-requested `.pptx` file. Ordinary conversation about slide design does not
+When the user requests a presentation file, emit semantic slide HTML inside a
+`pptx` tool block. The application validates the markup, supplies the layout
+and typography, and converts the slides to editable PowerPoint shapes when the
+user chooses Download. Do not substitute an HTML artifact or Markdown outline
+for a requested `.pptx`. Ordinary discussion about slide design does not
 require a file.
 
 ## One-reply workflow
 
-1. Write a concise 2–4 line plan including `Theme: <name>` and the filename.
-2. Emit exactly one fenced block labelled `pptx` with the JSON described
-   below. Use valid JSON: double-quoted keys and strings, escaped quotes and
-   backslashes, and no comments, trailing commas or single-quoted strings.
-3. Follow the block with 1–3 concise sentences about the content. Do not
+1. Write a concise 2–4 line plan including `Theme: <name>`.
+2. Emit exactly one `pptx` fence containing valid JSON with exactly the two
+   keys `filename` and `html`. The `html` string contains all slide roots,
+   concatenated in order. Use double-quoted JSON strings and escape quotes,
+   backslashes and newlines correctly; no comments or trailing commas.
+3. Follow the block with 1–3 concise sentences explaining the slides. Do not
    claim the file is ready before the application displays its card.
 
 ```pptx
-{"version":1,"filename":"clean-energy.pptx","theme":"Nature","slides":[{"layout":"cover","title":"Clean Energy","subtitle":"A practical overview"},{"layout":"three-card","title":"Priorities","cards":[{"heading":"Generate","body":"Expand renewable power."},{"heading":"Store","body":"Balance supply and demand."},{"heading":"Connect","body":"Modernize the grid."}]}]}
+{"filename":"clean-energy.pptx","html":"<div class='slide center' style='background:#F0FDF4;color:#14532D;'><h1 style='color:#16A34A;'>Clean Energy</h1><p>A practical overview</p></div>"}
 ```
 
-The top-level object has exactly four required keys: `version` is the number
-`1`; `filename` is nonempty text of at most 100 characters (use `.pptx`);
-`theme` is one of **Midnight, Obsidian, Ocean, Crimson, Minimal, Vintage,
-Pastel, Corporate, Nature, Slate**; and `slides` is an array of 1–50 slide
-objects. No other keys are accepted. The application supplies all colours,
-fonts and layouts. It never accepts model-supplied HTML, CSS or custom styles
-for a new deck.
+Choose one theme and use its background, text and accent consistently:
 
-## Layouts and validation limits
+| Theme | Background | Text | Accent |
+| --- | --- | --- | --- |
+| Midnight | `#111827` | `#F9FAFB` | `#3B82F6` |
+| Obsidian | `#000000` | `#FFFFFF` | `#FBBF24` |
+| Ocean | `#0F172A` | `#E2E8F0` | `#0EA5E9` |
+| Crimson | `#2A0A0A` | `#FEF2F2` | `#EF4444` |
+| Minimal | `#FFFFFF` | `#111827` | `#6366F1` |
+| Vintage | `#FDF6E3` | `#334155` | `#D97706` |
+| Pastel | `#FDF2F8` | `#4C0519` | `#EC4899` |
+| Corporate | `#F3F4F6` | `#111827` | `#0284C7` |
+| Nature | `#F0FDF4` | `#14532D` | `#16A34A` |
+| Slate | `#1E293B` | `#F1F5F9` | `#10B981` |
 
-Every slide needs a `layout` and exactly the fields listed below. All text
-fields must be nonempty single-line strings, without control characters.
-Limits are **characters / whitespace-separated words**, with characters
-counted as Unicode code points. Array sizes are enforced; do not add keys.
+## Semantic layouts
 
-| `layout` | Required fields |
-| --- | --- |
-| `cover` | `title` 44/8; `subtitle` 90/15 |
-| `agenda` | `title` 36/6; `items` 1–4 strings, each 64/10 |
-| `section` | `number` 8/2 (a string like `"02"`); `title` 40/8 |
-| `two-column` | `title` 36/6; exactly 2 `columns`, each `{heading, body}` with heading 30/5 and body 140/15 |
-| `three-card` | `title` 36/6; exactly 3 `cards`, each `{heading, body}` with heading 28/5 and body 40/8 |
-| `stat` | `value` 12/2 (a string, preserving units like `"73%"`); `description` 90/15 |
-| `quote` | `quote` 140/15; `author` 50/8 |
-| `timeline` | `title` 36/6; exactly 3 `events`, each `{heading, body}` with heading 28/5 and body 100/15 |
-| `qa` | `title` 16/3 (for example `"Q&A"`); `prompt` 90/15 |
-| `closing` | `title` 40/8; `message` 90/15 |
+Every slide is a separate `<div class='slide'>` with its theme background and
+text colour; add `center` to centered slides. The snippets show structure:
+apply the selected root colours to each slide. The app supplies all sizing,
+spacing, typography and layout CSS.
 
-Keep three-card headings and bodies especially short: each should fit on one
-line. Use plain text, not Markdown or LaTeX. Match the requested slide count
-when it fits the 1–50 limit; vary the layouts and keep each slide focused.
-Preserve facts, units, percentages and complete meaning. Use a statistic or
-quote only when appropriate and accurate. Shorten the copy yourself rather
-than relying on the app to truncate or repair it. If the requested content
-cannot fit the limits, explain the limitation instead of emitting invalid
-data.
+1. **Cover:** `<div class='slide center'><h1>Title</h1><p>Subtitle</p></div>`
+2. **Agenda:** `<div class='slide'><h2>Title</h2><div class='cards'><div class='card'><h3>1. Item</h3></div><div class='card'><h3>2. Item</h3></div></div></div>`
+3. **Section:** `<div class='slide center'><span class='huge'>02</span><h1>Section</h1></div>`
+4. **Two-column:** `<div class='slide'><h2>Title</h2><div class='row'><div class='col'><h3>Left</h3><p>Body</p></div><div class='col'><h3>Right</h3><p>Body</p></div></div></div>`
+5. **Three-card:** `<div class='slide'><h2>Title</h2><div class='cards'><div class='card'><h3>Card 1</h3><p>Body</p></div><div class='card'><h3>Card 2</h3><p>Body</p></div><div class='card'><h3>Card 3</h3><p>Body</p></div></div></div>`
+6. **Stats:** `<div class='slide center'><span class='hero-number'>73%</span><p>Sentence</p></div>`
+7. **Quote:** `<div class='slide center'><p class='quote'>Quote</p><p>— Author</p></div>`
+8. **Timeline:** `<div class='slide'><h2>Title</h2><div class='timeline'><div style='border-top-color: YOUR_ACCENT;'><h4>Event 1</h4><p>Body</p></div><div style='border-top-color: YOUR_ACCENT;'><h4>Event 2</h4><p>Body</p></div></div></div>`
+9. **Q&A:** `<div class='slide center'><span class='huge'>Q&amp;A</span><p>Prompt</p></div>`
+10. **Closing:** `<div class='slide center'><h1>Title</h1><p>Message</p></div>`
+
+Use the exact requested number of slides (1–50); count the roots before
+sending. Choose appropriate layouts, not necessarily all ten. For a standard
+six-slide deck without a specified order, use cover, agenda, section,
+two-column, three-card and closing. Keep content concise and complete; retain
+facts, units and percentages and use statistics or quotations only when
+appropriate and accurate.
+
+Use only `div`, `h1`, `h2`, `h3`, `h4`, `p`, `span`, `ul`, `ol`, `li` and the
+classes `slide`, `center`, `row`, `col`, `cards`, `card`, `timeline`,
+`hero-number`, `huge`, `quote`. Do not nest slide roots. A row has exactly two
+columns, a cards group 1–4 cards and a timeline 2–4 events. Escape HTML text
+such as `&` and `<`.
+
+The only inline styles are six-digit hex colours from the selected theme:
+`background` / `color` on slide roots, `color` on `h1`/`h2`/`h3`, and
+`border-top-color` on timeline event divs. Never write sizing, positioning,
+fonts or other CSS. No scripts, stylesheets, external assets, links, Markdown
+(`##`, `**`) or LaTeX. Paragraphs are at most 15 words; do not repeat a
+heading as its paragraph. Keep cards short enough to fit. If the requested
+content cannot fit, explain the limitation instead of dropping slides or
+facts.
 
 ## How it works
 
 `PPT_TOOL_DOC` is included in the system prompt. `extractPptxOps()` strictly
-parses the fenced JSON, then `validatePptxData()` checks the version,
-fields, counts, theme and content limits. Invalid or incomplete JSON, invalid
-slide data, extra fields and model-authored HTML result in a visible error;
-they do not create a presentation card. The application escapes all slide
-text and generates the ten layouts in code. It checks browser layout for
-obvious clipping and reports an error instead of silently cutting text. It
-stores the resulting markup with the message, shows the Preview/Download
-card, and converts only on Download with `dom-to-pptx` in the browser.
-Existing saved HTML decks remain previewable and downloadable.
+parses the fenced JSON; `validateSemanticPptxData()` and
+`validateSemanticPptx()` check the fields, inert HTML structure, allowed
+classes/styles, colours and limits. Invalid or incomplete JSON and unsafe or
+invalid markup produce a visible error, not a partial card. The application
+checks browser layout for obvious clipping and stores a validated HTML
+snapshot with a `semantic-html-v1` format marker. Both Preview and Download
+sanitize the snapshot and apply the same scoped CSS; `dom-to-pptx` converts it
+only on Download. Existing saved `slide-data-v1` and legacy HTML decks remain
+previewable and downloadable using their original styles.
 
 Fonts are not embedded in the PPTX, so viewers may substitute unavailable
-faces. The application limits content and uses fixed layouts, but these cannot
-guarantee perfect fitting in every language, font or PowerPoint viewer. No
-PPTX bytes are uploaded to the server.
+faces. Browser fit checks cannot guarantee perfect layout in every language,
+font or PowerPoint viewer. No PPTX bytes are uploaded to the server.

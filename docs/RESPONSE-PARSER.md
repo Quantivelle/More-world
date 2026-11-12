@@ -11,7 +11,8 @@ Final processing extracts **PPTX first**, then memory, task, PDF and DOC
 operations. DOC/PDF/task parsing is tolerant; PPTX uses strict `JSON.parse`
 and returns `{ops, clean, summary, error}`. Invalid or incomplete PPTX data
 is removed from `clean` but is reported to the user, never repaired into a
-presentation. Schema validation happens in `validatePptxData()`.
+presentation. Object and markup validation happen in
+`validateSemanticPptxData()` and `validateSemanticPptx()`.
 
 ## 2. Fence labels and rendering
 
@@ -312,7 +313,7 @@ function extractDocOps(text) {
 In `stream()`'s final processing, `extractPptxOps(acc)` runs first. Its
 `clean` goes to `extractOps` → `extractTaskOps` → `extractPdfOps` →
 `extractDocOps`. This order prevents the tolerant parsers from interpreting
-fields or prose inside slide data as a different tool call. The resulting
+fields or prose inside slide HTML as a different tool call. The resulting
 `clean` becomes the visible answer. Builders run on their own parsed ops.
 
 PPTX parse errors or thrown validation/layout errors set `assistant.error`
@@ -336,17 +337,18 @@ standalone closing fence even after an unterminated string.
 
 A `json`, `json5`, `javascript`, `js` or unlabeled fence is claimed only when
 `looksLikeSlideDeck()` / `looksLikeSlideDeckText()` find deck markers;
-claimed generic blocks are still strict JSON. An older model response with
-`{filename, html}` is recognized when deck-shaped but fails the new schema.
-A normal HTML artifact or unrelated JSON stays untouched. The supported new
-payload is `{version: 1, filename, theme, slides}`; the exact ten layouts,
-fields and limits are in `PPT_TOOL_DOC`, the skill and
-`PPTX_LAYOUT_SCHEMAS`.
+claimed generic blocks are still strict JSON. A normal HTML artifact or
+unrelated JSON stays untouched. The supported new payload has exactly
+`{filename, html}`; the ten semantic layouts, allowed classes and theme
+colours are in `PPT_TOOL_DOC` and the skill.
 
-`renderPptxSlides()` generates escaped app-owned markup after validation.
-Previously saved messages that already have `pptx.html` are not parsed as new
-model output: `pptxRenderHtml()`, preview and download continue to support
-them. During state loading, a raw PPTX block from an interrupted reply is
-kept intact but removed from the input to tolerant Word/PDF recovery; it is
-not automatically built. `npm run test:pptx` covers strict parsing, schema
-errors, mixed file blocks, legacy snapshots and export wiring.
+`validateSemanticPptx()` parses the markup in an inert template, rejects
+unsupported elements, attributes, classes and CSS, and stores a validated
+snapshot with the `semantic-html-v1` marker. Existing `slide-data-v1` and
+unmarked HTML snapshots are not parsed as new model output: preview and
+download continue to support them with their original CSS. Both paths
+sanitize before DOM insertion. During state loading, a raw PPTX block from
+an interrupted reply is kept intact but removed from the input to tolerant
+Word/PDF recovery; it is not automatically built. `npm run test:pptx` covers
+strict parsing, validation errors, mixed file blocks, legacy snapshots and
+export wiring.

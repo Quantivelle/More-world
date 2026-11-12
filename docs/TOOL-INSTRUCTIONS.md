@@ -30,13 +30,13 @@ function systemPrompt(chat, extra, taskNote) {
     parts.push(webToolDoc());
     // the assistant can always manage the task list
     parts.push(taskSystemBlock());
-    // the assistant can create HTML artifacts (presentations, dashboards, etc.)
+    // the assistant can create HTML artifacts (interactive dashboards, games, tools)
     parts.push(ARTIFACT_TOOL_DOC);
     // the assistant can hand back a finished Word file
     parts.push(documentToolDoc());
     // the assistant can hand back a filled PDF form
     parts.push(pdfToolDoc());
-    // the assistant can hand back a real PowerPoint file from slide data
+    // the assistant can hand back a real PowerPoint file from semantic slides
     parts.push(PPT_TOOL_DOC);
     // only when this turn's message really asks for a file
     const docNote = documentRequestNote(chat);
@@ -250,27 +250,29 @@ prompt always works even with zero network.
 
 ---
 
-## 6. `PPT_TOOL_DOC` — the data-only PowerPoint contract
+## 6. `PPT_TOOL_DOC` — the semantic PowerPoint contract
 
 The static `PPT_TOOL_DOC` sits near `PDF_TOOL_DOC` in `app.js` and is pushed
 raw by `systemPrompt()` immediately after `pdfToolDoc()`. It has no loader
-or catalog. The authoritative schema and limits are maintained in that
-prompt, `PPTX_LAYOUT_SCHEMAS`, and
-`.github/skills/pptx-generation/SKILL.md`; change them together.
+or catalog. Keep the prompt, semantic validator/CSS and
+`.github/skills/pptx-generation/SKILL.md` aligned.
 
-The one-reply contract is a short plan naming the theme, exactly one
-`pptx` fence containing valid JSON `{version: 1, filename, theme, slides}`,
-and a short note. Each slide uses one of ten named layouts with exactly the
-required fields. The application owns the HTML and styles. Invalid JSON,
-unknown fields or oversize content cause a visible error, not JSON repair or
+The one-reply contract is a 2–4 line plan naming the theme, exactly one
+`pptx` fence containing valid JSON `{filename, html}`, and a 1–3 sentence
+note. The model concatenates separate semantic slide roots in `html`, choosing
+from ten named layouts and ten theme palettes. The application owns sizing,
+spacing, typography and layout CSS; the model can supply only the permitted
+root, heading and timeline-event theme colours. The prompt requests no
+Markdown, no duplicated heading in its paragraph, and at most 15 words per
+paragraph. Invalid JSON or markup causes a visible error, not JSON repair or
 silent truncation. A browser fit check also rejects obvious clipping.
 
 ## 7. `documentRequestNote()` — the per-turn router
 
 `documentRequestNote()` routes `.pptx`, PowerPoint and presentation file
-requests to the PPTX **slide-data** tool, `.pdf` to the PDF tool, and `.docx`
-or Word to the Word tool. It does not substitute an HTML artifact or a
-Markdown outline for a requested file. Ordinary conversation remains normal
+requests to the PPTX **semantic-HTML** tool, `.pdf` to the PDF tool, and
+`.docx` or Word to the Word tool. It does not substitute an HTML artifact or
+a Markdown outline for a requested file. Ordinary conversation remains normal
 chat. Its current wording lives in `app.js`.
 
 ## 8. Wiring and regression checks
@@ -278,10 +280,13 @@ chat. Its current wording lives in `app.js`.
 - `systemPrompt()` pushes `PPT_TOOL_DOC`; no boot-time PowerPoint loader is
   necessary. The converter loads lazily on Download.
 - `extractPptxOps()` parses PPTX JSON strictly and strips the payload before
-  the tolerant DOC/PDF/task parsers see it. `validatePptxData()` and
-  `renderPptxSlides()` enforce the contract and generate escaped markup.
-- `runPptxOps()` checks browser fit and stores an HTML snapshot. Saved legacy
-  HTML decks remain previewable and downloadable through the same card.
-- `test-pptx-pipeline.cjs` checks the parser, schema bounds, app templates,
-  errors, legacy compatibility and download/preview wiring. Use `npm run
-  test:pptx` and `npm run check`; visual QA still needs a browser and viewer.
+  the tolerant DOC/PDF/task parsers see it. `validateSemanticPptxData()` and
+  `validateSemanticPptx()` check the two fields and inert HTML, including
+  tag/class/attribute and colour-style allowlists.
+- `runPptxOps()` checks browser fit using the shared scoped CSS and stores a
+  `semantic-html-v1` snapshot. Saved `slide-data-v1` and legacy HTML decks
+  remain previewable and downloadable through the same card and sanitizer.
+- `test-pptx-pipeline.cjs` checks the parser, validation, semantic prompt and
+  styles, errors, legacy compatibility and download/preview wiring. Use
+  `npm run test:pptx` and `npm run check`; visual QA still needs a browser
+  and presentation viewer.

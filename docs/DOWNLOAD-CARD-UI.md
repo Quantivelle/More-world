@@ -2,9 +2,9 @@
 
 **Purpose:** reference for the shared DOCX/PDF/PPTX card UI. The DOCX/PDF
 code excerpts and line numbers below are historical; `app.js` is canonical.
-PPTX generation now validates JSON slide data and generates HTML in the app.
-The resulting snapshot and older saved HTML decks use the same card, preview
-and on-demand download paths.
+PPTX generation validates semantic slide HTML from the JSON payload and
+applies app-owned styles when rendering. The resulting snapshot and older
+saved decks use the same card, preview and on-demand download paths.
 
 ---
 
@@ -231,7 +231,7 @@ message → refresh card → lazy rebuild on Download:**
 
 | Step | DOCX | PDF | PPTX |
 |---|---|---|---|
-| Build one op | `buildDocument(op)` | `buildPdf(op)` | `validatePptxData`, `renderPptxSlides`, `ensurePptxFits` |
+| Build one op | `buildDocument(op)` | `buildPdf(op)` | `validateSemanticPptxData`, `validateSemanticPptx`, `ensurePptxFits` |
 | Stash on message | `runDocOps` → `assistant.doc` | `runPdfOps` → `assistant.pdf` | `runPptxOps` → `assistant.pptx` HTML snapshot |
 | Card refresh | `refreshDocCard(assistant, live)` | same | same |
 | Download | `downloadDocx(saved)` | `downloadPdf(saved)` | `downloadPptx(saved)` converts the snapshot on demand |
@@ -260,4 +260,6 @@ function openDocPreview(m) {
 No generated file blob is persisted: Word/PDF regenerate from stored data,
 and PPTX converts the stored HTML snapshot. The old IndexedDB deck cache is
 gone. `openPptxPreview()` sanitizes the snapshot and renders it directly in
-the side pane, including for legacy saved decks.
+the side pane. The preview and download use the same scoped design CSS for
+new semantic decks; saved `slide-data-v1` and unmarked legacy decks keep
+their original style branch.

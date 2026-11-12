@@ -4,7 +4,7 @@
 chat client. One static Node server + one large browser script. No
 framework, no bundler, no database. Chats proxy to OpenRouter; files are
 built **in the browser**; only pinned CDN libraries (jsDelivr) are fetched
-at runtime. **Scope:** the data-only PPTX pipeline and on-demand HTML-to-PowerPoint export.
+at runtime. **Scope:** the semantic-HTML PPTX pipeline and on-demand HTML-to-PowerPoint export.
 
 Related docs: `TOOL-INSTRUCTIONS.md` (prompt docs), `RESPONSE-PARSER.md`
 (fence extraction), `DOWNLOAD-CARD-UI.md` (file cards).
@@ -24,16 +24,16 @@ Related docs: `TOOL-INSTRUCTIONS.md` (prompt docs), `RESPONSE-PARSER.md`
 | `websearch.js` | DuckDuckGo/SearXNG search engine + guarded `web_fetch` (SSRF-safe, redirect + size caps). |
 | `webdecide.js` | When-to-search decision policy (ported from the Claude app, stricter). |
 | `webstate.js` | Tool-approval state (allow once/always/per-chat/per-site/deny) + over/under-trigger tuning signals. |
-| `sw.js` | Network-first service worker; app-shell + CDN precache; cache `openchat-v41`. |
+| `sw.js` | Network-first service worker; app-shell + CDN precache; cache `openchat-v42`. |
 | `tools/build-templates.js` | Regenerates every `.docx` + `catalog.json` from code (zero-dep OOXML zip). |
 | `tools/generate_pdf_templates.js` | Generates PDF reference renders + `pdf_catalog.json` (pdfkit/pdf-lib). |
 | `tools/verify-templates.js` | Fills every template with fixture data, asserts tags replaced. |
 | `tools/verify-ppt-app.mjs` | 56 checks: the legacy PPT system stays gone, the PPTX tool is wired, and DOC/PDF/boot still work (`npm run verify:ppt`). |
 | `test-doc-pipeline.cjs` | Lifts DOC pipeline functions from `app.js` text, exercises them with DOM stubs. |
-| `test-pptx-pipeline.cjs` | Lifts the PPTX parser/builder out of `app.js` text, exercises them with stubs, and asserts the blueprints and download/preview wiring (`npm run test:pptx`, zero deps). |
+| `test-pptx-pipeline.cjs` | Exercises the PPTX parser, semantic validation, scoped design styles, compatibility and export wiring with test DOM/UI stubs (`npm run test:pptx`, zero deps). |
 | `test_pdf.html`, `sanity_pdf.html` | Manual browser QA pages. |
 | `sanity_pptx_export.html` | Manual QA for the live PPTX engine: renders a hidden 960x540 slide, converts it with `dom-to-pptx`, and prints PASS/FAIL while downloading `sanity-test.pptx`. Open it with any static server (it is deliberately outside `PUBLIC_FILES`, like the other sanity pages). |
-| `.github/skills/{document,pdf,pptx}-generation,web-search/SKILL.md` | Agent skill docs; `pptx-generation` teaches the data-only/`dom-to-pptx` pipeline. |
+| `.github/skills/{document,pdf,pptx}-generation,web-search/SKILL.md` | Agent skill docs; `pptx-generation` teaches the semantic-HTML/`dom-to-pptx` pipeline. |
 | `package.json` | Scripts: `start`, `check` (syntax gate over every JS file incl. the regression suite), `build:templates`, `verify:templates`, `generate:pdf-templates`, `verify:ppt`, `test:pptx`. DevDeps only: `easy-template-x`, `pdf-lib`, `pdfkit` — the runtime PowerPoint converter (`dom-to-pptx`) is a pinned CDN import, not a dependency. |
 | `cmds.txt` | Local run/stop notes (contains secrets — do not commit further). |
 
@@ -59,9 +59,9 @@ output never leaks into the bubble.
    chat text, `summary` the card note.
 3. Builder (`buildDocument` / `buildPdf`) produces a blob + stashes
    `{template, filename, data, size, summary}` on the assistant message.
-   The PPTX builder (`runPptxOps`) is the exception: it validates slide
-   data, renders app-owned HTML, stashes an HTML snapshot and converts to
-   a file only on download.
+   The PPTX builder (`runPptxOps`) is the exception: it validates semantic
+   slide HTML, stashes a styled-on-render HTML snapshot and converts to a
+   file only on download.
 4. Card (`docCardHtml` / `pdfCardHtml`) renders filename + sheet preview
    + Preview/Download buttons + note.
 5. **Download regenerates the blob** from stashed Word/PDF data or the
@@ -82,8 +82,8 @@ lazily on Download.
 
 ### 2d. Tools besides files
 
-- **HTML artifacts** — sandboxed-iframe interactive pages (presentations,
-  dashboards, games); ```` ```html ```` is their language (collision
+- **HTML artifacts** — sandboxed-iframe interactive pages (dashboards,
+  games, tools); ```` ```html ```` is their language (collision
   warning for the PPT parser — see `RESPONSE-PARSER.md` §9).
 - **Task list** — reminders with parsing (`parseDueText`), firing
   scheduler, and a safety net that sets tasks even if the model skips
@@ -115,47 +115,54 @@ lazily on Download.
 
 ---
 
-## 4. PPT state: data-only generation, HTML snapshot, on-demand export
+## 4. PPT state: semantic HTML, app-owned CSS, on-demand export
 
 The old template/catalog PPT filler system remains removed (`js/ppt.js`,
 `pptx.js`, `templates/*.pptx`, `templates/ppt_catalog.json`, and the
-PPT-only IndexedDB cache). The live replacement has these stages:
+PPT-only IndexedDB cache). The current pipeline has these stages:
 
 1. **Prompt.** `systemPrompt()` supplies `PPT_TOOL_DOC`; the server-loaded
-   `.github/skills/pptx-generation/SKILL.md` agrees with it. The model emits
-   exactly one `pptx` fence with `{version: 1, filename, theme, slides}`.
-   Ten named themes and ten named layouts are available. The skill and prompt
-   document the required fields, array sizes and content limits. The model
-   never supplies HTML, CSS, colours or arbitrary styles for a new deck.
+   `.github/skills/pptx-generation/SKILL.md` describes the same contract.
+   The model emits exactly one `pptx` fence containing `{filename, html}` and
+   a brief plan and closing note. The HTML uses ten semantic layout patterns
+   and one of ten palettes. The app, not the model, supplies typography,
+   sizing, spacing and layout CSS; inline styles are limited to theme colours.
 2. **Parsing and validation.** `extractPptxOps()` uses `JSON.parse` without
    repair or truncated-JSON recovery, strips the payload even on failure,
    and recognizes clearly deck-shaped generic JSON fences. PPTX extraction
-   runs *before* the more tolerant memory/task/PDF/DOC parsers, so slide data
-   cannot be mistaken for another tool's call. `validatePptxData()` enforces
-   the version, exact fields, known theme/layout, 1–50 slides, per-layout
-   array sizes, nonempty single-line text and character/word limits. A bad
-   fence, invalid JSON or invalid schema produces a persistent `pptxerror`
-   and retryable message, not a card or a final `done` status.
-3. **Code-owned design.** `renderPptxSlides()` builds escaped text nodes
-   into the ten 960 × 540 layouts; `THEME_MAP` supplies the colours.
-   `ensurePptxFits()` temporarily lays the slides out off-screen and reports
-   obvious text or slide overflow instead of silently truncating content. It
-   waits at most 1.5 seconds for fonts before measuring. Neither these
-   limits nor browser measurements guarantee perfect layout in every font,
-   language or PowerPoint viewer. `runPptxOps()` stores a stable generated
-   HTML snapshot with `format: "slide-data-v1"`, palette and summary; no
-   conversion or download occurs during creation. File build statuses are
-   tied to their originating message so a later turn's status and Stop
-   control remain intact while an earlier fit check finishes.
-4. **Persistence and compatibility.** Older messages with `pptx.html` and
-   no new format marker keep their preview and download actions. The shared
-   `pptxRenderHtml()` resolves CSS variables for those old snapshots only;
-   new slide text such as `var(--bg)` is never rewritten. Both paths use
-   `sanitizeSlideHtml()` and trusted scoped `applyPptxStyles()` before DOM
-   insertion. `normalizeSlideHtml()` remains for legacy font-quote repair.
-5. **Card and preview.** `pptxCardHtml()` shows the filename, count and
+   runs *before* the more tolerant memory/task/PDF/DOC parsers, so slide HTML
+   cannot be mistaken for another tool's call. `validateSemanticPptxData()`
+   checks the two fields, types and size, while `validateSemanticPptx()`
+   parses in an inert template and validates 1–50 separate slide roots,
+   supported tags/classes/attributes, bounded element count/nesting, layout
+   group sizes, theme colours and paragraph limits. It also checks decoded
+   character references before export. The colour-style allowlist includes
+   the timeline event's accent border; arbitrary CSS and remote assets are
+   rejected.
+   Missing root colours are filled from the plan's supported theme or
+   Midnight. An unambiguous requested slide count is checked against the
+   actual roots. A bad fence, unsafe markup or invalid layout produces a
+   persistent `pptxerror` and retryable message, not a partial card.
+3. **App-owned design.** `applyPptxStyles()` supplies scoped 960 × 540 slide
+   styles, centered slides, rows/columns, cards, timelines and large/quoted
+   text. Both preview and download pass the same format and palette to this
+   helper. `ensurePptxFits()` applies those same styles off-screen and reports
+   obvious overflow instead of silently truncating content. It waits at most
+   1.5 seconds for fonts. Browser measurements cannot guarantee perfect fit
+   with every font, language or viewer. `runPptxOps()` stores a validated
+   `semantic-html-v1` HTML snapshot, palette, slide count and summary; no
+   conversion occurs during creation. File-build statuses remain tied to
+   their originating message when a later turn starts during a fit check.
+4. **Persistence and compatibility.** Previously saved `slide-data-v1` and
+   unmarked HTML snapshots retain their original CSS branch and actions.
+   `pptxRenderHtml()` resolves theme variables only for unmarked legacy decks;
+   text in new and `slide-data-v1` snapshots is not rewritten. Preview and
+   download both use `sanitizeSlideHtml()` on an inert template to remove
+   active/remote content before DOM insertion. `normalizeSlideHtml()` remains
+   for legacy font-quote repair.
+5. **Card and preview.** `pptxCardHtml()` shows the filename, slide count and
    Preview/Download buttons; `showPptxCreating()` is temporary, and
-   `refreshDocCard()` removes it on both success and failure.
+   `refreshDocCard()` removes it on success or failure.
    `openPptxPreview()` stacks and scales sanitized slides in the side pane.
 6. **Download.** `downloadPptx()` lazily loads the pinned
    `dom-to-pptx@2.1.2` ESM build (jsDelivr bundle fallback), renders one
@@ -169,10 +176,9 @@ PPT-only IndexedDB cache). The live replacement has these stages:
 with CSS fallbacks; centered text boxes receive a width safeguard. Fonts are
 not embedded in the file. The converter records the first CSS family, so a
 viewer may substitute a different face and produce different line breaks. A
-fatal browser crash cannot be caught by JavaScript. Tests: `npm run
-check`, `npm run test:pptx`, `npm run verify:ppt`, and
-`node test-doc-pipeline.cjs`; browser and presentation-viewer QA remain
-important.
+fatal browser crash cannot be caught by JavaScript. Tests: `npm run check`,
+`npm run test:pptx`, `npm run verify:ppt`, and `node test-doc-pipeline.cjs`;
+browser and presentation-viewer QA remain important.
 
 
 ## 5. Rebuild seams for dom-to-pptx — all DONE
