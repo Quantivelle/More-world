@@ -71,25 +71,31 @@ id, and no field list to fill. You write the design.
 ## The block payload
 
 ```pptx
-{"filename": "the-future-of-ai.pptx", "html": "<div class='slide' style='width: 960px; height: 540px; background: #111827; color: #F9FAFB; display: flex; flex-direction: column; justify-content: center; padding: 80px; font-family: system-ui, sans-serif; box-sizing: border-box;'><h1 style='font-size: 64px; margin: 0 0 20px 0; font-weight: 800;'>The Future of AI</h1><p style='font-size: 28px; color: #9CA3AF;'>A brief overview</p></div>"}
+{"filename": "the-future-of-ai.pptx", "html": "<div class=\"slide\" style=\"width: 960px; height: 540px; background: #111827; color: #F9FAFB; display: flex; flex-direction: column; justify-content: center; padding: 60px; font-family: 'Inter', 'Arial', sans-serif; box-sizing: border-box; overflow: hidden;\"><h1 style=\"font-family: 'Montserrat', 'Arial', sans-serif; font-size: 56px; font-weight: bold; letter-spacing: -0.02em; line-height: 1.15; margin: 0 0 20px 0; color: #3B82F6;\">The Future of AI</h1><p style=\"font-family: 'Inter', 'Arial', sans-serif; font-size: 24px; font-weight: normal; letter-spacing: 0; line-height: 1.45; margin: 0; color: #9CA3AF;\">A brief overview</p></div>"}
 ```
 
 - `filename` — ends in `.pptx`, no path separators. The app sanitises it.
 - `html` — a **string** of one or more `<div class="slide">` elements.
-- **Write HTML attributes with single quotes.** Then the JSON is valid with
-  no escaping. If you must use double quotes inside, escape them (`\"`).
+- Use double-quoted HTML style attributes, escaped in JSON as `\"`, so the
+  single-quoted font-family names do not terminate the style attribute.
 
-## Slide rules (enforced by the converter)
+## Slide rules
 
-1. Every slide: `width: 960px; height: 540px; box-sizing: border-box;`
-   and inline styles. No `<html>`, `<head>`, `<body>`, `<style>`, `<script>`.
+1. Every slide: `width: 960px; height: 540px; box-sizing: border-box;`,
+   `padding: 60px; overflow: hidden;`, and inline styles. No `<html>`,
+   `<head>`, `<body>`, `<style>`, or `<script>`.
 2. Flexbox for layout. No keyframes, no animations, no complex grid.
-3. No external assets: no `<img>`, no `<link>`, no web fonts. Use CSS
-   gradients, `border-radius`, inline SVG, and type for visual interest.
-4. System fonts only: `system-ui, -apple-system, Segoe UI, sans-serif`.
-5. Backgrounds, borders and text all become native shapes; a gradient is
-   approximated, so keep gradients simple (two stops, same direction).
-6. ~0.75 pt per px: a 64 px heading becomes ~48 pt. Anything under 16 px
+3. No external assets: no `<img>`, `<link>`, or `<svg>` in the slide HTML.
+   Use solid CSS colours, `border-radius`, and type for visual interest.
+4. Headings use `font-family: 'Montserrat', 'Arial', sans-serif;` and
+   `font-weight: bold; letter-spacing: -0.02em; line-height: 1.15;`. Body
+   text uses `font-family: 'Inter', 'Arial', sans-serif;` and
+   `font-weight: normal; letter-spacing: 0; line-height: 1.45;`. The page
+   supplies the primary fonts; do not add a font stylesheet to the slide
+   HTML. Fonts are not embedded in the PPTX, so the viewer may substitute
+   unavailable faces.
+5. Backgrounds, borders and text all become native shapes.
+6. ~0.75 pt per px: a 56 px heading becomes ~42 pt. Anything under 16 px
    reads as a caption in PowerPoint.
 
 ## Design standards
@@ -99,7 +105,7 @@ id, and no field list to fill. You write the design.
 - **Sophisticated palette.** Dark mode with one vibrant accent, or
   minimalist white with deep ink and a single saturated accent. Pick the
   palette in the plan and keep it across every slide.
-- **Generous whitespace.** 60–80 px padding is normal. Let the type breathe.
+- **Generous whitespace.** Keep 60 px slide padding. Let the type breathe.
 - **No default bullets.** Use flex rows, big numerals, and short lines.
 - **Limit text:** ≤ 4 points per slide, ≤ 15 words per point.
 - **Consistent rhythm.** Repeated margins, one type scale, one accent.

@@ -215,43 +215,107 @@ console.log("\nthe builder (runPptxOps)");
   check("loads the library on demand from esm.sh", /esm\.sh\/dom-to-pptx@2\.1\.2/.test(load));
   check("falls back to the jsDelivr bundle", /cdn\.jsdelivr\.net\/npm\/dom-to-pptx@2\.1\.2/.test(src));
 
-  /* Exercise the actual download function with a deferred font load: without
-     this wait a first download can measure fallback fonts before the real
-     faces have arrived. The zero-dependency suite also covers browsers that
-     do not expose the Font Loading API. */
+  /* Exercise the real download function with deferred fonts and a controlled
+     50ms yield. Also simulate recoverable failures and cleanup errors. */
   let finishFonts;
   const fontReady = new Promise((resolve) => { finishFonts = resolve; });
-  const events = [];
+  const events = [], yields = [], control = {};
   const fakeDocument = {
     fonts: { ready: fontReady },
     body: {
       appendChild(node) { node.parentNode = this; events.push("append"); },
-      removeChild() { events.push("remove"); },
+      removeChild(node) {
+        events.push("remove");
+        if (control.cleanupFails) throw new Error("cleanup failed");
+        node.parentNode = null;
+      },
     },
     createElement() { return { click() { events.push("download"); }, remove() {} }; },
   };
-  const runDownload = new Function("document", "events", `
+  const { downloadPptx: runDownload, isBusy } = new Function("document", "events", "yields", "control", `
 let pptxBusy = false;
-const loadPptxExporter = async () => async () => { events.push("export"); return { size: 10 }; };
+const loadPptxExporter = async () => {
+  if (control.loadFails) throw new Error("exporter unavailable");
+  return async (targets, options) => {
+    events.push("export"); control.options = options;
+    if (control.failExport) throw control.exportError;
+    return { size: 10 };
+  };
+};
 const stripThemeVars = (html) => html;
 const sanitizeSlideHtml = () => ({ style: {}, querySelectorAll: () => [{}], getBoundingClientRect: () => events.push("layout") });
-const setStatusFor = () => {}, activeChat = () => null, toast = () => {};
+const setStatusFor = (chat, kind, message) => events.push("status:" + kind + ":" + message), activeChat = () => null;
+const toast = (message) => events.push("toast:" + message);
 const performance = { now: () => 0 }, URL = { createObjectURL: () => "blob:test", revokeObjectURL: () => {} };
-const setTimeout = () => {}, console = { info: () => {}, error: () => events.push("error") };
+const setTimeout = (fn, ms) => { if (ms === 50) { events.push("yield"); yields.push(fn); } else events.push("revoke scheduled"); };
+const console = { info: () => {}, error: () => events.push("error"), warn: () => events.push("cleanup warning") };
 ${dl}
-return downloadPptx;
-`)(fakeDocument, events);
+return { downloadPptx, isBusy: () => pptxBusy };
+`)(fakeDocument, events, yields, control);
+  const waitForTimers = () => new Promise((resolve) => setImmediate(resolve));
+  const resumeYield = () => { const resume = yields.shift(); if (resume) resume(); };
   const pendingDownload = runDownload({ filename: "font-test.pptx", html: "<div>test</div>" });
   await Promise.resolve();
   check("off-screen slides are laid out before waiting for fonts", events.includes("append") && events.includes("layout"));
   check("conversion waits for the slide fonts", !events.includes("export"));
   finishFonts();
+  await waitForTimers();
+  check("the converter is called with font embedding disabled", control.options && control.options.autoEmbedFonts === false, JSON.stringify(control.options));
+  check("the UI is yielded after conversion and before download", events.includes("export") && events.includes("yield") && !events.includes("download"));
+  await runDownload({ filename: "second.pptx", html: "<div>test</div>" });
+  check("a second click is blocked while the first export is yielding", events.includes("toast:The presentation is still being prepared") && events.filter((e) => e === "export").length === 1);
+  resumeYield();
   await pendingDownload;
   check("conversion resumes and downloads after fonts load", events.includes("export") && events.includes("download") && events.includes("remove") && !events.includes("error"));
+  check("a successful export releases the busy flag", !isBusy());
   events.length = 0;
   fakeDocument.fonts = null;
-  await runDownload({ filename: "fallback.pptx", html: "<div>test</div>" });
+  const noFonts = runDownload({ filename: "fallback.pptx", html: "<div>test</div>" });
+  await waitForTimers();
+  resumeYield();
+  await noFonts;
   check("conversion works without the Font Loading API", events.includes("export") && events.includes("download") && !events.includes("error"));
+
+  const tooLarge = "Presentation is too large to build. Try fewer slides.";
+  control.failExport = true;
+  for (const [label, error] of [
+    ["out-of-memory", new Error("JavaScript heap out of memory")],
+    ["browser crash", new Error("Aw, Snap!")],
+    ["allocation", new RangeError("Array buffer allocation failed")],
+    ["invalid buffer length", new RangeError("Invalid array buffer length")],
+    ["insufficient-memory", new Error("Not enough memory")],
+    ["named out-of-memory", Object.assign(new Error(), { name: "OutOfMemoryError" })],
+    ["undefined", undefined],
+  ]) {
+    events.length = 0;
+    control.exportError = error;
+    await runDownload({ filename: "large.pptx", html: "<div>test</div>" });
+    check(label + " errors show the size guidance and clean up", events.includes("toast:" + tooLarge) && events.includes("status:pptxerror:" + tooLarge) && events.includes("remove") && !events.includes("download") && !isBusy(), events.join(" | "));
+  }
+  events.length = 0;
+  control.exportError = new Error("bad slide markup");
+  await runDownload({ filename: "bad.pptx", html: "<div>test</div>" });
+  check("non-memory errors keep their original details", events.includes("toast:Couldn't build the presentation: bad slide markup") && events.includes("remove") && !isBusy(), events.join(" | "));
+  control.failExport = false;
+  control.loadFails = true;
+  events.length = 0;
+  await runDownload({ filename: "unavailable.pptx", html: "<div>test</div>" });
+  check("an exporter loading failure also releases the busy flag", events.includes("error") && !isBusy() && !events.includes("remove"));
+  control.loadFails = false;
+  control.cleanupFails = true;
+  events.length = 0;
+  const cleanupFailure = runDownload({ filename: "cleanup.pptx", html: "<div>test</div>" });
+  await waitForTimers();
+  resumeYield();
+  await cleanupFailure;
+  check("a cleanup exception cannot leave the busy flag set", events.includes("cleanup warning") && !isBusy(), events.join(" | "));
+  control.cleanupFails = false;
+  events.length = 0;
+  const retry = runDownload({ filename: "retry.pptx", html: "<div>test</div>" });
+  await waitForTimers();
+  resumeYield();
+  await retry;
+  check("a new export can run after cleanup fails", events.includes("download") && events.includes("remove") && !isBusy(), events.join(" | "));
 
   check("preview tracks currentPptx", /currentPptx = \{ \.\.\.pptx \}/.test(pv));
   check("preview clears the doc/pdf state", /currentDoc = null/.test(pv) && /currentPdf = null/.test(pv));
@@ -300,6 +364,15 @@ return downloadPptx;
   const validDoubleQuotes = `<p style="font-family: 'Inter', sans-serif;" title='keep'>x</p>`;
   check("valid double-quoted styles are left alone", normalizeSlideHtml(validDoubleQuotes) === validDoubleQuotes);
   check("a quoted family at the end of a style is repaired", normalizeSlideHtml("<p style='font-family: 'Inter'' class='copy'>x</p>") === "<p style='font-family: Inter' class='copy'>x</p>");
+  const brokenFallback = "<div style='font-family: 'Montserrat', 'Arial', sans-serif; color: red;' class='slide' title='keep' onclick='unsafe()'>x</div>";
+  const fixedFallback = normalizeSlideHtml(brokenFallback);
+  check("a single-quoted font stack is repaired without consuming attributes", fixedFallback === "<div style='font-family: Montserrat, Arial, sans-serif; color: red;' class='slide' title='keep' onclick='unsafe()'>x</div>", fixedFallback);
+  check("font-stack repair is idempotent", normalizeSlideHtml(fixedFallback) === fixedFallback);
+  const validFallback = `<p style="font-family: 'Inter', 'Arial', sans-serif;" title='keep'>x</p>`;
+  check("valid double-quoted fallback stacks are untouched", normalizeSlideHtml(validFallback) === validFallback);
+  check("an unquoted primary with a quoted fallback is repaired", normalizeSlideHtml("<p style='font-family: Inter, 'Arial', sans-serif;' title='keep'>x</p>") === "<p style='font-family: Inter, Arial, sans-serif;' title='keep'>x</p>");
+  check("a double-quoted primary with a quoted fallback is repaired", normalizeSlideHtml(`<p style='font-family: "Inter", 'Arial', sans-serif;' title='keep'>x</p>`) === `<p style='font-family: "Inter", Arial, sans-serif;' title='keep'>x</p>`);
+  check("a fallback at the end of a style is repaired", normalizeSlideHtml("<p style='font-family: 'Inter', 'Arial'' class='copy'>x</p>") === "<p style='font-family: Inter, Arial' class='copy'>x</p>");
   const rulesBlock = docSrc.slice(docSrc.indexOf("=== STRICT HTML RULES ==="));
   const ruleCount = (rulesBlock.match(/^\d\. /gm) || []).length;
   check("the rules block is the strict seven", ruleCount === 7, ruleCount + " rules");
@@ -315,24 +388,35 @@ return downloadPptx;
 
   /* ---------- 7b. the design system: Montserrat, Inter, six palettes ---------- */
   console.log("\nthe design system (fonts + palettes)");
-  check("the prompt pins the two fonts", /You MUST use 'Montserrat' for all headings and 'Inter' for all body text\. Do not use any other font\./.test(docSrc));
+  check("the prompt pins Montserrat and Inter with an Arial fallback", /You MUST use 'Montserrat' for all headings and 'Inter' for all body text, with 'Arial' as the fallback\. Do not use any other font\./.test(docSrc));
   check("the old font list is gone", !/Arial, Calibri, Georgia, Trebuchet MS, Verdana, Courier New/.test(docSrc) && !/font-family: Arial/.test(docSrc));
-  check("the headings carry the Montserrat spec", /Every heading \(h1, h2, h3, h4\) must carry: font-family: 'Montserrat', sans-serif; font-weight: bold; letter-spacing: -0\.02em; line-height: 1\.15;/.test(docSrc));
-  check("the body carries the Inter spec", /Every paragraph and body element must carry: font-family: 'Inter', sans-serif; font-weight: normal; letter-spacing: 0; line-height: 1\.45;/.test(docSrc));
+  check("the headings carry the Montserrat spec", /Every heading \(h1, h2, h3, h4\) must carry: font-family: 'Montserrat', 'Arial', sans-serif; font-weight: bold; letter-spacing: -0\.02em; line-height: 1\.15;/.test(docSrc));
+  check("the body carries the Inter spec", /Every paragraph and body element must carry: font-family: 'Inter', 'Arial', sans-serif; font-weight: normal; letter-spacing: 0; line-height: 1\.45;/.test(docSrc));
   /* Evaluate the actual template literal: the example must be valid JSON,
      and its nested font quotes must not terminate its style attributes. */
   const runtimeDoc = new Function(docSrc + "`;\nreturn PPT_TOOL_DOC;")();
-  const typographyRule = "7. TYPOGRAPHY: Headings must be `font-family: 'Montserrat', sans-serif; font-weight: bold; letter-spacing: -0.02em; line-height: 1.15;`. Body must be `font-family: 'Inter', sans-serif; font-weight: normal; line-height: 1.45;`.";
+  const typographyRule = "7. TYPOGRAPHY: Headings must be `font-family: 'Montserrat', 'Arial', sans-serif; font-weight: bold; letter-spacing: -0.02em; line-height: 1.15;`. Body must be `font-family: 'Inter', 'Arial', sans-serif; font-weight: normal; line-height: 1.45;`.";
   check("the typography rule matches the requested specification", runtimeDoc.includes(typographyRule));
+  check("every named prompt font-family includes the Arial fallback", !/font-family: '(?:Montserrat|Inter)', sans-serif;/.test(runtimeDoc));
   check("the prompt requests no numeric font weights", !/(?:font-weight\s*:\s*|\bweight\s+)\d+/i.test(runtimeDoc));
   const exampleText = (runtimeDoc.match(/```pptx\n([\s\S]*?)\n```/) || [])[1];
   let example = {};
   try { example = JSON.parse(exampleText); } catch (_) {}
   check("the example is valid JSON containing HTML", example.filename === "my-deck.pptx" && typeof example.html === "string");
-  check("the example head uses bold Montserrat", /<h1 style="font-family: 'Montserrat', sans-serif; font-size: 56px; font-weight: bold; letter-spacing: -0\.02em; line-height: 1\.15;/.test(example.html || ""));
-  check("the example body uses normal Inter", /<p style="font-family: 'Inter', sans-serif; font-size: 24px; font-weight: normal; letter-spacing: 0; line-height: 1\.45;/.test(example.html || ""));
+  check("the example slide uses Inter with the Arial fallback", /<div class="slide" style="[^"]*font-family: 'Inter', 'Arial', sans-serif;/.test(example.html || ""));
+  check("the example head uses bold Montserrat with Arial fallback", /<h1 style="font-family: 'Montserrat', 'Arial', sans-serif; font-size: 56px; font-weight: bold; letter-spacing: -0\.02em; line-height: 1\.15;/.test(example.html || ""));
+  check("the example body uses normal Inter with Arial fallback", /<p style="font-family: 'Inter', 'Arial', sans-serif; font-size: 24px; font-weight: normal; letter-spacing: 0; line-height: 1\.45;/.test(example.html || ""));
   check("the example style quotes are valid HTML", /<div class="slide" style="[^"]+"/.test(example.html || "") && normalizeSlideHtml(example.html) === example.html);
   check("the prompt explains how to quote styles safely", /Use double-quoted style attributes, escaped inside JSON/.test(docSrc));
+  /* The server appends this skill to the live system prompt, so it must not
+     contradict the app's typography or teach malformed fallback stacks. */
+  const pptSkill = fs.readFileSync(path.join(__dirname, ".github", "skills", "pptx-generation", "SKILL.md"), "utf8");
+  check("the workspace skill uses the same Arial fallback stacks", pptSkill.includes("font-family: 'Montserrat', 'Arial', sans-serif;") && pptSkill.includes("font-family: 'Inter', 'Arial', sans-serif;"));
+  check("the workspace skill no longer demands system fonts only", !/system fonts only|no web fonts|font-family:\s*system-ui/i.test(pptSkill));
+  let skillExample = {};
+  try { skillExample = JSON.parse((pptSkill.match(/```pptx\n([\s\S]*?)\n```/) || [])[1]); } catch (_) {}
+  check("the workspace skill example is valid JSON with safe font stacks", typeof skillExample.html === "string" && skillExample.html.includes("font-family: 'Montserrat', 'Arial', sans-serif;") && skillExample.html.includes("font-family: 'Inter', 'Arial', sans-serif;") && normalizeSlideHtml(skillExample.html) === skillExample.html);
+  check("the workspace skill does not promise embedded fonts", /Fonts are not\s+embedded in the PPTX/.test(pptSkill));
   /* The layouts keep their sizes and colours using only bold or normal. */
   check("the cover is 56px bold and 24px normal", /1\. COVER:.*h1 56px \/ weight bold \/ accent\. p 24px \/ weight normal \/ secondary\./.test(docSrc));
   check("the agenda has bold headings and numbers, normal text", /2\. AGENDA:.*h2 40px \/ weight bold \/ accent\..*number 32px \/ weight bold \/ accent, text 22px \/ weight normal \/ text\./.test(docSrc));
@@ -346,12 +430,12 @@ return downloadPptx;
   check("the Q&A mark is 72px bold", /9\. Q&A:.*"Q&A" 72px \/ weight bold \/ accent\. p 24px \/ weight normal \/ secondary\./.test(docSrc));
   check("the closing is 48px bold", /10\. CLOSING:.*h1 48px \/ weight bold \/ accent\. p 24px \/ weight normal \/ secondary\./.test(docSrc));
 
-  /* the fonts travel with the page, and the converter embeds them */
+  /* The page can load webfonts for preview, but exports must not embed them. */
   const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
   check("the page loads Montserrat and Inter", /fonts\.googleapis\.com\/css2\?family=Inter:wght@400;500;600;700;800&family=Montserrat:wght@400;500;600;700;800/.test(html));
   check("the font stylesheet is cross-origin readable", /fonts\.googleapis\.com[^"]*"[^>]*crossorigin="anonymous"/.test(html) || /crossorigin="anonymous"[^>]*fonts\.googleapis\.com/.test(html));
-  check("the download embeds the fonts in the file", /autoEmbedFonts:\s*true/.test(dl), dl.match(/autoEmbedFonts:\s*\w+/)?.[0]);
-  check("font embedding is never turned off", !/autoEmbedFonts:\s*false/.test(src));
+  check("the download disables font embedding", /autoEmbedFonts:\s*false/.test(dl), dl.match(/autoEmbedFonts:\s*\w+/)?.[0]);
+  check("font embedding is never turned on", !/autoEmbedFonts:\s*true/.test(src));
 
   /* the app-side palette map and the prompt must never drift apart */
   const promptThemes = {};
@@ -455,7 +539,7 @@ return downloadPptx;
   check("previewing never converts", !/exportToPptx\s*\(/.test(previewBody) && !/downloadPptx\s*\(/.test(previewBody));
   check("the app converts in exactly one place", (src.match(/await exportToPptx\(/g) || []).length === 1, (src.match(/await exportToPptx\(/g) || []).length + " calls");
   check("the stream prepares the deck exactly once", (src.match(/await runPptxOps\(/g) || []).length === 1);
-  check("the download embeds the fonts in the file", /autoEmbedFonts:\s*true/.test(dl), "Montserrat and Inter must travel inside the .pptx");
+  check("the download avoids the memory cost of embedding fonts", /autoEmbedFonts:\s*false/.test(dl));
   check("the side-pane button is a click handler", /on\(\$\("#btnApDownload"\), "click"/.test(src) && /if \(currentPptx\) return downloadPptx\(currentPptx\)/.test(src));
 
   /* ---------- 11b. the variable safety net ---------- */

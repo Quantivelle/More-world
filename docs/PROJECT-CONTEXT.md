@@ -31,7 +31,7 @@ Related docs: `TOOL-INSTRUCTIONS.md` (prompt docs), `RESPONSE-PARSER.md`
 | `tools/verify-templates.js` | Fills every template with fixture data, asserts tags replaced. |
 | `tools/verify-ppt-app.mjs` | 56 checks: the legacy PPT system stays gone, the HTML/PPTX tool is wired, and DOC/PDF/boot still work (`npm run verify:ppt`). |
 | `test-doc-pipeline.cjs` | Lifts DOC pipeline functions from `app.js` text, exercises them with DOM stubs. |
-| `test-pptx-pipeline.cjs` | Lifts the PPTX parser/builder out of `app.js` text, exercises them with stubs, and asserts the download/preview wiring (`npm run test:pptx`, 228 checks, zero deps). |
+| `test-pptx-pipeline.cjs` | Lifts the PPTX parser/builder out of `app.js` text, exercises them with stubs, and asserts the download/preview wiring (`npm run test:pptx`, 255 checks, zero deps). |
 | `test_pdf.html`, `sanity_pdf.html` | Manual browser QA pages. |
 | `sanity_pptx_export.html` | Manual QA for the live PPTX engine: renders a hidden 960x540 slide, converts it with `dom-to-pptx`, and prints PASS/FAIL while downloading `sanity-test.pptx`. Open it with any static server (it is deliberately outside `PUBLIC_FILES`, like the other sanity pages). |
 | `.github/skills/{document,pdf,pptx}-generation,web-search/SKILL.md` | Agent skill docs; `pptx-generation` teaches the HTML/`dom-to-pptx` pipeline. |
@@ -129,8 +129,9 @@ fill-from-template function, and the deck-only IndexedDB cache.
    like". `PPT_TOOL_DOC` carries it in full: **six professional palettes**
    (Academic Neutral, Vintage Olive, Midnight, Obsidian, Corporate Blue,
    Nature Green — each with background / text / secondary / accent /
-   support), **two fonts** (Montserrat for every heading, Inter for every
-   body element, no others) and **precise typography** (headings:
+   support), **two primary fonts** (Montserrat for every heading, Inter for
+   every body element, with Arial as the CSS fallback) and **precise
+   typography** (headings:
    `font-weight: bold; letter-spacing: -0.02em; line-height: 1.15`; body:
    `font-weight: normal; letter-spacing: 0; line-height: 1.45`) plus the
    sizes and supported bold/normal weights of all ten master layouts.
@@ -138,22 +139,23 @@ fill-from-template function, and the deck-only IndexedDB cache.
    resolves the theme the plan named (`paletteFromSummary()`) and stray
    background, text, secondary, accent and support variables resolve to
    the deck's own colours. A test pins the prompt and the app map together
-   so they cannot drift apart.
+   so they cannot drift apart. The server-appended PPTX workspace skill uses
+   the same font stacks and quote conventions.
    The example uses single-quoted family names inside **double-quoted**
    style attributes, with those outer quotes escaped in JSON. Using the
    same quote for both ends the attribute early; `normalizeSlideHtml()`
    repairs that specific mistake while preserving other attributes.
    `index.html` loads Montserrat + Inter from Google Fonts with
-   `crossorigin="anonymous"`, which lets `dom-to-pptx` read the
-   `@font-face` rules. `downloadPptx()` waits for fonts used by the
-   off-screen slides before conversion and requests `autoEmbedFonts: true`.
-   Embedding requires the font assets to be reachable and the target
-   presentation viewer to support embedded fonts. In a local four-slide
-   fixture export, LibreOffice rendered the named faces when installed but
-   substituted them when they were absent, despite the embedded font parts;
-   do not assume every viewer consumes them. `dom-to-pptx` maps font weights
-   to PowerPoint's regular/bold slots: 400/500 and 600/700/800 do not remain
-   distinct embedded weights.
+   `crossorigin="anonymous"`. `downloadPptx()` waits for fonts used by the
+   off-screen slides before conversion, but requests `autoEmbedFonts: false`
+   to avoid the memory and processing cost of embedding webfonts. After
+   conversion it yields briefly before starting the download; recoverable
+   memory errors suggest trying fewer slides and the temporary container and
+   busy flag are cleaned up. A fatal browser crash cannot be caught by JS.
+   The Arial fallback applies to browser rendering; `dom-to-pptx` records only
+   the first CSS family in each PowerPoint text run, so without installed
+   fonts the presentation viewer chooses its own substitute. Arial on the
+   recipient's machine is not guaranteed.
 1. `PPT_TOOL_DOC` (in `app.js`, next to `PDF_TOOL_DOC`) tells the model to
    write a short plan, then exactly ONE ` ```pptx ` fence holding
    `{"filename": "...", "html": "<div class='slide' …>…</div>"}`.
@@ -205,7 +207,7 @@ fill-from-template function, and the deck-only IndexedDB cache.
    in the browser; nothing is uploaded.
 
 **Statuses:** `pptx` / `pptxerror` in `STATUS`, `STATUS_ICON`, and
-`STEP_INFO`. **Tests:** `npm run test:pptx` (228 checks).
+`STEP_INFO`. **Tests:** `npm run test:pptx` (255 checks).
 
 ## 5. Rebuild seams for dom-to-pptx — all DONE
 

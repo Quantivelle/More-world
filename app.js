@@ -4021,7 +4021,7 @@ Guidelines:
 Before the PPTX block, write a short 2-4 line plan. Your plan MUST explicitly state the Theme you chose (e.g., "Theme: Academic Neutral, Font: Montserrat"). Immediately emit exactly ONE fenced block using the label pptx.
 
 ${"```"}pptx
-{"filename": "my-deck.pptx", "html": "<div class=\\"slide\\" style=\\"width: 960px; height: 540px; background: #111827; color: #F9FAFB; display: flex; flex-direction: column; justify-content: center; padding: 60px; font-family: 'Inter', sans-serif; box-sizing: border-box; overflow: hidden;\\"><h1 style=\\"font-family: 'Montserrat', sans-serif; font-size: 56px; font-weight: bold; letter-spacing: -0.02em; line-height: 1.15; margin: 0 0 20px 0; color: #3B82F6;\\">Deck Title</h1><p style=\\"font-family: 'Inter', sans-serif; font-size: 24px; font-weight: normal; letter-spacing: 0; line-height: 1.45; margin: 0; color: #9CA3AF;\\">Subtitle here</p></div>"}
+{"filename": "my-deck.pptx", "html": "<div class=\\"slide\\" style=\\"width: 960px; height: 540px; background: #111827; color: #F9FAFB; display: flex; flex-direction: column; justify-content: center; padding: 60px; font-family: 'Inter', 'Arial', sans-serif; box-sizing: border-box; overflow: hidden;\\"><h1 style=\\"font-family: 'Montserrat', 'Arial', sans-serif; font-size: 56px; font-weight: bold; letter-spacing: -0.02em; line-height: 1.15; margin: 0 0 20px 0; color: #3B82F6;\\">Deck Title</h1><p style=\\"font-family: 'Inter', 'Arial', sans-serif; font-size: 24px; font-weight: normal; letter-spacing: 0; line-height: 1.45; margin: 0; color: #9CA3AF;\\">Subtitle here</p></div>"}
 ${"```"}
 
 === THE THEME MATRIX ===
@@ -4038,11 +4038,11 @@ THEME 5 - Corporate Blue (clean, business, trustworthy):
   background #F3F4F6 | text #111827 | secondary #6B7280 | accent #0284C7 | support #E5E7EB
 THEME 6 - Nature Green (fresh, organic, wellness):
   background #F0FDF4 | text #14532D | secondary #4D7C5A | accent #16A34A | support #DCFCE7
-Fonts: You MUST use 'Montserrat' for all headings and 'Inter' for all body text. Do not use any other font.
+Fonts: You MUST use 'Montserrat' for all headings and 'Inter' for all body text, with 'Arial' as the fallback. Do not use any other font.
 
 === TYPOGRAPHY ===
-Every heading (h1, h2, h3, h4) must carry: font-family: 'Montserrat', sans-serif; font-weight: bold; letter-spacing: -0.02em; line-height: 1.15;
-Every paragraph and body element must carry: font-family: 'Inter', sans-serif; font-weight: normal; letter-spacing: 0; line-height: 1.45;
+Every heading (h1, h2, h3, h4) must carry: font-family: 'Montserrat', 'Arial', sans-serif; font-weight: bold; letter-spacing: -0.02em; line-height: 1.15;
+Every paragraph and body element must carry: font-family: 'Inter', 'Arial', sans-serif; font-weight: normal; letter-spacing: 0; line-height: 1.45;
 
 === THE 10 MASTER LAYOUTS ===
 Every .slide MUST have: width: 960px; height: 540px; box-sizing: border-box; padding: 60px; overflow: hidden; and your chosen theme colours. Do NOT use <h1> for slide titles (use <h2>), except the cover, section divider and closing, which use <h1> as specified below.
@@ -4064,7 +4064,7 @@ Every .slide MUST have: width: 960px; height: 540px; box-sizing: border-box; pad
 4. NO DUPLICATE HEADINGS: Never write <h3>Title</h3><p>Title description</p>. The paragraph must only contain the description.
 5. Escape any double quotes inside the HTML string. Use double-quoted style attributes, escaped inside JSON as in the example, so the single-quoted family names do not terminate the style attribute.
 6. After the JSON block, add 1-3 concise sentences explaining the slides.
-7. TYPOGRAPHY: Headings must be \`font-family: 'Montserrat', sans-serif; font-weight: bold; letter-spacing: -0.02em; line-height: 1.15;\`. Body must be \`font-family: 'Inter', sans-serif; font-weight: normal; line-height: 1.45;\`.`;
+7. TYPOGRAPHY: Headings must be \`font-family: 'Montserrat', 'Arial', sans-serif; font-weight: bold; letter-spacing: -0.02em; line-height: 1.15;\`. Body must be \`font-family: 'Inter', 'Arial', sans-serif; font-weight: normal; line-height: 1.45;\`.`;
 
   const PDF_TOOL_DOC = `You can generate a real premium PDF (.pdf) for the user. Before the PDF block, write a short 2-5 line plan describing the PDF purpose, the document style, the visual theme, and the filename. Emit exactly one fenced block using the label pdf:
 
@@ -6860,16 +6860,19 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     }
   }
 
-  /* A single-quoted style attribute cannot hold a single-quoted family:
-     <div style='font-family: 'Montserrat', sans-serif;'> ends at the
-     second quote and the browser loses the rest of the style. Repair just
-     the two single-word deck fonts; do not consume subsequent attributes
-     such as class, title or event handlers that the sanitizer must inspect. */
+  /* A single-quoted style attribute cannot hold single-quoted families.
+     Repair only the deck fonts and their Arial fallback, without consuming
+     subsequent attributes (especially event handlers the sanitizer removes). */
   function normalizeSlideHtml(html) {
-    return String(html == null ? "" : html).replace(
-      /(\bstyle\s*=\s*'[^'<>]*?\bfont-family\s*:\s*)'(Montserrat|Inter)'(?=\s*[,;'])/gi,
-      "$1$2"
-    );
+    return String(html == null ? "" : html)
+      .replace(
+        /(\bstyle\s*=\s*'[^'<>]*?\bfont-family\s*:\s*)'(Montserrat|Inter|Arial)'(?=\s*[,;'])/gi,
+        "$1$2"
+      )
+      .replace(
+        /(\bstyle\s*=\s*'[^'<>]*?\bfont-family\s*:\s*(?:Montserrat|Inter|"Montserrat"|"Inter")\s*,\s*)'Arial'(?=\s*[,;'])/gi,
+        "$1Arial"
+      );
   }
 
   /* The slide HTML comes from the model and is inserted into the live page,
@@ -6940,11 +6943,12 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       }
       const blob = await exportToPptx(targets.length === 1 ? targets[0] : targets, {
         skipDownload: true,          // we save it ourselves, exactly once
-        autoEmbedFonts: true,        // embed detected webfonts when their CSS
-                                     // and font files are reachable
+        autoEmbedFonts: false,       // avoid the memory cost of embedding webfonts
         fileName: pptx.filename,
         layout: "LAYOUT_16x9",       // 10 x 5.625 in — 960x540 at 96 dpi
       });
+      // Give the UI a turn after conversion before preparing the download.
+      await new Promise((resolve) => setTimeout(resolve, 50));
       if (!blob || typeof blob.size !== "number" || !blob.size) throw new Error("the converter returned an empty file");
       console.info("[pptx] converted " + targets.length + " slide(s) in " + Math.round(performance.now() - convertStart) + "ms, " + blob.size + " bytes");
 
@@ -6962,11 +6966,22 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       toast("Presentation downloaded — " + pptx.filename);
     } catch (err) {
       console.error("[pptx] export failed", err);
-      toast("Couldn't build the presentation: " + ((err && err.message) || err));
-      setStatusFor(activeChat(), "pptxerror", "The presentation could not be built: " + ((err && err.message) || err));
+      const detail = String((err && err.message) || (typeof err === "string" ? err : "") || "");
+      const errorName = String((err && err.name) || "");
+      // Some memory failures provide no usable details; use the size guidance
+      // in that case too, although an unknown error is not proof of OOM.
+      const memoryError = !detail || /out[\s-]*of[\s-]*memory|not enough memory|insufficient memory|\boom\b|aw,?\s*snap|(?:memory|heap).{0,40}(?:exhaust|allocat|limit|fail)|(?:allocat|reserve).{0,40}(?:memory|fail)|invalid (?:array(?:\s*buffer)?|string) length/i.test(errorName + " " + detail);
+      const tooLarge = "Presentation is too large to build. Try fewer slides.";
+      toast(memoryError ? tooLarge : "Couldn't build the presentation: " + detail);
+      setStatusFor(activeChat(), "pptxerror", memoryError ? tooLarge : "The presentation could not be built: " + detail);
     } finally {
-      if (container && container.parentNode) container.parentNode.removeChild(container);
-      pptxBusy = false;
+      try {
+        if (container && container.parentNode) container.parentNode.removeChild(container);
+      } catch (cleanupError) {
+        console.warn("[pptx] temporary slide cleanup failed", cleanupError);
+      } finally {
+        pptxBusy = false;
+      }
     }
   }
 

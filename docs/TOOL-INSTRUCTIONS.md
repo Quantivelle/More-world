@@ -308,7 +308,7 @@ function documentRequestNote() {
 6. ✅ **Kept** — the single-turn contract still holds: short visible plan
    → exactly ONE ` ```pptx ` fence carrying `{"filename", "html"}` → 1–3
    sentence note. `extractPptxOps()` and `pptxCardHtml()` rely on it.
-7. ✅ **Done** — `test-pptx-pipeline.cjs` (`npm run test:pptx`, 228 checks,
+7. ✅ **Done** — `test-pptx-pipeline.cjs` (`npm run test:pptx`, 255 checks,
    zero dependencies) lifts the real parser/builder out of `app.js` and
    asserts the download/preview wiring, so neither the parser nor the
    builder can regress unnoticed. It is also syntax-gated by
