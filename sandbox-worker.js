@@ -101,7 +101,9 @@ self.addEventListener("message", async (event) => {
           }
           let offset = 0;
           while (offset < value.byteLength) {
-            const written = pyodide.FS.write(stream, value, offset, value.byteLength - offset, null);
+            // Omit the position argument so Emscripten advances stream.position.
+            // Passing null is not equivalent in Pyodide's FS and corrupts chunks.
+            const written = pyodide.FS.write(stream, value, offset, value.byteLength - offset);
             if (!written) throw new Error("The VFS stopped accepting upload data");
             offset += written;
             bytesWritten += written;
@@ -122,8 +124,12 @@ self.addEventListener("message", async (event) => {
         if (Number.isFinite(expectedSize) && bytesWritten !== expectedSize) {
           throw new Error(`Upload size mismatch for ${safeName}: received ${bytesWritten} of ${expectedSize} bytes`);
         }
-        if (/\.pdf$/i.test(safeName) && !String.fromCharCode(...pdfHeaderBytes).includes("%PDF-")) {
-          throw new Error(`Invalid PDF upload ${safeName}: no %PDF- signature found in its first 1,024 bytes; the file may be damaged or mislabeled`);
+        const storedSize = pyodide.FS.stat(filePath).size;
+        if (storedSize !== bytesWritten) {
+          throw new Error(`VFS write mismatch for ${safeName}: stored ${storedSize} of ${bytesWritten} bytes`);
+        }
+        if (/\.pdf$/i.test(safeName) && !String.fromCharCode(...pdfHeaderBytes).startsWith("%PDF-")) {
+          throw new Error(`Invalid PDF upload ${safeName}: the file does not begin with a %PDF- signature; it may be damaged or mislabeled`);
         }
       } catch (error) {
         if (reader) {
