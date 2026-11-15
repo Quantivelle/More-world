@@ -163,7 +163,8 @@ self.addEventListener("message", async (event) => {
     respond(requestId, {
       type: "error",
       message: error?.message || String(error),
-      name: error?.name || "Error"
+      name: error?.name || "Error",
+      errorType: error?.constructor?.name || error?.name || "Error"
     });
   }
 });

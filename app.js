@@ -2644,6 +2644,10 @@ Never explain. Output only the JSON.`;
                   const missing = run.error.match(/No module named ['\"]([^'\"]+)['\"]/i);
                   const badLibrary = missing ? missing[1] : "an unsupported module";
                   outputBlocks.push("The sandbox did not retry this code automatically. " + badLibrary + " is not in the supported import allow-list. Use only pptx, docx, pandas, matplotlib, reportlab, fpdf, openpyxl, or the listed standard-library modules. For PDF generation, try from fpdf import FPDF or use reportlab. Ask me to rewrite the script with an allowed library.");
+                } else if (run.isSyntaxError) {
+                  const lineMatch = run.error.match(/line\s+(\d+)/i);
+                  const line = lineMatch ? " at line " + lineMatch[1] : "";
+                  outputBlocks.push("SyntaxError" + line + ". The sandbox did not retry this code automatically. Check for multi-line f-strings written with regular quotes and print() calls split across lines with commas. Keep print statements on one line and use \\n for line breaks inside strings. Ask me to rewrite the Python code with valid syntax.");
                 }
               }
             }
@@ -4218,6 +4222,23 @@ The ONLY Python libraries you may import are:
 - openpyxl — for Excel
 - csv, json, math, random, datetime — standard library
 
+=== PYTHON SYNTAX RULES (CRITICAL) ===
+1. NEVER write multi-line f-strings with regular quotes. This causes SyntaxError.
+   BAD (do not copy): print(f"Line 1
+   Line 2")
+   GOOD: print(f"Line 1\\n" f"Line 2\\n")
+   GOOD: print(f"""Line 1
+   Line 2""")
+2. NEVER use non-ASCII characters in variable names or code. Use English identifiers only. Put Chinese, Hindi, or other Unicode text in string values, not variable names.
+3. NEVER break a print() statement across multiple lines with a comma.
+   BAD (do not copy): print(f"Mean: {mean:.1f}"
+   , f"Median: {median:.1f}")
+   GOOD: print(f"Mean: {mean:.1f}, Median: {median:.1f}")
+4. NEVER put Unicode escapes in f-string format specifications.
+   BAD (do not copy): f"{x:.1f}\\u00e9"
+   GOOD: f"{x:.1f}" + "\\u00e9"
+5. Keep print statements simple and on one line. Use \\n inside strings for line breaks.
+
 Do NOT import any other libraries or modules. Do not directly import transitive dependencies. In particular, do not use PIL, numpy, seaborn, plotly, weasyprint, xlsxwriter, or pypdf in generated scripts; they are not part of the supported import allow-list.
 
 For PDF generation, prefer fpdf2, imported as from fpdf import FPDF:
@@ -4513,7 +4534,9 @@ Before generating the payload, design the document for its audience and purpose:
       sandboxPending.delete(message.requestId);
       clearTimeout(pending.timer);
       if (message.type === "error") {
-        pending.reject(new Error(message.message || "Sandbox execution failed"));
+        const error = new Error(message.message || "Sandbox execution failed");
+        error.workerErrorType = message.errorType || message.name || "Error";
+        pending.reject(error);
       } else {
         pending.resolve(message);
       }
@@ -4614,7 +4637,8 @@ Before generating the payload, design the document for its audience and purpose:
       return {
         ok: false,
         error: message,
-        isModuleError: /ModuleNotFoundError|No module named/i.test(message),
+        isModuleError: /ModuleNotFoundError|No module named/i.test(message) || error && error.workerErrorType === "ModuleNotFoundError",
+        isSyntaxError: /SyntaxError/i.test(message) || error && error.workerErrorType === "SyntaxError",
         attemptedCode: source,
       };
     } finally {
