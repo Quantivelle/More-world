@@ -41,7 +41,7 @@ self.addEventListener("message", async (event) => {
         await pyodide.loadPackage(["micropip", "lxml", "pillow"]);
         const micropip = pyodide.pyimport("micropip");
         try {
-          await micropip.install(["python-pptx", "python-docx"]);
+          await micropip.install(["python-pptx", "python-docx", "pandas", "matplotlib", "reportlab", "openpyxl"]);
         } finally {
           micropip.destroy();
         }
@@ -78,20 +78,25 @@ self.addEventListener("message", async (event) => {
       const data = cloneablePythonResult(pyodide.runPython(code));
       const files = [];
       const fileWarnings = [];
+      const generatedPaths = [];
       let totalBytes = 0;
+      let fileLimitWarned = false;
       const maxFiles = 5;
       const maxTotalBytes = 50 * 1024 * 1024;
+      const validExtensions = [".pptx", ".docx", ".pdf", ".xlsx", ".png", ".csv"];
       for (const filename of pyodide.FS.readdir("/")) {
-        if (filename === "." || filename === ".." || !/\.(?:pptx|docx)$/i.test(filename)) continue;
-        if (files.length >= maxFiles) {
-          fileWarnings.push(`Only the first ${maxFiles} generated document files were returned.`);
-          break;
-        }
+        if (filename === "." || filename === ".." || !validExtensions.some((ext) => filename.toLowerCase().endsWith(ext))) continue;
         const path = `/${filename}`;
         const stat = pyodide.FS.stat(path);
         if (!pyodide.FS.isFile(stat.mode)) continue;
+        generatedPaths.push(path);
+        if (files.length >= maxFiles) {
+          if (!fileLimitWarned) fileWarnings.push(`Only the first ${maxFiles} generated files were returned.`);
+          fileLimitWarned = true;
+          continue;
+        }
         if (stat.size > maxTotalBytes - totalBytes) {
-          fileWarnings.push(`${filename} exceeds the 50 MiB total transfer limit and was not downloaded.`);
+          fileWarnings.push(`${filename} exceeds the 50 MiB total transfer limit and was not attached.`);
           continue;
         }
         const contents = pyodide.FS.readFile(path);
@@ -100,12 +105,13 @@ self.addEventListener("message", async (event) => {
         files.push({ name: filename, data: buffer });
       }
       // The copied ArrayBuffers are now independent of Pyodide's MEMFS data.
-      // Delete the source documents before this worker accepts the next run.
-      for (const file of files) {
+      // Remove every recognized generated file, including files beyond caps,
+      // so the next run cannot offer an old artifact again.
+      for (const path of generatedPaths) {
         try {
-          pyodide.FS.unlink(`/${file.name}`);
+          pyodide.FS.unlink(path);
         } catch (error) {
-          fileWarnings.push(`Could not remove ${file.name} from the VFS: ${error?.message || String(error)}`);
+          fileWarnings.push(`Could not remove ${path.slice(1)} from the VFS: ${error?.message || String(error)}`);
         }
       }
       respond(

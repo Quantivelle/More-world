@@ -355,9 +355,16 @@
       try {
         /* hidden tool turns make the model remember what it ran, but
            they are not part of the conversation and never need to be stored */
-        const chats = S.chats.slice(-CFG.maxChats).map((c) =>
-          c.msgs.some((m) => m.hidden) ? { ...c, msgs: c.msgs.filter((m) => !m.hidden) } : c
-        );
+        const chats = S.chats.slice(-CFG.maxChats).map((c) => ({
+          ...c,
+          // Python artifacts stay in memory for this session; keep binary
+          // ArrayBuffers out of localStorage to avoid quota failures.
+          msgs: (c.msgs || []).filter((m) => !m.hidden).map((m) => {
+            if (!m || !Array.isArray(m.pythonFiles)) return m;
+            const { pythonFiles, ...savedMessage } = m;
+            return savedMessage;
+          }),
+        }));
         const payload = {
           chats,
           projects: S.projects,
@@ -1554,12 +1561,16 @@
       col.appendChild(sw);
     }
     col.appendChild(body);
+    const pythonOutput = m.role === "assistant" ? pythonOutputHtml(m) : "";
+    if (pythonOutput) col.insertAdjacentHTML("beforeend", pythonOutput);
     // a Word file built for this answer gets its own card, right under the
     // reply: file name, a preview of the page and the download button
     const docCard = m.role === "assistant" ? docCardHtml(m) : "";
     if (docCard) col.insertAdjacentHTML("beforeend", docCard);
     const pdfCard = m.role === "assistant" ? pdfCardHtml(m) : "";
     if (pdfCard) col.insertAdjacentHTML("beforeend", pdfCard);
+    const pythonCard = m.role === "assistant" ? pythonFileCardHtml(m) : "";
+    if (pythonCard) col.insertAdjacentHTML("beforeend", pythonCard);
     // a presentation built for this answer gets its own card too
     const pptxCard = m.role === "assistant" ? pptxCardHtml(m) : "";
     if (pptxCard) col.insertAdjacentHTML("beforeend", pptxCard);
@@ -2603,27 +2614,34 @@ Never explain. Output only the JSON.`;
           const { ops: pythonOps, clean: afterPython } = extractPythonOps(afterPptx);
           let pythonOutput = "";
           if (!stopped && !presentationFailure && pythonOps.length) {
-            const resultBlocks = [];
-            const safeFenceText = (text) => String(text).replace(/`{3,}/g, (ticks) => ticks.slice(0, 2) + "\u200b" + ticks.slice(2));
+            const outputBlocks = [];
+            assistant.pythonFiles = [];
+            let totalPythonFileBytes = 0;
             for (const pythonCode of pythonOps) {
               const run = await runPythonInSandbox(pythonCode, chat, assistant);
               if (run.ok) {
                 const displayed = run.output || (run.result != null ? String(run.result) : "Code executed successfully.");
-                resultBlocks.push(`**Sandbox Output:**\n\`\`\`\n${safeFenceText(displayed)}\n\`\`\``);
+                outputBlocks.push(displayed);
+                for (const file of run.files || []) {
+                  const fileBytes = pythonFileSize(file);
+                  if (assistant.pythonFiles.length >= 5) {
+                    outputBlocks.push("File note: only the first five files are attached to this reply.");
+                    break;
+                  }
+                  if (!fileBytes || fileBytes > 50 * 1024 * 1024 - totalPythonFileBytes) {
+                    outputBlocks.push(`File note: ${String(file && file.name || "Generated file")} is empty or exceeds the 50 MiB per-reply transfer limit.`);
+                    continue;
+                  }
+                  totalPythonFileBytes += fileBytes;
+                  assistant.pythonFiles.push(file);
+                }
+                if (run.fileWarnings && run.fileWarnings.length) outputBlocks.push("File note: " + run.fileWarnings.join("; "));
               } else {
-                resultBlocks.push(`**Sandbox Error:**\n\`\`\`\n${safeFenceText(run.error)}\n\`\`\``);
-              }
-              if (run.ok && run.downloads && run.downloads.downloaded.length) {
-                resultBlocks.push(`**Download requested:** ${run.downloads.downloaded.map((name) => `\`${name}\``).join(", ")}`);
-              }
-              if (run.ok && run.downloads && run.downloads.errors.length) {
-                resultBlocks.push(`**Download issue:** ${safeFenceText(run.downloads.errors.join("; "))}`);
-              }
-              if (run.ok && run.fileWarnings && run.fileWarnings.length) {
-                resultBlocks.push(`**File note:** ${safeFenceText(run.fileWarnings.join("; "))}`);
+                outputBlocks.push("Python error: " + run.error);
               }
             }
-            pythonOutput = resultBlocks.join("\n\n");
+            pythonOutput = outputBlocks.filter(Boolean).join("\n\n");
+            assistant.pythonOutput = pythonOutput;
           }
 
           const { memory: memOps, clean: afterMem } = extractOps(afterPython);
@@ -2681,7 +2699,6 @@ Never explain. Output only the JSON.`;
           // strip every tool block from the visible answer, whatever tool it was
           // (assign even when it becomes empty — an empty string is a valid result)
           acc = clean;
-          if (pythonOutput) acc = (acc.trim() ? acc.trim() + "\n\n" : "") + pythonOutput;
 
           // the Word file: built in the background on this device. It has
           // its own guard — a failure here must never cost the user their answer
@@ -2739,6 +2756,7 @@ Never explain. Output only the JSON.`;
       const readyDoc = !failed && assistant.doc && assistant.doc.filename ? assistant.doc : null;
       const readyPdf = !failed && assistant.pdf && assistant.pdf.filename ? assistant.pdf : null;
       const readyPptx = !failed && assistant.pptx && assistant.pptx.filename ? assistant.pptx : null;
+      const readyPythonFile = !failed && Array.isArray(assistant.pythonFiles) && assistant.pythonFiles.length ? assistant.pythonFiles[0] : null;
       if (readyDoc) {
         setStatusFor(
           chat,
@@ -2761,6 +2779,13 @@ Never explain. Output only the JSON.`;
           assistant
         );
         /* an answer the model never finished is never reported as complete */
+      } else if (readyPythonFile) {
+        setStatusFor(chat, "done", "Python generated " + String(readyPythonFile.name || "a file") + ". Preview it on the card or download when ready.", assistant);
+      } else if (!failed && assistant.pythonOutput) {
+        const pythonHadError = /(?:^|\n\n)Python error:/.test(assistant.pythonOutput);
+        setStatusFor(chat, pythonHadError ? "error" : "done", pythonHadError
+          ? "Python encountered an error — see the terminal output below."
+          : "Python finished — see the terminal output below.", assistant);
       } else if (!failed && !readyDoc && !readyPdf && !readyPptx && acc && lastKind !== "stopped" && lastKind !== "error" && lastKind !== "docerror" && lastKind !== "pdferror" && lastKind !== "pptxerror" && lastKind !== "truncated" && lastKind !== "docskip") {
         const chars = acc.length;
         const words = acc.trim() ? acc.trim().split(/\s+/).length : 0;
@@ -2785,7 +2810,7 @@ Never explain. Output only the JSON.`;
       if ((liveStreams.get(chat.id) || {}).msgId === assistant.id) liveStreams.delete(chat.id);
       const endKind = ((assistant.steps || []).slice(-1)[0] || {}).kind;
       const completedDocument = !failed && assistant.doc && assistant.doc.filename;
-      if (!failed && acc && endKind !== "stopped" && !completedDocument) {
+      if (!failed && acc && endKind !== "stopped" && !completedDocument && !readyPythonFile && !assistant.pythonOutput) {
         blip("done");
         const active = activeChat();
         if (active && active.id === chat.id) setStatus(memChangedHere ? "saved" : "ready");
@@ -3561,8 +3586,10 @@ Never explain. Output only the JSON.`;
   let currentDoc = null; // the Word file open in the side pane
   let currentPdf = null; // the PDF file open in the side pane
   let currentPptx = null; // the presentation open in the side pane
+  let currentPythonPreviewUrl = null;
 
   async function openArtifact(id) {
+    clearPythonPreviewUrl();
     const a = S.artifacts.find((x) => x.id === id);
     if (!a) return;
     currentDoc = null;
@@ -3623,6 +3650,7 @@ Never explain. Output only the JSON.`;
   }
 
   function closeArtifact() {
+    clearPythonPreviewUrl();
     $("#artifactPane").hidden = true;
     $("#app").classList.remove("has-artifact");
     currentArtifact = null;
@@ -4172,11 +4200,27 @@ Guidelines:
   /* The model provides semantic HTML and theme colours; the app owns the
      dimensions, typography, spacing and layout CSS. */
   const SANDBOX_TOOL_DOC = `You can execute Python code in a worker-isolated environment that runs off the main UI thread. This is not a security boundary or a hard memory limit.
-The environment has standard Python, plus the python-pptx and python-docx libraries installed.
+The environment has standard Python, plus python-pptx, python-docx, pandas, matplotlib, reportlab, and openpyxl installed.
 
 CRITICAL: There is no JSON template system for PowerPoint. If the user asks for a PowerPoint (.pptx), you MUST use this Python sandbox and python-pptx. Do not output a pptx, powerpoint, or JSON-template block. Standard Word documents must use the Word document template tool, not Python.
 
-For a PowerPoint, output a complete Python script in exactly one fenced block labeled python. The script MUST save the finished file at "/output.pptx". Root-level .pptx and .docx files are transferred to the app for download (50 MiB total per run).
+Use the Python sandbox for requested calculations, data processing, charts/visualizations, PDF or Excel creation, file manipulation, and PowerPoint generation. Save generated files at the VFS root (for example, "/chart.png", "/report.pdf", or "/data.xlsx"). The app captures .pptx, .docx, .pdf, .xlsx, .png, and .csv files into a file card with Preview and Download actions; it does not download automatically. Each run transfers at most five files and 50 MiB total.
+For code, chart, data, or file-generation requests, write a complete executable script in a fenced block labeled python, then briefly explain the result. Do not use Python for standard Word documents.
+For matplotlib charts, select a non-interactive backend and save the image to the VFS root so it appears on a file card:
+
+${"```"}python
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+
+plt.plot([1, 2, 3], [2, 4, 3], marker="o")
+plt.title("Example chart")
+plt.tight_layout()
+plt.savefig("/chart.png", dpi=160, bbox_inches="tight")
+print("Saved /chart.png")
+${"```"}
+
+For a PowerPoint, output a complete Python script in exactly one fenced block labeled python. The script MUST save the finished file at "/output.pptx".
 
 Example of a working python-pptx script:
 
@@ -4208,7 +4252,14 @@ prs.save("/output.pptx")
 print("Successfully generated presentation.")
 ${"```"}
 
-After the block, briefly explain what you did. Use this sandbox for calculations, data processing, and PPTX generation when requested. Do NOT use it for standard Word documents.`;
+=== PREMIUM PPT DESIGN (python-pptx) ===
+When generating a PowerPoint, follow these design rules in your Python code:
+1. Colors: Use a dark background (RGBColor(17, 24, 39)), white text (RGBColor(249, 250, 251)), and a blue accent (RGBColor(59, 130, 246)).
+2. Font: Use Arial or Montserrat. Set font size to 54 for titles and 24 for body text, adjusting only when content needs it to remain readable.
+3. Layout: Do not rely on default templates alone. Draw colored blocks with slide.shapes.add_shape() and add text boxes with slide.shapes.add_textbox().
+4. Margins: Keep text boxes at least 1 inch from the slide edges, while respecting the slide dimensions and preventing clipped content.
+
+After the block, briefly explain what you did. Use this sandbox for calculations, data processing, charts, and file creation when requested. Do NOT use it for standard Word documents.`;
 
   const PDF_TOOL_DOC = `You can generate a real premium PDF (.pdf) for the user. Before the PDF block, write a short 2-5 line plan describing the PDF purpose, the document style, the visual theme, and the filename. Emit exactly one fenced block using the label pdf:
 
@@ -4491,52 +4542,13 @@ Before generating the payload, design the document for its audience and purpose:
     }
   }
 
-  function downloadSandboxFiles(files) {
-    const downloaded = [];
-    const errors = [];
-    const items = Array.isArray(files) ? files.slice(0, 5) : [];
-    if (Array.isArray(files) && files.length > items.length) errors.push("Only five files can be downloaded from one run.");
-    for (const file of items) {
-      try {
-        const originalName = String(file && file.name || "").split(/[\\/]/).pop();
-        const match = originalName.match(/^(.*)\.(pptx|docx)$/i);
-        if (!match) throw new Error("Only .pptx and .docx files can be downloaded from the sandbox.");
-        const extension = match[2].toLowerCase();
-        const basename = (match[1].replace(/[^a-z0-9._ -]/gi, "_").replace(/^\.+/, "") || "sandbox-file").slice(0, 100);
-        const filename = `${basename}.${extension}`;
-        const data = file.data;
-        const byteLength = data instanceof ArrayBuffer ? data.byteLength : ArrayBuffer.isView(data) ? data.byteLength : 0;
-        if (!byteLength) throw new Error(`${filename} is empty or has an unsupported data format.`);
-        if (byteLength > 50 * 1024 * 1024) throw new Error(`${filename} is larger than the 50 MiB download limit.`);
-        const mime = extension === "pptx"
-          ? "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-          : "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-        const blob = new Blob([data], { type: mime });
-        const url = URL.createObjectURL(blob);
-        const anchor = document.createElement("a");
-        anchor.href = url;
-        anchor.download = filename;
-        anchor.hidden = true;
-        document.body.appendChild(anchor);
-        anchor.click();
-        anchor.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 1500);
-        downloaded.push(filename);
-      } catch (error) {
-        errors.push(error && error.message ? error.message : String(error));
-      }
-    }
-    return { downloaded, errors };
-  }
-
   async function runPythonInSandbox(code, chat, assistant) {
     const source = String(code == null ? "" : code);
     if (!source.trim()) return { ok: false, error: "The Python block was empty." };
     if (source.length > 50000) return { ok: false, error: "The Python block is too large (50,000 character limit)." };
 
     const firstRun = sandboxReady === false;
-    const timeoutMs = firstRun ? 45000 : 10000;
-    const deadline = Date.now() + timeoutMs;
+    const executionTimeoutMs = firstRun ? 45000 : 10000;
     let output = "";
     let truncated = false;
     showPythonCreating(
@@ -4544,34 +4556,26 @@ Before generating the payload, design the document for its audience and purpose:
       null,
       chat,
       firstRun ? "sandbox" : "sandboxrunning",
-      firstRun ? "Initializing Python sandbox (this takes a few seconds)..." : "Running Python code..."
+      firstRun ? "Initializing Python sandbox and loading libraries..." : "Running Python code..."
     );
     try {
-      await ensureSandboxReady(Math.max(1, deadline - Date.now()));
-      // Replacing the booting state with the execution state makes successful
-      // initialization visible without leaving the loading indicator behind.
+      // Dependency installation (especially matplotlib) is a separate startup
+      // phase. Keep the established 45s/10s code-execution limits after init.
+      await ensureSandboxReady(firstRun ? 180000 : 10000);
       showPythonCreating(assistant, null, chat, "sandboxrunning", "Running Python code...");
-      const remaining = deadline - Date.now();
-      if (remaining <= 0) {
-        const error = new Error("Sandbox startup timed out. Please retry.");
-        error.sandboxTimeout = true;
-        throw error;
-      }
+      const deadline = Date.now() + executionTimeoutMs;
       const message = await sandboxRequest("run", { code: source }, (chunk) => {
         const available = 20000 - output.length;
         if (available > 0) output += chunk.slice(0, available) + "\n";
         if (chunk.length > available) truncated = true;
-      }, remaining);
+      }, Math.max(1, deadline - Date.now()));
       if (message.type !== "result") throw new Error("Sandbox worker returned an unexpected result");
       if (truncated) output += "\n[Output truncated at 20,000 characters.]";
-      const files = Array.isArray(message.files) ? message.files : [];
-      const downloads = downloadSandboxFiles(files);
       return {
         ok: true,
         output: output.trim(),
         result: message.data,
-        files,
-        downloads,
+        files: Array.isArray(message.files) ? message.files : [],
         fileWarnings: Array.isArray(message.fileWarnings) ? message.fileWarnings : []
       };
     } catch (error) {
@@ -6857,6 +6861,52 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     return normalizeDocumentSummary(summary);
   }
 
+  function pythonFileBuffer(file) {
+    const data = file && file.data;
+    if (data instanceof ArrayBuffer) return data;
+    if (ArrayBuffer.isView(data)) return data;
+    return null;
+  }
+
+  function pythonFileSize(file) {
+    const data = pythonFileBuffer(file);
+    return data ? data.byteLength : 0;
+  }
+
+  function pythonOutputHtml(m) {
+    const output = String(m && m.pythonOutput || "");
+    if (!output) return "";
+    return `<div class="terminal-output"><pre><code>${esc(output)}</code></pre></div>`;
+  }
+
+  function pythonFileCardHtml(m) {
+    if (!m || !Array.isArray(m.pythonFiles) || !m.pythonFiles.length) return "";
+    const file = m.pythonFiles[0];
+    const name = String(file && file.name || "sandbox-output");
+    const kb = Math.max(1, Math.round(pythonFileSize(file) / 1024)) + " KB";
+    const lower = name.toLowerCase();
+    let typeLabel = "File";
+    if (lower.endsWith(".pptx")) typeLabel = "PowerPoint";
+    else if (lower.endsWith(".pdf")) typeLabel = "PDF Document";
+    else if (lower.endsWith(".png")) typeLabel = "Image";
+    else if (lower.endsWith(".csv") || lower.endsWith(".xlsx")) typeLabel = "Data File";
+    else if (lower.endsWith(".docx")) typeLabel = "Word Document";
+    return (
+      `<figure class="doc-card" data-python-card="${esc(m.id || "")}">` +
+      `<figcaption class="doc-head">` +
+      `<span class="doc-badge">${icon("i-file", "ic sm")}</span>` +
+      `<span class="doc-id"><b>${esc(name)}</b><small>${typeLabel} &middot; ${kb}</small></span>` +
+      `<span class="grow"></span>` +
+      `<button type="button" class="btn ghost" data-python-open>Preview</button>` +
+      `<button type="button" class="btn" data-python-dl>Download</button>` +
+      `</figcaption>` +
+      `<div class="doc-sheet" data-python-open title="Click to preview">` +
+      `<div style="padding:40px;text-align:center;color:var(--muted);font-style:italic;">${typeLabel} generated via Python. Click to preview.</div>` +
+      `</div>` +
+      `</figure>`
+    );
+  }
+
   function docCardHtml(m) {
     const doc = m && m.doc;
     if (!doc || !doc.filename) return "";
@@ -6994,16 +7044,20 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     if (oldPdf) oldPdf.remove();
     const oldPptx = host.querySelector("[data-pptx-card]");
     if (oldPptx) oldPptx.remove();
+    host.querySelectorAll("[data-python-card], .terminal-output").forEach((el) => el.remove());
     host.querySelectorAll("[data-doc-summary]").forEach((el) => el.remove());
     host.querySelectorAll("[data-pdf-summary]").forEach((el) => el.remove());
     host.querySelectorAll("[data-pptx-summary]").forEach((el) => el.remove());
     /* every file this answer carries gets its card, in the same order the
        thread renders them: a reply that built a document and a PDF shows
        both, not just the first one */
-    const html = [docCardHtml(m), pdfCardHtml(m), pptxCardHtml(m)].filter(Boolean).join("");
-    if (html) {
-      const body = host.querySelector(".body");
-      if (body) body.insertAdjacentHTML("afterend", html);
+    const body = host.querySelector(".body");
+    const terminal = pythonOutputHtml(m);
+    if (terminal && body) body.insertAdjacentHTML("afterend", terminal);
+    const html = [docCardHtml(m), pdfCardHtml(m), pythonFileCardHtml(m), pptxCardHtml(m)].filter(Boolean).join("");
+    if (html && body) {
+      const terminalNode = host.querySelector(".terminal-output");
+      (terminalNode || body).insertAdjacentHTML("afterend", html);
     }
     /* the row under the message was built before the file existed: give it
        the Download button now, so both kinds behave the same */
@@ -7211,8 +7265,85 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     }
   }
 
+  function clearPythonPreviewUrl() {
+    if (!currentPythonPreviewUrl) return;
+    try { URL.revokeObjectURL(currentPythonPreviewUrl); } catch {}
+    currentPythonPreviewUrl = null;
+  }
+
+  function downloadPythonFile(file) {
+    const data = pythonFileBuffer(file);
+    if (!data || !pythonFileSize(file)) return toast("That Python file is no longer available");
+    const name = String(file.name || "sandbox-output").split(/[\\/]/).pop().replace(/[^a-z0-9._ -]/gi, "_") || "sandbox-output";
+    const ext = name.split(".").pop().toLowerCase();
+    const mime = {
+      pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+      docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      pdf: "application/pdf",
+      xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      png: "image/png",
+      csv: "text/csv;charset=utf-8",
+    }[ext] || "application/octet-stream";
+    const url = URL.createObjectURL(new Blob([data], { type: mime }));
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = name;
+    anchor.hidden = true;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    toast("File downloaded");
+  }
+
+  function openPythonPreview(m) {
+    const files = m && Array.isArray(m.pythonFiles) ? m.pythonFiles : [];
+    if (!files.length) return;
+    const file = files[0];
+    const data = pythonFileBuffer(file);
+    if (!data || !pythonFileSize(file)) return toast("That Python file is no longer available");
+    clearPythonPreviewUrl();
+    currentDoc = null;
+    currentPdf = null;
+    currentPptx = null;
+    currentArtifact = null;
+    const name = String(file.name || "sandbox-output");
+    const lower = name.toLowerCase();
+    $("#apName").textContent = name;
+    $("#apMeta").textContent = "Python Sandbox Artifact";
+    const body = $("#apBody");
+    body.replaceChildren();
+    if (lower.endsWith(".png")) {
+      currentPythonPreviewUrl = URL.createObjectURL(new Blob([data], { type: "image/png" }));
+      const image = document.createElement("img");
+      image.src = currentPythonPreviewUrl;
+      image.alt = name;
+      image.style.cssText = "display:block;max-width:100%;max-height:100%;margin:0 auto;padding:20px;object-fit:contain;border-radius:8px;box-shadow:0 4px 12px rgba(0,0,0,.2);";
+      body.appendChild(image);
+    } else if (lower.endsWith(".pdf")) {
+      currentPythonPreviewUrl = URL.createObjectURL(new Blob([data], { type: "application/pdf" }));
+      const frame = document.createElement("iframe");
+      frame.src = currentPythonPreviewUrl;
+      frame.title = name;
+      frame.style.cssText = "width:100%;height:100%;min-height:70vh;border:none;";
+      body.appendChild(frame);
+    } else {
+      const message = document.createElement("div");
+      message.textContent = `Binary file (${name}). Download to view.`;
+      message.style.cssText = "padding:40px;text-align:center;color:var(--muted);";
+      body.appendChild(message);
+    }
+    $("#btnApPrev").hidden = true;
+    $("#btnApNext").hidden = true;
+    $("#btnApCopy").hidden = true;
+    $("#artifactPane").hidden = false;
+    $("#app").classList.add("has-artifact");
+    blip("tick");
+  }
+
   /* open the whole document in the side pane, the way an artifact opens */
   function openDocPreview(m) {
+    clearPythonPreviewUrl();
     const doc = m && m.doc;
     if (!doc || !doc.filename) return;
     currentDoc = doc;
@@ -7838,6 +7969,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
   }
 
   function openPdfPreview(saved) {
+    clearPythonPreviewUrl();
     if (!saved || !saved.filename) return;
     try {
       currentPdf = { ...saved };
@@ -7859,6 +7991,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
   }
 
   function openPptxPreview(m) {
+    clearPythonPreviewUrl();
     const pptx = m && m.pptx;
     if (!pptx || !pptx.filename) return;
     try {
@@ -9066,6 +9199,20 @@ Rules: only save personal, durable facts about the user — never secrets, crede
         const chat = activeChat();
         const dm = card && chat ? chat.msgs.find((m) => m.id === card.getAttribute("data-pdf-card")) : null;
         if (dm && dm.pdf) openPdfPreview(dm.pdf);
+        return;
+      }
+      if (e.target.closest("[data-python-dl]")) {
+        const card = e.target.closest("[data-python-card]");
+        const chat = activeChat();
+        const message = card && chat ? chat.msgs.find((m) => m.id === card.getAttribute("data-python-card")) : null;
+        if (message && message.pythonFiles && message.pythonFiles.length) downloadPythonFile(message.pythonFiles[0]);
+        return;
+      }
+      if (e.target.closest("[data-python-open]")) {
+        const card = e.target.closest("[data-python-card]");
+        const chat = activeChat();
+        const message = card && chat ? chat.msgs.find((m) => m.id === card.getAttribute("data-python-card")) : null;
+        if (message && message.pythonFiles && message.pythonFiles.length) openPythonPreview(message);
         return;
       }
       // the presentation card: build the .pptx, or preview the slides
