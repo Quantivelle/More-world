@@ -1528,6 +1528,27 @@
     body.className = "body";
     if (m.role === "user") {
       body.innerHTML = inlineMd(m.content);
+      if (Array.isArray(m.attachments) && m.attachments.length) {
+        const files = document.createElement("div");
+        files.className = "msg-attachments";
+        for (const attachment of m.attachments) {
+          const chip = document.createElement("div");
+          chip.className = "msg-attachment";
+          chip.innerHTML = icon("i-file", "ic sm");
+          const label = document.createElement("span");
+          label.className = "msg-attachment-name";
+          label.textContent = attachment.name || "Attachment";
+          const bytes = Number(attachment.size) || 0;
+          const size = document.createElement("span");
+          size.className = "msg-attachment-size";
+          size.textContent = bytes >= 1024 * 1024
+            ? (bytes / (1024 * 1024)).toFixed(1) + " MB"
+            : bytes >= 1024 ? (bytes / 1024).toFixed(1) + " KB" : bytes + " B";
+          chip.append(label, size);
+          files.appendChild(chip);
+        }
+        body.insertBefore(files, body.firstChild);
+      }
       if (m.images && m.images.length) {
         const th = document.createElement("div");
         th.className = "thumbs";
@@ -1749,8 +1770,9 @@
      7. sending + streaming
      --------------------------------------------------------- */
   async function send(text, opts = {}) {
-    const content = (text ?? $("#input").value).trim();
-    if (!content) return;
+    let content = (text ?? $("#input").value).trim();
+    if (!content && !pending.length) return;
+    if (!content && pending.length) content = "Please analyze the attached file(s).";
     const chat = ensureChat();
     if (streams.has(chat.id)) {
       toast("This chat is still generating");
@@ -1767,12 +1789,12 @@
 
     const imgs = pending.filter((p) => p.dataURL);
     const uploadFiles = pending.map((p) => p.file).filter(Boolean);
+    const attachmentMeta = pending.map((item) => ({
+      name: String(item.name || item.file && item.file.name || "Attachment"),
+      size: Number(item.size || item.file && item.file.size) || 0,
+      type: String(item.file && item.file.type || "application/octet-stream"),
+    }));
     opts.uploadFiles = uploadFiles;
-    if (uploadFiles.length) {
-      const fileList = uploadFiles.map((file) => `${file.name} (${file.size} bytes)`).join(", ");
-      const uploadContext = `The user attached ${uploadFiles.length} file(s): ${fileList}. When using Python, these are available temporarily under /uploads/; analyze them directly and use chunked/streaming methods for large files.`;
-      opts.trigger = [opts.trigger, uploadContext].filter(Boolean).join("\n\n");
-    }
     pending = [];
     const strip = $("#attachStrip");
     strip.innerHTML = "";
@@ -1791,6 +1813,7 @@
       msg.content = content;
       msg.created = Date.now();
       if (imgs.length) msg.images = imgs.map((i) => i.dataURL);
+      if (attachmentMeta.length) msg.attachments = attachmentMeta;
       // the old answer goes, a fresh one is streamed in its place
       let aIdx = idx + 1;
       while (aIdx < chat.msgs.length && chat.msgs[aIdx].hidden) aIdx++;
@@ -1814,12 +1837,14 @@
         insertAt: idx + 1,
         before: anchor,
         detectUser: msg,
+        uploadFiles,
       });
       return;
     }
 
     const userMsg = { id: uid(), role: "user", content, created: Date.now() };
     if (imgs.length) userMsg.images = imgs.map((i) => i.dataURL);
+    if (attachmentMeta.length) userMsg.attachments = attachmentMeta;
     chat.msgs.push(userMsg);
     if (chat.title === "New chat" && !chat.titled) {
       chat.title = titleFrom(content);
@@ -2065,9 +2090,15 @@ Never explain. Output only the JSON.`;
         messages.push(turn);
         continue;
       }
-      if (!m.content && !(m.images && m.images.length)) continue;
+      if (!m.content && !(m.images && m.images.length) && !(m.attachments && m.attachments.length)) continue;
+      const attachmentNote = m.role === "user" && Array.isArray(m.attachments) && m.attachments.length
+        ? "\n\nAttached files: " + m.attachments.map((file) => `${file.name || "Attachment"} (${Number(file.size) || 0} bytes)`).join(", ") +
+          (m === requestUser && Array.isArray(opts.uploadFiles) && opts.uploadFiles.length
+            ? ". The source files are included for this turn and will be streamed to /uploads/ before Python runs. Inspect them directly; use chunked reads for large files."
+            : ". File bytes are not retained in saved chat history. If analysis is requested again, ask the user to reattach the files.")
+        : "";
       if (m.images && m.images.length) {
-        const visible = m.role === "assistant" ? visibleDocumentText(m.content) : String(m.content || "");
+        const visible = (m.role === "assistant" ? visibleDocumentText(m.content) : String(m.content || "")) + attachmentNote;
         const parts = [{ type: "text", text: visible || " " }];
                 for (const u of m.images || []) {
           parts.push({ type: "image_url", image_url: { url: u } });
@@ -2076,7 +2107,7 @@ Never explain. Output only the JSON.`;
       } else {
         messages.push({
           role: m.role,
-          content: m.role === "assistant" ? visibleDocumentText(m.content) : String(m.content || ""),
+          content: m.role === "assistant" ? visibleDocumentText(m.content) : String(m.content || "") + attachmentNote,
         });
       }
     }
