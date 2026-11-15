@@ -2648,6 +2648,8 @@ Never explain. Output only the JSON.`;
                   const lineMatch = run.error.match(/line\s+(\d+)/i);
                   const line = lineMatch ? " at line " + lineMatch[1] : "";
                   outputBlocks.push("SyntaxError" + line + ". The sandbox did not retry this code automatically. Check for multi-line f-strings written with regular quotes and print() calls split across lines with commas. Keep print statements on one line and use \\n for line breaks inside strings. Ask me to rewrite the Python code with valid syntax.");
+                } else if (/NoneType.*no attribute.*text/i.test(run.error)) {
+                  outputBlocks.push("python-pptx hint: This slide layout probably has no title placeholder. Do not assume slide.shapes.title or placeholders[1] exist; create text with slide.shapes.add_textbox(), or check a placeholder is not None before using it. Ask me to rewrite the presentation code using text boxes.");
                 }
               }
             }
@@ -4271,33 +4273,47 @@ plt.savefig("/chart.png", dpi=160, bbox_inches="tight")
 print("Saved /chart.png")
 ${"```"}
 
-For a PowerPoint, output a complete Python script in exactly one fenced block labeled python. The script MUST save the finished file at "/output.pptx".
+For a PowerPoint, output a complete Python script in exactly one fenced block labeled python. The script MUST save the finished file at "/output.pptx". IMPORTANT: slide layouts do not always provide title/body placeholders. Never assume slide.shapes.title or slide.placeholders[1] exists; either check that the placeholder is not None or use slide.shapes.add_textbox() for all text.
 
-Example of a working python-pptx script:
+Example of a working python-pptx script that does not depend on title placeholders:
 
 ${"```"}python
 from pptx import Presentation
 from pptx.util import Inches, Pt
 from pptx.dml.color import RGBColor
+from pptx.enum.shapes import MSO_SHAPE
 
 prs = Presentation()
+prs.slide_width = Inches(13.333)
+prs.slide_height = Inches(7.5)
+layout = prs.slide_layouts[6] if len(prs.slide_layouts) > 6 else prs.slide_layouts[-1]
 
-# Slide 1: title
-slide1 = prs.slides.add_slide(prs.slide_layouts[0])
-slide1.shapes.title.text = "The History of the Internet"
-slide1.placeholders[1].text = "From ARPANET to the modern web"
+DARK = RGBColor(17, 24, 39)
+WHITE = RGBColor(249, 250, 251)
+BLUE = RGBColor(59, 130, 246)
 
-# Slide 2: content
-slide2 = prs.slides.add_slide(prs.slide_layouts[1])
-slide2.shapes.title.text = "Key Milestones"
-tf = slide2.placeholders[1].text_frame
-tf.text = "1969: ARPANET created"
-p = tf.add_paragraph()
-p.text = "1989: World Wide Web proposed"
-p.level = 0
-p = tf.add_paragraph()
-p.text = "2000s: Broadband and social media expanded"
-p.level = 0
+def add_text(slide, text, top, height, size, color=WHITE):
+    box = slide.shapes.add_textbox(Inches(1), Inches(top), prs.slide_width - Inches(2), Inches(height))
+    box.text_frame.word_wrap = True
+    box.text_frame.text = text
+    for paragraph in box.text_frame.paragraphs:
+        for run in paragraph.runs:
+            run.font.name = "Arial"
+            run.font.size = Pt(size)
+            run.font.color.rgb = color
+    return box
+
+def add_deck_slide(title, body):
+    slide = prs.slides.add_slide(layout)
+    slide.background.fill.solid()
+    slide.background.fill.fore_color.rgb = DARK
+    slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(1), Inches(0.72), Inches(1.2), Inches(0.08)).fill.fore_color.rgb = BLUE
+    add_text(slide, title, 1.05, 1.35, 42)
+    add_text(slide, body, 2.8, 3.8, 24)
+    return slide
+
+add_deck_slide("The History of the Internet", "From ARPANET to the modern web")
+add_deck_slide("Key Milestones", "1969: ARPANET created\\n1989: World Wide Web proposed\\n2000s: Broadband and social media expanded")
 
 prs.save("/output.pptx")
 print("Successfully generated presentation.")
