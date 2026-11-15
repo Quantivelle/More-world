@@ -6,7 +6,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "check": "node --check app.js && node --check server.js && node --check sw.js && node --check docx.js && node --check pdf.js && node --check webdecide.js && node --check websearch.js && node --check webstate.js && node --check tools/build-templates.js && node --check tools/generate_pdf_templates.js && node --check tools/verify-templates.js && node --check tools/verify-ppt-app.mjs && node --check test-pptx-pipeline.cjs",
+    "check": "node --check app.js && node --check sandbox-worker.js && node test-sandbox-analyzer.cjs && node --check server.js && node --check sw.js && node --check docx.js && node --check pdf.js && node --check webdecide.js && node --check websearch.js && node --check webstate.js && node --check tools/build-templates.js && node --check tools/generate_pdf_templates.js && node --check tools/verify-templates.js && node --check tools/verify-ppt-app.mjs && node --check test-pptx-pipeline.cjs && node test-doc-pipeline.cjs && node test-pptx-pipeline.cjs",
     "build:templates": "node tools/build-templates.js",
     "verify:templates": "node tools/verify-templates.js",
     "generate:pdf-templates": "node tools/generate_pdf_templates.js",

@@ -25,10 +25,11 @@ Related docs: `TOOL-INSTRUCTIONS.md` (prompt docs), `RESPONSE-PARSER.md`
 | `websearch.js` | DuckDuckGo/SearXNG search engine + guarded `web_fetch` (SSRF-safe, redirect + size caps). |
 | `webdecide.js` | When-to-search decision policy (ported from the Claude app, stricter). |
 | `webstate.js` | Tool-approval state (allow once/always/per-chat/per-site/deny) + over/under-trigger tuning signals. |
-| `sandbox-worker.js` | Module worker hosting Pyodide + QuickJS, installs the Python Micro-OS libraries, executes Python off the UI thread, transfers supported root-level output files, and removes recognized generated files from the VFS after capture. |
+| `sandbox-worker.js` | Module worker hosting Pyodide + QuickJS and document/data analysis libraries. Request-ID upload messages stream selected `File` objects in chunks into `/uploads/`, report progress every 5 MiB, and remove source uploads after each Python run; generated root-level outputs are transferred and cleaned after capture. |
 | `sanity_wasm_sandbox.html` | Manual browser QA page for worker initialization, Python execution, file transfer, and sandbox checks. |
+| Analyzer upload path (`app.js` + `sandbox-worker.js`) | Attachment UI keeps `File` references (avoids eager reads above 25 MiB); before Python execution the main thread streams every selected file to `/uploads/`. Progress is surfaced in the sandbox status, large analyses get bounded extended timeouts, and VFS uploads are cleaned after execution. `test-sandbox-analyzer.cjs` covers prompt routing, upload iteration/progress, chunk writes, duplicate names, and cleanup. |
 | `coi-serviceworker.js` | Self-hosted COI service worker at the repository root; required for the cross-origin-isolated runtime features used by the sandbox. |
-| `sw.js` | Network-first service worker; app-shell + CDN precache; cache `openchat-v42`. |
+| `sw.js` | Network-first service worker; app-shell + CDN precache; cache `openchat-v43`. |
 | `tools/build-templates.js` | Regenerates every `.docx` + `catalog.json` from code (zero-dep OOXML zip). |
 | `tools/generate_pdf_templates.js` | Generates PDF reference renders + `pdf_catalog.json` (pdfkit/pdf-lib). |
 | `tools/verify-templates.js` | Fills every template with fixture data, asserts tags replaced. |

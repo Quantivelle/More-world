@@ -41,7 +41,10 @@ self.addEventListener("message", async (event) => {
         await pyodide.loadPackage(["micropip", "lxml", "pillow"]);
         const micropip = pyodide.pyimport("micropip");
         try {
-          await micropip.install(["python-pptx", "python-docx", "pandas", "matplotlib", "reportlab", "openpyxl", "fpdf2"]);
+          await micropip.install([
+            "pandas", "matplotlib", "openpyxl", "pypdf", "python-docx",
+            "beautifulsoup4", "lxml", "fpdf2", "python-pptx", "reportlab"
+          ]);
         } finally {
           micropip.destroy();
         }
@@ -53,6 +56,105 @@ self.addEventListener("message", async (event) => {
         ({ runSandboxed } = await loadQuickJs(variant));
       }
       respond(requestId, { type: "ready" });
+      return;
+    }
+
+    if (type === "upload") {
+      if (!pyodide) throw new Error("Pyodide is not initialized");
+      const file = event.data && event.data.file;
+      if (!file || typeof file.stream !== "function") throw new Error("Upload requires a streamable File");
+
+      const safeName = String(file.name || "upload.bin")
+        .replace(/[\\/\0-\x1f\x7f]/g, "_")
+        .replace(/^\.+$/, "upload.bin")
+        .slice(0, 200) || "upload.bin";
+      const uploadsDir = "/uploads";
+      try { pyodide.FS.mkdir(uploadsDir); } catch {}
+      const exists = (path) => {
+        try { pyodide.FS.stat(path); return true; } catch { return false; }
+      };
+      const dot = safeName.lastIndexOf(".");
+      const stem = dot > 0 ? safeName.slice(0, dot) : safeName;
+      const extension = dot > 0 ? safeName.slice(dot) : "";
+      let filename = safeName;
+      let filePath = `${uploadsDir}/${filename}`;
+      let suffix = 2;
+      while (exists(filePath)) {
+        filename = `${stem} (${suffix++})${extension}`;
+        filePath = `${uploadsDir}/${filename}`;
+      }
+
+      let stream = null;
+      let reader = null;
+      let bytesWritten = 0;
+      let nextProgressAt = 5 * 1024 * 1024;
+      try {
+        stream = pyodide.FS.open(filePath, "w");
+        reader = file.stream().getReader();
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          let offset = 0;
+          while (offset < value.byteLength) {
+            const written = pyodide.FS.write(stream, value, offset, value.byteLength - offset, null);
+            if (!written) throw new Error("The VFS stopped accepting upload data");
+            offset += written;
+            bytesWritten += written;
+            while (bytesWritten >= nextProgressAt) {
+              respond(requestId, {
+                type: "upload_progress",
+                filename: safeName,
+                bytesWritten,
+                totalSize: Number(file.size) || 0
+              });
+              nextProgressAt += 5 * 1024 * 1024;
+            }
+          }
+        }
+        pyodide.FS.close(stream);
+        stream = null;
+      } catch (error) {
+        if (reader) {
+          try { await reader.cancel(); } catch {}
+        }
+        if (stream) {
+          try { pyodide.FS.close(stream); } catch {}
+        }
+        try { pyodide.FS.unlink(filePath); } catch {}
+        throw new Error(`Upload failed: ${error?.message || String(error)}`);
+      } finally {
+        if (reader) {
+          try { reader.releaseLock(); } catch {}
+        }
+      }
+
+      respond(requestId, {
+        type: "upload_success",
+        filename,
+        originalName: file.name || filename,
+        path: filePath,
+        size: bytesWritten
+      });
+      return;
+    }
+
+    if (type === "cleanup-uploads") {
+      if (!pyodide) throw new Error("Pyodide is not initialized");
+      let filesRemoved = 0;
+      const uploadsDir = "/uploads";
+      try {
+        for (const filename of pyodide.FS.readdir(uploadsDir)) {
+          if (filename === "." || filename === "..") continue;
+          const path = `${uploadsDir}/${filename}`;
+          const stat = pyodide.FS.stat(path);
+          if (pyodide.FS.isDir(stat.mode)) pyodide.FS.rmdir(path);
+          else pyodide.FS.unlink(path);
+          filesRemoved++;
+        }
+      } catch (error) {
+        if (error?.errno !== 44) throw error;
+      }
+      respond(requestId, { type: "uploads-cleaned", filesRemoved });
       return;
     }
 

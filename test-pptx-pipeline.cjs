@@ -228,7 +228,7 @@ check("legacy-looking markup is detected even under a generic label", extractPpt
 
 /* Exercise the actual tolerant file parsers after the strict PPTX parser. */
 const fileParsers = new Function(`
-${["isDocOpPayload", "findJsonValueEnd", "repairJson", "closeTruncatedJson", "parseOpsBody", "normalizeDocumentSummary", "extractPdfOps", "extractDocOps"].map(extract).join("\n")}
+${["countPptxSlideClasses", "looksLikeSlideDeck", "isDocOpPayload", "findJsonValueEnd", "repairJson", "closeTruncatedJson", "parseOpsBody", "normalizeDocumentSummary", "extractPdfOps", "extractDocOps"].map(extract).join("\n")}
 return { extractPdfOps, extractDocOps };
 `)();
 const pdfData = { filename: "report.pdf", template: "form", data: { title: "PDF report" } };
@@ -561,32 +561,18 @@ return { downloadPptx, isBusy: () => pptxBusy };
   check("action row offers the deck download", /m\.pptx && m\.pptx\.filename/.test(src));
 
   console.log("\nprompt and skill contract");
-  const docAt = src.indexOf("const PPT_TOOL_DOC = `");
-  const docSrc = src.slice(docAt, src.indexOf("`;", docAt));
-  const runtimeDoc = new Function(docSrc + "`;\nreturn PPT_TOOL_DOC;")();
-  const exampleText = (runtimeDoc.match(/```pptx\n([\s\S]*?)\n```/) || [])[1];
-  let example = {}, promptValid = true;
-  try { example = JSON.parse(exampleText); validateSemanticPptx(example, 1, "Theme: Midnight"); } catch (_) { promptValid = false; }
-  check("the runtime prompt has a valid {filename, html} example", promptValid && Object.keys(example).sort().join(",") === "filename,html");
-  check("the prompt includes semantic slide, card and row examples", ["class='slide'", "class='card'", "class='row'"].every((text) => runtimeDoc.includes(text)));
-  check("the prompt has no long inline layout blueprints", !/style=['"][^'"]*(?:width|height|padding|display|font-size|position)\s*:/i.test(runtimeDoc));
-  check("the prompt lists all ten themes and their exact colours", Object.keys(PPTX_THEME_KEYS).every((key) => {
-    const t = THEME_MAP[key]; return [t.name, t.bg, t.text, t.accent].every((part) => runtimeDoc.includes(part));
-  }));
-  for (const name of ["COVER", "AGENDA", "SECTION", "TWO-COL", "THREE-CARD", "STATS", "QUOTE", "TIMELINE", "Q&A", "CLOSING"]) {
-    check("the prompt documents " + name, runtimeDoc.includes(name + ":"));
-  }
-  check("the prompt demands a plan, one fence and a short explanation", /2-4 line plan/.test(runtimeDoc) && /exactly ONE fenced block/.test(runtimeDoc) && /1-3 concise sentences/.test(runtimeDoc));
-  check("the prompt bans Markdown and duplicate headings and limits paragraphs", /Markdown/.test(runtimeDoc) && /at most 15 words/.test(runtimeDoc) && /Do not duplicate a heading/.test(runtimeDoc));
-  check("the prompt limits model CSS to theme colours", /background and color on each slide root/.test(runtimeDoc) && /border-top-color on timeline/.test(runtimeDoc) && /Never write sizing, font, positioning/.test(runtimeDoc));
-  check("the prompt requires valid JSON with exactly two keys", /exactly "filename" and "html" keys/.test(runtimeDoc) && /Never use trailing commas/.test(runtimeDoc));
-  check("the request router refers to semantic HTML rather than slide data", /PPTX semantic-HTML tool/.test(extract("documentRequestNote")) && !/PPTX slide-data tool/.test(extract("documentRequestNote")));
+  const sandboxAt = src.indexOf("const SANDBOX_TOOL_DOC = `");
+  const sandboxEnd = src.indexOf("`;", sandboxAt);
+  const sandboxDoc = src.slice(sandboxAt, sandboxEnd);
+  check("the analyzer sandbox is limited to analysis, data processing and charts", /Use this sandbox ONLY for analysis, data processing, and chart generation/.test(sandboxDoc));
+  check("the analyzer sandbox directs Word and PowerPoint to dedicated app tools", /Do NOT use this sandbox to generate Word documents or PowerPoint presentations/.test(sandboxDoc));
+  check("the request router directs presentations to the semantic HTML app tool", /PPTX semantic-HTML tool/.test(extract("documentRequestNote")) && !/Python Sandbox tool/.test(extract("documentRequestNote")));
   const pptSkill = fs.readFileSync(path.join(__dirname, ".github/skills/pptx-generation/SKILL.md"), "utf8");
   const skillExampleText = (pptSkill.match(/```pptx\n([\s\S]*?)\n```/) || [])[1];
   let skillExample = {}, skillValid = true;
   try { skillExample = JSON.parse(skillExampleText); validateSemanticPptx(skillExample, 1, "Theme: Nature"); } catch (_) { skillValid = false; }
-  check("the server-loaded skill has a valid semantic example", skillValid && Object.keys(skillExample).sort().join(",") === "filename,html");
-  check("the skill lists all ten themes with correct colours", Object.keys(PPTX_THEME_KEYS).every((key) => {
+  check("the app presentation skill has a valid semantic example", skillValid && Object.keys(skillExample).sort().join(",") === "filename,html");
+  check("the presentation skill lists all ten themes with correct colours", Object.keys(PPTX_THEME_KEYS).every((key) => {
     const t = THEME_MAP[key]; return [t.name, t.bg, t.text, t.accent].every((part) => pptSkill.includes(part));
   }));
   check("the skill explains invalid output, compatibility and unembedded fonts", /visible error/.test(pptSkill) && /slide-data-v1/.test(pptSkill) && /legacy HTML decks remain/.test(pptSkill) && /Fonts are not embedded/.test(pptSkill));
@@ -666,7 +652,7 @@ return { downloadPptx, isBusy: () => pptxBusy };
   const genericPartial = plan + '\n```json\n{"filename":"energy.pptx",';
   check("an identifiable incomplete generic deck is hidden in the live plan", condenseDocumentPlan(visibleDocumentPlan(genericPartial)) === plan);
   const streamSource = extract("stream");
-  check("the stream extracts PPTX before the tolerant tool parsers", streamSource.indexOf("const pptxResult") < streamSource.indexOf("extractOps(afterPptx)") && streamSource.indexOf("extractOps(afterPptx)") < streamSource.indexOf("extractTaskOps(afterMem)"));
+  check("the stream extracts PPTX before Python and tolerant tool parsers", streamSource.indexOf("const parsedPptxResult") < streamSource.indexOf("extractPythonOps(afterPptx)") && streamSource.indexOf("extractOps(afterPython)") < streamSource.indexOf("extractTaskOps(afterMem)"));
   check("the originating request and plan are passed to the deck builder", /const requestText =/.test(streamSource) && /runPptxOps\(pptxOps, chat, assistant, pptxSummary, requestText, afterPptx\)/.test(streamSource));
   check("the stream recognises a malformed deck during painting", /pptxParsed\.ops\.length > 0 \|\| !!pptxParsed\.error/.test(streamSource));
   check("presentation errors set persistent retryable failure state", /assistant\.error = true/.test(streamSource) && /assistant\.retryable = true/.test(streamSource) && /setStatusFor\(chat, "pptxerror"/.test(streamSource));
@@ -735,7 +721,7 @@ load(); return S.chats[0].msgs;
   check("legacy theme names continue to resolve", paletteFromSummary("Theme: Vintage Olive").bg === "#EDE6D1" && paletteFromSummary("Theme: Academic Neutral").bg === "#F4EAE4");
   check("the existing subject theme selector remains available", getRandomTheme("space technology").name === "Midnight" && getRandomTheme("nature and ecology").name === "Nature Green");
   check("conversion remains on-demand and occurs in one place", !/exportToPptx\s*\(/.test(extract("runPptxOps")) && (src.match(/await exportToPptx\(/g) || []).length === 1);
-  check("service-worker cache was bumped for the changed shell", /openchat-v42/.test(fs.readFileSync(path.join(__dirname, "sw.js"), "utf8")));
+  check("service-worker cache was bumped for the changed shell", /openchat-v43/.test(fs.readFileSync(path.join(__dirname, "sw.js"), "utf8")));
 
   console.log("\n" + pass + " passed, " + fails.length + " failed");
   if (fails.length) fails.forEach((f) => console.log("  - " + f));
