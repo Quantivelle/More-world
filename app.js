@@ -2616,6 +2616,7 @@ Never explain. Output only the JSON.`;
           if (!stopped && !presentationFailure && pythonOps.length) {
             const outputBlocks = [];
             assistant.pythonFiles = [];
+            assistant.pythonOutputHasError = false;
             let totalPythonFileBytes = 0;
             for (const pythonCode of pythonOps) {
               const run = await runPythonInSandbox(pythonCode, chat, assistant);
@@ -2637,7 +2638,13 @@ Never explain. Output only the JSON.`;
                 }
                 if (run.fileWarnings && run.fileWarnings.length) outputBlocks.push("File note: " + run.fileWarnings.join("; "));
               } else {
+                assistant.pythonOutputHasError = true;
                 outputBlocks.push("Python error: " + run.error);
+                if (run.isModuleError) {
+                  const missing = run.error.match(/No module named ['\"]([^'\"]+)['\"]/i);
+                  const badLibrary = missing ? missing[1] : "an unsupported module";
+                  outputBlocks.push("The sandbox did not retry this code automatically. " + badLibrary + " is not in the supported import allow-list. Use only pptx, docx, pandas, matplotlib, reportlab, fpdf, openpyxl, or the listed standard-library modules. For PDF generation, try from fpdf import FPDF or use reportlab. Ask me to rewrite the script with an allowed library.");
+                }
               }
             }
             pythonOutput = outputBlocks.filter(Boolean).join("\n\n");
@@ -4200,7 +4207,30 @@ Guidelines:
   /* The model provides semantic HTML and theme colours; the app owns the
      dimensions, typography, spacing and layout CSS. */
   const SANDBOX_TOOL_DOC = `You can execute Python code in a worker-isolated environment that runs off the main UI thread. This is not a security boundary or a hard memory limit.
-The environment has standard Python, plus python-pptx, python-docx, pandas, matplotlib, reportlab, and openpyxl installed.
+=== AVAILABLE LIBRARIES (ONLY THESE, NO OTHERS) ===
+The ONLY Python libraries you may import are:
+- pptx (from python-pptx) — for PowerPoint
+- docx (from python-docx) — for Word
+- pandas — for data analysis
+- matplotlib — for charts (save as PNG)
+- reportlab — for PDFs (Canvas, platypus)
+- fpdf (from fpdf2) — simpler alternative for PDFs
+- openpyxl — for Excel
+- csv, json, math, random, datetime — standard library
+
+Do NOT import any other libraries or modules. Do not directly import transitive dependencies. In particular, do not use PIL, numpy, seaborn, plotly, weasyprint, xlsxwriter, or pypdf in generated scripts; they are not part of the supported import allow-list.
+
+For PDF generation, prefer fpdf2, imported as from fpdf import FPDF:
+
+${"```"}python
+from fpdf import FPDF
+
+pdf = FPDF()
+pdf.add_page()
+pdf.set_font("Arial", size=16)
+pdf.cell(200, 10, "Hello World", ln=True)
+pdf.output("/report.pdf")
+${"```"}
 
 CRITICAL: There is no JSON template system for PowerPoint. If the user asks for a PowerPoint (.pptx), you MUST use this Python sandbox and python-pptx. Do not output a pptx, powerpoint, or JSON-template block. Standard Word documents must use the Word document template tool, not Python.
 
@@ -4580,7 +4610,13 @@ Before generating the payload, design the document for its audience and purpose:
       };
     } catch (error) {
       if (error && error.sandboxTimeout) discardSandboxWorker(error);
-      return { ok: false, error: error && error.message ? error.message : String(error) };
+      const message = error && error.message ? error.message : String(error);
+      return {
+        ok: false,
+        error: message,
+        isModuleError: /ModuleNotFoundError|No module named/i.test(message),
+        attemptedCode: source,
+      };
     } finally {
       clearPythonCreating(assistant);
     }
@@ -6876,7 +6912,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
   function pythonOutputHtml(m) {
     const output = String(m && m.pythonOutput || "");
     if (!output) return "";
-    return `<div class="terminal-output"><pre><code>${esc(output)}</code></pre></div>`;
+    return `<div class="terminal-output${m && m.pythonOutputHasError ? " error" : ""}"><pre><code>${esc(output)}</code></pre></div>`;
   }
 
   function pythonFileCardHtml(m) {
