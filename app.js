@@ -1716,10 +1716,10 @@
     parts.push(ARTIFACT_TOOL_DOC);
     // the assistant can hand back a finished Word file
     parts.push(documentToolDoc());
-    // the assistant can execute user-requested Python in the local sandbox
-    parts.push(SANDBOX_TOOL_DOC);
     // the assistant can hand back a filled PDF form
     parts.push(pdfToolDoc());
+    // last tool instruction: PowerPoints and code execution use Python only
+    parts.push(SANDBOX_TOOL_DOC);
     // only when this turn's message really asks for a file
     const docNote = documentRequestNote(chat);
     if (docNote) parts.push(docNote);
@@ -2555,9 +2555,17 @@ Never explain. Output only the JSON.`;
       const stopped = ((assistant.steps || []).slice(-1)[0] || {}).kind === "stopped";
       try {
         if (!failed && acc) {
-          const pptxResult = typeof extractPptxOps === "function"
+          const parsedPptxResult = typeof extractPptxOps === "function"
             ? extractPptxOps(acc)
             : { ops: [], clean: acc, summary: "", error: "" };
+          const legacyPptxOutput = PPTX_FENCE_RE.test(acc) || parsedPptxResult.ops.length > 0 || !!parsedPptxResult.error;
+          const pptxResult = legacyPptxOutput
+            ? {
+                ...parsedPptxResult,
+                ops: [],
+                error: "Legacy PowerPoint JSON blocks are disabled. Please retry with a python fenced block using python-pptx."
+              }
+            : parsedPptxResult;
           const { ops: pptxOps, clean: afterPptx, summary: pptxSummary } = pptxResult;
           presentationFailure = pptxResult.error || "";
           presentationSeen = pptxOps.length > 0 || !!presentationFailure;
@@ -2567,7 +2575,7 @@ Never explain. Output only the JSON.`;
           // remaining tool parsers and are never shown as model-authored code.
           const { ops: pythonOps, clean: afterPython } = extractPythonOps(afterPptx);
           let pythonOutput = "";
-          if (!stopped && pythonOps.length) {
+          if (!stopped && !presentationFailure && pythonOps.length) {
             const resultBlocks = [];
             const safeFenceText = (text) => String(text).replace(/`{3,}/g, (ticks) => ticks.slice(0, 2) + "\u200b" + ticks.slice(2));
             for (const pythonCode of pythonOps) {
@@ -4136,63 +4144,27 @@ Guidelines:
 
   /* The model provides semantic HTML and theme colours; the app owns the
      dimensions, typography, spacing and layout CSS. */
-  const PPT_TOOL_DOC = `You can generate a real, downloadable PowerPoint presentation (.pptx) for the user.
+  const SANDBOX_TOOL_DOC = `You can execute Python code in a worker-isolated environment that runs off the main UI thread. This is not a security boundary or a hard memory limit.
+The environment has standard Python, plus the python-pptx and python-docx libraries installed.
 
-Before the block, write a short 2-4 line plan stating "Theme: <name>". Then emit exactly ONE fenced block using the label pptx:
+CRITICAL: You do NOT have a JSON template tool for PowerPoint. If the user asks for a PowerPoint (.pptx), you MUST use this Python sandbox to write a script using python-pptx. Do NOT output a pptx, powerpoint, json, or other JSON-template block.
+Use this sandbox ONLY for PowerPoint (.pptx) generation, complex data processing, or file manipulation. Do NOT use this for standard Word documents; use the Word document template tool for those.
+Save PowerPoint files at the VFS root, such as "/output.pptx". Root-level .pptx and .docx files are transferred to the app for download (50 MiB total per run).
 
-${"```"}pptx
-{"filename":"my-deck.pptx","html":"<div class='slide center' style='background: #111827; color: #F9FAFB;'><h1 style='color: #3B82F6;'>Deck Title</h1><p>Subtitle here</p></div>"}
-${"```"}
-
-THEME MATRIX — choose ONE row and use its background / text / accent hex colours consistently:
-- Midnight: #111827 / #F9FAFB / #3B82F6
-- Obsidian: #000000 / #FFFFFF / #FBBF24
-- Ocean: #0F172A / #E2E8F0 / #0EA5E9
-- Crimson: #2A0A0A / #FEF2F2 / #EF4444
-- Minimal: #FFFFFF / #111827 / #6366F1
-- Vintage: #FDF6E3 / #334155 / #D97706
-- Pastel: #FDF2F8 / #4C0519 / #EC4899
-- Corporate: #F3F4F6 / #111827 / #0284C7
-- Nature: #F0FDF4 / #14532D / #16A34A
-- Slate: #1E293B / #F1F5F9 / #10B981
-
-THE 10 LAYOUTS — concatenate the slides into the html string. The app supplies the layout CSS. Every root is <div class='slide' style='background: YOUR_BG; color: YOUR_TEXT;'>; centered roots also have the center class.
-1. COVER: <div class='slide center'><h1>Title</h1><p>Subtitle</p></div>
-2. AGENDA: <div class='slide'><h2>Title</h2><div class='cards'><div class='card'><h3>1. Item</h3></div><div class='card'><h3>2. Item</h3></div></div></div>
-3. SECTION: <div class='slide center'><span class='huge'>02</span><h1>Section</h1></div>
-4. TWO-COL: <div class='slide'><h2>Title</h2><div class='row'><div class='col'><h3>Left</h3><p>Body</p></div><div class='col'><h3>Right</h3><p>Body</p></div></div></div>
-5. THREE-CARD: <div class='slide'><h2>Title</h2><div class='cards'><div class='card'><h3>Card 1</h3><p>Body</p></div><div class='card'><h3>Card 2</h3><p>Body</p></div><div class='card'><h3>Card 3</h3><p>Body</p></div></div></div>
-6. STATS: <div class='slide center'><span class='hero-number'>73%</span><p>Sentence</p></div>
-7. QUOTE: <div class='slide center'><p class='quote'>Quote</p><p>— Author</p></div>
-8. TIMELINE: <div class='slide'><h2>Title</h2><div class='timeline'><div style='border-top-color: YOUR_ACCENT;'><h4>Event 1</h4><p>Body</p></div><div style='border-top-color: YOUR_ACCENT;'><h4>Event 2</h4><p>Body</p></div></div></div>
-9. Q&A: <div class='slide center'><span class='huge'>Q&amp;A</span><p>Prompt</p></div>
-10. CLOSING: <div class='slide center'><h1>Title</h1><p>Message</p></div>
-
-RULES:
-- Produce the exact requested number of slides (1-50); count the slide roots before sending. Use the needed layouts, not necessarily all ten. For a standard six-slide deck without a specified order, use cover, agenda, section, two-column, three-card, then closing. Give each slide complete, focused content; preserve facts, units and percentages.
-- Use only div, h1, h2, h3, h4, p, span, ul, ol and li tags and only these classes: slide, center, row, col, cards, card, timeline, hero-number, huge, quote. Roots must be separate, not nested; use exactly two cols per row and 1-4 cards or 2-4 timeline events.
-- Only use six-digit hex colours from the chosen theme as inline styles: background and color on each slide root, color on h1/h2/h3, and border-top-color on timeline event divs. Never write sizing, font, positioning or other CSS; the application supplies it.
-- Use no scripts, stylesheets, external assets, links, Markdown (##, **) or LaTeX. Keep each paragraph to at most 15 words and each card short enough to fit. Do not duplicate a heading in its paragraph.
-- Inside the block output ONLY valid JSON with exactly "filename" and "html" keys. Escape JSON quotes, backslashes and newlines; escape HTML text such as & and <. Never use trailing commas or comments. If the requested content cannot fit, explain the limitation rather than omit slides or facts.
-- After the block, add 1-3 concise sentences explaining the slides. Never claim a file is ready before its card appears.`;
-
-  const SANDBOX_TOOL_DOC = `You can execute Python code in a worker-isolated environment that runs off the main UI thread. This is a convenience execution environment, not a security boundary or a hard memory limit.
-The worker has standard Python plus the python-pptx and python-docx libraries installed. Use this Python sandbox ONLY for PowerPoint (.pptx) generation, complex data processing, or file manipulation. Do NOT use this for standard Word documents.
-To create a PowerPoint, save a .pptx file directly in the VFS root (for example, "/output.pptx"). Root-level .pptx and .docx files are transferred to the app and the browser is asked to download them; files are limited to 50 MiB total per run.
-
-When the user asks for a PowerPoint, use exactly one fenced block labeled python and create a complete .pptx file with python-pptx. For example:
+For a PowerPoint request, output a fenced block with the label python:
 
 ${"```"}python
 from pptx import Presentation
+from pptx.util import Inches
 
 prs = Presentation()
 slide = prs.slides.add_slide(prs.slide_layouts[0])
 slide.shapes.title.text = "Hello World"
 prs.save("/output.pptx")
-print("Created /output.pptx")
+print("Saved presentation.")
 ${"```"}
 
-For calculations or data processing, use the same python fence and print the result. After the block, briefly explain what you did. Do NOT use Python unless the user asks you to run code, calculate something, process data, or create a file.`;
+After the block, briefly explain what you did. Use this sandbox for math and data processing only when the user asks you to run code, calculate something, or process data.`;
 
   const PDF_TOOL_DOC = `You can generate a real premium PDF (.pdf) for the user. Before the PDF block, write a short 2-5 line plan describing the PDF purpose, the document style, the visual theme, and the filename. Emit exactly one fenced block using the label pdf:
 
@@ -6450,7 +6422,13 @@ Rules: only save personal, durable facts about the user — never secrets, crede
 
   /* a parsed object that really is a document call, not another tool's op */
   const isDocOpPayload = (o) =>
-    !!o && typeof o === "object" && o.data && typeof o.data === "object" && !!(o.template || o.filename || o.kind);
+    !!o && typeof o === "object" &&
+    !!o.data && typeof o.data === "object" &&
+    !!(o.template || o.filename || o.kind) &&
+    !/\.pptx$/i.test(String(o.filename || "")) &&
+    typeof o.html !== "string" &&
+    !Array.isArray(o.slides) &&
+    !looksLikeSlideDeck(o);
 
   /* the document calls in an answer — the block itself never reaches the chat */
   function findJsonValueEnd(text, start) {
@@ -6621,7 +6599,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     const original = String(text == null ? "" : text);
     let s = String(text == null ? "" : text);
     s = s.replace(/```[ \t]*(?:document|docx|word|doc|files)[ \t]*\r?\n?([\s\S]*?)```/gi, (m, body) => {
-      const ops = parseOpsBody(body);
+      const ops = parseOpsBody(body).filter(isDocOpPayload);
       if (!ops.length) return m; // prose, not a tool call -> leave the block alone
       ops.forEach((o) => out.push(o));
       return "";
@@ -6666,7 +6644,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       const open = s.match(/```[ \t]*(?:document|docx|word|doc)[ \t]*\r?\n/i);
       if (open && !/```/.test(s.slice(open.index + 3))) {
         parseOpsBody(s.slice(open.index + open[0].length))
-          .filter((o) => o && (o.template || o.data))
+          .filter(isDocOpPayload)
           .forEach((o) => out.push(o));
         if (out.length) s = s.slice(0, open.index);
       }
@@ -8027,10 +8005,14 @@ Rules: only save personal, durable facts about the user — never secrets, crede
   /* the extra line this turn's system prompt gets when a file was asked for */
   function documentRequestNote() {
     return (
-      "If the user asks for a PowerPoint (.pptx), use the Python Sandbox tool. If the user asks for a Word document, use the Word document tool. " +
-      "Never use Python for a standard Word document, never use the Word tool for a PowerPoint, and never answer a file request with an HTML artifact, a Markdown outline, or instructions to build it by hand. An unspecified file request lets you decide from the purpose. " +
-      "If the user asks for ordinary conversation, explanation, comparison, rewriting, or code without requesting a file, answer normally without a file tool block. " +
-      "Use this skill-level judgment every turn. When you decide that a file is appropriate, complete planning and creation in one reply with exactly one tool block for that format. Keep the brief plan visible and let the application render the preview and summary."
+      "For each user message, choose the deliverable format from the user's explicit request and intent: " +
+      ".pdf means use the PDF tool. " +
+      ".docx or 'Word document' means use the Word document template tool. " +
+      ".pptx or 'PowerPoint' or 'Presentation' means use the Python Sandbox tool to write a script using python-pptx. " +
+      "There is NO JSON template system for PowerPoint. You MUST write Python code to generate PowerPoint files. " +
+      "Never answer a request for a file with an HTML artifact or a Markdown outline. " +
+      "If the user asks for ordinary conversation, answer normally without a file tool block. " +
+      "Keep the brief plan visible and let the application render the preview and summary."
     );
   }
 
