@@ -81,7 +81,7 @@ output never leaks into the bubble.
 - **Installed Python libraries:** `python-pptx` (import as `pptx`), `python-docx` (`docx`), `pandas`, `matplotlib`, `reportlab`, `fpdf2` (import as `fpdf`), and `openpyxl`. The prompt publishes the supported import allow-list.
 - **Files and VFS cleanup:** after a successful run, supported root-level outputs (`.pptx`, `.docx`, `.pdf`, `.xlsx`, `.png`, `.csv`) are copied from Pyodide's VFS to the message's in-memory file card, then unlinked from the VFS—including outputs beyond transfer caps—so they are not offered again on the next run. Binary message attachments are deliberately not serialized into localStorage and do not survive a page reload.
 - **Timeout policy:** first code execution gets 45 seconds; later executions get 10 seconds. First-time runtime/dependency initialization has a separate 180-second startup allowance and displays a loading state.
-- **Known limitation:** a Python `ModuleNotFoundError` or `SyntaxError` is reported in the terminal with a correction hint; automatic model retry is not wired. The user must ask the assistant to rewrite the code and run it again.
+- **Known limitation:** Python `ModuleNotFoundError` and `SyntaxError` errors are reported in the terminal with correction hints; automatic model retry is not wired, so the user must ask the assistant to rewrite and rerun. A python-pptx `NoneType`/`.text` error usually means the chosen layout has no title placeholder; use `slide.shapes.add_textbox()` or check placeholders before access.
 
 ### 2d. Persistence
 
