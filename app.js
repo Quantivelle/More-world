@@ -2211,6 +2211,7 @@ Never explain. Output only the JSON.`;
       let continuationRound = 0;
       let lastTruncatedLength = -1;
       let stalledTruncations = 0;
+      let legacyPptxRetries = 0;
       /* a long task keeps going until it is finished; this ceiling only
          exists so a model that never finishes cannot run forever */
       const maxContinuations = 60;
@@ -2467,6 +2468,32 @@ Never explain. Output only the JSON.`;
             } catch {}
           }
         }
+        // If the model falls back to the retired PPTX JSON format, give it one
+        // clean retry before the final legacy-format suppressor reports failure.
+        const pptxCandidate = typeof extractPptxOps === "function"
+          ? extractPptxOps(acc)
+          : { ops: [], clean: acc, error: "" };
+        const legacyPptxDetected = PPTX_FENCE_RE.test(acc) || pptxCandidate.ops.length > 0 || !!pptxCandidate.error;
+        if (legacyPptxDetected && legacyPptxRetries < 1) {
+          legacyPptxRetries++;
+          const priorProse = pptxCandidate.clean || "";
+          acc = priorProse;
+          assistant.content = acc;
+          docTurn = false;
+          const live = $("#threadInner").querySelector('[data-id="' + assistant.id + '"]');
+          if (live) {
+            live.querySelectorAll("[data-pptx-card], [data-pptx-summary]").forEach((el) => el.remove());
+          }
+          setStatusFor(chat, "writing", "The model used the retired PowerPoint JSON format — retrying with Python.", assistant);
+          msgs = baseMsgs.concat([
+            { role: "assistant", content: priorProse || "I will create the requested PowerPoint using Python." },
+            { role: "user", content: "You used JSON. You must use Python. Retry immediately with exactly one python fenced block using `from pptx import Presentation` and save the finished file to /output.pptx. Do not output a PowerPoint JSON block." }
+          ]);
+          lastTruncatedLength = -1;
+          stalledTruncations = 0;
+          continue;
+        }
+
         /* Stop only when the work is finished: the provider ended the reply
            naturally AND the answer itself holds nothing half-written. A
            truncated stream and an open fence are continuation signals,
@@ -2563,7 +2590,7 @@ Never explain. Output only the JSON.`;
             ? {
                 ...parsedPptxResult,
                 ops: [],
-                error: "Legacy PowerPoint JSON blocks are disabled. Please retry with a python fenced block using python-pptx."
+                error: "The model still returned legacy PowerPoint JSON after an automatic retry. Please retry with the Python fenced-block example."
               }
             : parsedPptxResult;
           const { ops: pptxOps, clean: afterPptx, summary: pptxSummary } = pptxResult;
@@ -4147,24 +4174,41 @@ Guidelines:
   const SANDBOX_TOOL_DOC = `You can execute Python code in a worker-isolated environment that runs off the main UI thread. This is not a security boundary or a hard memory limit.
 The environment has standard Python, plus the python-pptx and python-docx libraries installed.
 
-CRITICAL: You do NOT have a JSON template tool for PowerPoint. If the user asks for a PowerPoint (.pptx), you MUST use this Python sandbox to write a script using python-pptx. Do NOT output a pptx, powerpoint, json, or other JSON-template block.
-Use this sandbox ONLY for PowerPoint (.pptx) generation, complex data processing, or file manipulation. Do NOT use this for standard Word documents; use the Word document template tool for those.
-Save PowerPoint files at the VFS root, such as "/output.pptx". Root-level .pptx and .docx files are transferred to the app for download (50 MiB total per run).
+CRITICAL: There is no JSON template system for PowerPoint. If the user asks for a PowerPoint (.pptx), you MUST use this Python sandbox and python-pptx. Do not output a pptx, powerpoint, or JSON-template block. Standard Word documents must use the Word document template tool, not Python.
 
-For a PowerPoint request, output a fenced block with the label python:
+For a PowerPoint, output a complete Python script in exactly one fenced block labeled python. The script MUST save the finished file at "/output.pptx". Root-level .pptx and .docx files are transferred to the app for download (50 MiB total per run).
+
+Example of a working python-pptx script:
 
 ${"```"}python
 from pptx import Presentation
-from pptx.util import Inches
+from pptx.util import Inches, Pt
+from pptx.dml.color import RGBColor
 
 prs = Presentation()
-slide = prs.slides.add_slide(prs.slide_layouts[0])
-slide.shapes.title.text = "Hello World"
+
+# Slide 1: title
+slide1 = prs.slides.add_slide(prs.slide_layouts[0])
+slide1.shapes.title.text = "The History of the Internet"
+slide1.placeholders[1].text = "From ARPANET to the modern web"
+
+# Slide 2: content
+slide2 = prs.slides.add_slide(prs.slide_layouts[1])
+slide2.shapes.title.text = "Key Milestones"
+tf = slide2.placeholders[1].text_frame
+tf.text = "1969: ARPANET created"
+p = tf.add_paragraph()
+p.text = "1989: World Wide Web proposed"
+p.level = 0
+p = tf.add_paragraph()
+p.text = "2000s: Broadband and social media expanded"
+p.level = 0
+
 prs.save("/output.pptx")
-print("Saved presentation.")
+print("Successfully generated presentation.")
 ${"```"}
 
-After the block, briefly explain what you did. Use this sandbox for math and data processing only when the user asks you to run code, calculate something, or process data.`;
+After the block, briefly explain what you did. Use this sandbox for calculations, data processing, and PPTX generation when requested. Do NOT use it for standard Word documents.`;
 
   const PDF_TOOL_DOC = `You can generate a real premium PDF (.pdf) for the user. Before the PDF block, write a short 2-5 line plan describing the PDF purpose, the document style, the visual theme, and the filename. Emit exactly one fenced block using the label pdf:
 
@@ -8008,8 +8052,8 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       "For each user message, choose the deliverable format from the user's explicit request and intent: " +
       ".pdf means use the PDF tool. " +
       ".docx or 'Word document' means use the Word document template tool. " +
-      ".pptx or 'PowerPoint' or 'Presentation' means use the Python Sandbox tool to write a script using python-pptx. " +
-      "There is NO JSON template system for PowerPoint. You MUST write Python code to generate PowerPoint files. " +
+      ".pptx or 'PowerPoint' or 'Presentation' means use the Python Sandbox tool. You MUST write Python code using python-pptx. You are FORBIDDEN from using JSON for PowerPoint. " +
+      "There is NO JSON template system for PowerPoint. " +
       "Never answer a request for a file with an HTML artifact or a Markdown outline. " +
       "If the user asks for ordinary conversation, answer normally without a file tool block. " +
       "Keep the brief plan visible and let the application render the preview and summary."
