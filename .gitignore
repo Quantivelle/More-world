@@ -1,6 +1,7 @@
 # server-side secret — never commit
 openrouter-key.txt
 .env
+cmds.txt
 
 # local state of the web search feature (the switch lives here)
 websearch.config.json
