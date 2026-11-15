@@ -721,7 +721,7 @@ load(); return S.chats[0].msgs;
   check("legacy theme names continue to resolve", paletteFromSummary("Theme: Vintage Olive").bg === "#EDE6D1" && paletteFromSummary("Theme: Academic Neutral").bg === "#F4EAE4");
   check("the existing subject theme selector remains available", getRandomTheme("space technology").name === "Midnight" && getRandomTheme("nature and ecology").name === "Nature Green");
   check("conversion remains on-demand and occurs in one place", !/exportToPptx\s*\(/.test(extract("runPptxOps")) && (src.match(/await exportToPptx\(/g) || []).length === 1);
-  check("service-worker cache was bumped for the changed shell", /openchat-v43/.test(fs.readFileSync(path.join(__dirname, "sw.js"), "utf8")));
+  check("service-worker cache was bumped for the changed shell", /openchat-v44/.test(fs.readFileSync(path.join(__dirname, "sw.js"), "utf8")));
 
   console.log("\n" + pass + " passed, " + fails.length + " failed");
   if (fails.length) fails.forEach((f) => console.log("  - " + f));

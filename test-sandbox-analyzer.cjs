@@ -31,6 +31,9 @@ check("worker removes partial uploads and exposes uploaded-file cleanup", /pyodi
 
 check("main thread uploads every selected File before Python execution", /for \(const file of uploadFiles\)[\s\S]*?sandboxRequest\("upload", \{ file \}[\s\S]*?sandboxRequest\("run", \{ code: source \}/.test(app));
 check("main thread forwards the selected attachment list into Python execution", /const uploadFiles = pending\.map\(\(p\) => p\.file\)[\s\S]*?opts\.uploadFiles = uploadFiles/.test(app) && /runPythonInSandbox\(pythonCode, chat, assistant, opts\.uploadFiles \|\| \[\]\)/.test(app));
+check("file-only messages can be sent and chat history stores attachment metadata", /if \(!content && !pending\.length\) return;/.test(app) && /userMsg\.attachments = attachmentMeta/.test(app));
+check("AI receives the file manifest in the actual user message with sandbox access guidance", /Attached files:/.test(app) && /streamed to \/uploads\//.test(app) && /File bytes are not retained in saved chat history/.test(app));
+check("attached filenames and sizes are visible in the chat bubble", /files\.className = "msg-attachments"[\s\S]*?label\.textContent = attachment\.name/.test(app) && /\.msg-attachment\{/.test(fs.readFileSync(path.join(__dirname, "style.css"), "utf8")));
 check("attachment UI retains File references without eagerly reading large files", /file: f, dataURL: null[\s\S]*?f\.size <= 25 \* 1024 \* 1024[\s\S]*?ready for Python analysis/.test(app));
 check("main thread requests uploaded-file cleanup after each run", /sandboxRequest\("cleanup-uploads"/.test(app));
 check("main thread keeps upload progress messages on the active request", /message.type === "upload_progress"[\s\S]*?pending.onProgress/.test(app) && /setStatusFor\(chat, "sandbox", `Uploading \$\{progress.filename\}\.\.\./.test(app));
