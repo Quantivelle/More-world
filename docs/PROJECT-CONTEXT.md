@@ -1,10 +1,11 @@
 # Project Context — OpenChat, end to end
 
-**What this is:** OpenChat — a zero-build, zero-runtime-dependency private
-chat client. One static Node server + one large browser script. No
-framework, no bundler, no database. Chats proxy to OpenRouter; files are
-built **in the browser**; only pinned CDN libraries (jsDelivr) are fetched
-at runtime. **Scope:** the semantic-HTML PPTX pipeline and on-demand HTML-to-PowerPoint export.
+**What this is:** OpenChat — a zero-build private chat client with no
+server-side runtime package dependencies. One static Node server + one
+large browser script. No framework, bundler, or database. Chats proxy to
+OpenRouter; files are built **in the browser**; pinned CDN dependencies and
+the Python Micro-OS libraries are fetched at runtime. **Scope:** the semantic-HTML PPTX pipeline,
+on-demand HTML-to-PowerPoint export, and worker-based Python execution.
 
 Related docs: `TOOL-INSTRUCTIONS.md` (prompt docs), `RESPONSE-PARSER.md`
 (fence extraction), `DOWNLOAD-CARD-UI.md` (file cards).
@@ -24,6 +25,9 @@ Related docs: `TOOL-INSTRUCTIONS.md` (prompt docs), `RESPONSE-PARSER.md`
 | `websearch.js` | DuckDuckGo/SearXNG search engine + guarded `web_fetch` (SSRF-safe, redirect + size caps). |
 | `webdecide.js` | When-to-search decision policy (ported from the Claude app, stricter). |
 | `webstate.js` | Tool-approval state (allow once/always/per-chat/per-site/deny) + over/under-trigger tuning signals. |
+| `sandbox-worker.js` | Module worker hosting Pyodide + QuickJS, installs the Python Micro-OS libraries, executes Python off the UI thread, transfers supported root-level output files, and removes recognized generated files from the VFS after capture. |
+| `sanity_wasm_sandbox.html` | Manual browser QA page for worker initialization, Python execution, file transfer, and sandbox checks. |
+| `coi-serviceworker.js` | Self-hosted COI service worker at the repository root; required for the cross-origin-isolated runtime features used by the sandbox. |
 | `sw.js` | Network-first service worker; app-shell + CDN precache; cache `openchat-v42`. |
 | `tools/build-templates.js` | Regenerates every `.docx` + `catalog.json` from code (zero-dep OOXML zip). |
 | `tools/generate_pdf_templates.js` | Generates PDF reference renders + `pdf_catalog.json` (pdfkit/pdf-lib). |
@@ -70,7 +74,16 @@ output never leaks into the bubble.
 6. Preview renders the same preview HTML into the `#artifactPane` side
    pane (`doc-full` class).
 
-### 2c. Persistence
+### 2c. Python Micro-OS sandbox
+
+- **Runtime files:** `sandbox-worker.js` is the module worker that initializes Pyodide/QuickJS and executes Python away from the UI thread. `sanity_wasm_sandbox.html` is the manual sandbox QA page. Both live at the repository root.
+- **COI requirement:** `coi-serviceworker.js` must remain self-hosted at the repository root and be served by the app; the runtime relies on cross-origin isolation.
+- **Installed Python libraries:** `python-pptx` (import as `pptx`), `python-docx` (`docx`), `pandas`, `matplotlib`, `reportlab`, `fpdf2` (import as `fpdf`), and `openpyxl`. The prompt publishes the supported import allow-list.
+- **Files and VFS cleanup:** after a successful run, supported root-level outputs (`.pptx`, `.docx`, `.pdf`, `.xlsx`, `.png`, `.csv`) are copied from Pyodide's VFS to the message's in-memory file card, then unlinked from the VFS—including outputs beyond transfer caps—so they are not offered again on the next run. Binary message attachments are deliberately not serialized into localStorage and do not survive a page reload.
+- **Timeout policy:** first code execution gets 45 seconds; later executions get 10 seconds. First-time runtime/dependency initialization has a separate 180-second startup allowance and displays a loading state.
+- **Known limitation:** a Python `ModuleNotFoundError` or `SyntaxError` is reported in the terminal with a correction hint; automatic model retry is not wired. The user must ask the assistant to rewrite the code and run it again.
+
+### 2d. Persistence
 
 Chats, settings, tasks, task log, artifacts, memory, web state — all in
 `localStorage` (single key, shape-tolerant loader). No server-side
@@ -80,7 +93,7 @@ payload left by an interrupted stream is kept intact but is not auto-built,
 and is removed from the input to Word/PDF recovery. Files themselves rebuild
 lazily on Download.
 
-### 2d. Tools besides files
+### 2e. Tools besides files
 
 - **HTML artifacts** — sandboxed-iframe interactive pages (dashboards,
   games, tools); ```` ```html ```` is their language (collision
