@@ -4232,6 +4232,7 @@ Use only these installed analysis packages: pandas, matplotlib, openpyxl, pypdf,
 === PYTHON RULES ===
 - Return a complete executable Python script in exactly one fenced block labeled python when Python analysis is needed. Explain the findings briefly after the block.
 - For large CSV files, prefer a streaming loop with csv.DictReader or pandas.read_csv(path, chunksize=...), accumulating only the statistics needed. Use encoding="utf-8-sig" when appropriate and handle malformed rows explicitly.
+- For PDFs, validate that the file is a real PDF and catch pypdf.errors.PdfReadError around reader creation and page access. “Cannot find Root object in pdf” means the PDF catalog/trailer is malformed or truncated; do not report a page count as zero or invent results. Tell the user the PDF could not be parsed and ask for a fresh, uncorrupted copy. Do not attempt unsupported repair.
 - Keep print statements simple and each print call on one line. Use \n inside strings for line breaks. Use English identifiers; Unicode is fine in text values.
 - Never use multi-line f-strings with ordinary quotes. Avoid splitting print arguments across lines.
 - Save requested analysis artifacts at the VFS root. Save charts to /chart.png so the app can attach them to the reply.
@@ -4581,9 +4582,14 @@ Before generating the payload, design the document for its audience and purpose:
     } catch (error) {
       if (error && error.sandboxTimeout) discardSandboxWorker(error);
       const message = error && error.message ? error.message : String(error);
+      const hasMissingPdfRoot = /Cannot find Root object in pdf/i.test(message);
+      const userError = hasMissingPdfRoot
+        ? "The PDF could not be parsed because its Root object is missing. The file may be malformed, truncated, or mislabeled; verify that it opens in a PDF reader and re-upload a clean copy."
+        : message;
       return {
         ok: false,
-        error: message,
+        error: userError,
+        isPdfParseError: hasMissingPdfRoot,
         isModuleError: /ModuleNotFoundError|No module named/i.test(message) || error && error.workerErrorType === "ModuleNotFoundError",
         isSyntaxError: /SyntaxError/i.test(message) || error && error.workerErrorType === "SyntaxError",
         attemptedCode: source,

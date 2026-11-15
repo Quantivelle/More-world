@@ -17,6 +17,7 @@ check("analyzer prompt streams uploads into /uploads/", /streamed in chunks[\s\S
 check("analyzer prompt handles multiple uploaded files", /multiple files/.test(prompt));
 check("analyzer prompt explicitly supports 500 MB uploads", /500 MB/.test(prompt));
 check("large-file prompt recommends chunked analysis, not whole-file reads", /chunksize[\s\S]*?read_bytes\(\)[\s\S]*?read_csv\(\) without chunksize/.test(prompt));
+check("PDF prompt treats a missing Root object as a parse failure, not an empty document", /pypdf\.errors\.PdfReadError[\s\S]*?Cannot find Root object[\s\S]*?fresh, uncorrupted copy/.test(prompt));
 check("prompt retains python-docx and fpdf2 support", /python-docx[\s\S]*?fpdf2/.test(prompt));
 check("sandbox is explicitly limited to analysis, data processing, and charts", /Use this sandbox ONLY for analysis, data processing, and chart generation \(save charts to \/chart\.png\)/.test(prompt));
 check("Word and PowerPoint generation is directed to dedicated app tools", /do not use Python to generate Word or PowerPoint files: use the dedicated Word and presentation app tools/.test(prompt));
@@ -33,6 +34,7 @@ check("attachment UI retains File references without eagerly reading large files
 check("main thread requests uploaded-file cleanup after each run", /sandboxRequest\("cleanup-uploads"/.test(app));
 check("main thread keeps upload progress messages on the active request", /message.type === "upload_progress"[\s\S]*?pending.onProgress/.test(app) && /setStatusFor\(chat, "sandbox", `Uploading \$\{progress.filename\}\.\.\./.test(app));
 check("main thread gives large-file analyses an extended bounded execution timeout", /uploadBytes >= 500 \* 1024 \* 1024 \? 15 \* 60 \* 1000/.test(app));
+check("missing PDF Root-object errors become a useful re-upload message", /Cannot find Root object in pdf[\s\S]*?verify that it opens in a PDF reader and re-upload a clean copy/.test(app));
 
 async function exerciseWorkerUpload() {
   const disk = new Map();
@@ -64,7 +66,7 @@ async function exerciseWorkerUpload() {
   };
   const context = { self, mockPyodide: { FS: mockFS }, console, Uint8Array, TextDecoder, TextEncoder, setTimeout, clearTimeout };
   vm.runInNewContext(worker.replace("let pyodide = null;", "let pyodide = mockPyodide;"), context, { filename: "sandbox-worker.js" });
-  const makeFile = (name, chunks) => ({ name, stream: () => {
+  const makeFile = (name, chunks) => ({ name, size: chunks.reduce((sum, chunk) => sum + chunk.length, 0), stream: () => {
     let i = 0;
     return { getReader: () => ({
       async read() { return i < chunks.length ? { done: false, value: new Uint8Array(chunks[i++]) } : { done: true }; },
@@ -93,7 +95,11 @@ async function exerciseWorkerUpload() {
   const large = await dispatch({ requestId: 3, type: "upload", file: largeFile });
   const progress = posted.slice(progressStart).find((message) => message.type === "upload_progress");
   check("worker reports progress at 5 MiB intervals during large uploads", large.type === "upload_success" && progress && progress.requestId === 3 && progress.bytesWritten >= 5 * 1024 * 1024 && progress.totalSize === largeFile.size);
-  const cleaned = await dispatch({ requestId: 4, type: "cleanup-uploads" });
+  const invalidPdf = await dispatch({ requestId: 4, type: "upload", file: makeFile("broken.pdf", [[37, 33, 80, 68, 70, 45, 49]]) });
+  check("worker rejects mislabeled or damaged PDFs before Python sees them", invalidPdf.type === "error" && /no %PDF- signature/.test(invalidPdf.message) && !disk.has("/uploads/broken.pdf"));
+  const truncated = await dispatch({ requestId: 5, type: "upload", file: { ...makeFile("truncated.csv", [[97, 98]]), size: 10 } });
+  check("worker rejects truncated transfers and removes their partial VFS file", truncated.type === "error" && /Upload size mismatch/.test(truncated.message) && !disk.has("/uploads/truncated.csv"));
+  const cleaned = await dispatch({ requestId: 6, type: "cleanup-uploads" });
   check("worker cleanup removes uploaded files from the VFS", cleaned.type === "uploads-cleaned" && cleaned.filesRemoved === 3 && disk.size === 0);
 }
 
