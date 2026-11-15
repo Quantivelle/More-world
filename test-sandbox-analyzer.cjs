@@ -1,0 +1,110 @@
+/* Regression checks for the universal Python document analyzer and streamed uploads. */
+const fs = require("fs");
+const path = require("path");
+const vm = require("vm");
+const app = fs.readFileSync(path.join(__dirname, "app.js"), "utf8");
+const worker = fs.readFileSync(path.join(__dirname, "sandbox-worker.js"), "utf8");
+const checks = [];
+function check(name, condition) {
+  checks.push({ name, condition: Boolean(condition) });
+  console.log(`  ${condition ? "ok" : "FAIL"} ${name}`);
+}
+
+const promptStart = app.indexOf("const SANDBOX_TOOL_DOC = `");
+const promptEnd = app.indexOf("const PDF_TOOL_DOC = `", promptStart);
+const prompt = app.slice(promptStart, promptEnd);
+check("analyzer prompt streams uploads into /uploads/", /streamed in chunks[\s\S]*?under \/uploads\//.test(prompt));
+check("analyzer prompt handles multiple uploaded files", /multiple files/.test(prompt));
+check("analyzer prompt explicitly supports 500 MB uploads", /500 MB/.test(prompt));
+check("large-file prompt recommends chunked analysis, not whole-file reads", /chunksize[\s\S]*?read_bytes\(\)[\s\S]*?read_csv\(\) without chunksize/.test(prompt));
+check("prompt retains python-docx and fpdf2 support", /python-docx[\s\S]*?fpdf2/.test(prompt));
+check("sandbox is explicitly limited to analysis, data processing, and charts", /Use this sandbox ONLY for analysis, data processing, and chart generation \(save charts to \/chart\.png\)/.test(prompt));
+check("Word and PowerPoint generation is directed to dedicated app tools", /do not use Python to generate Word or PowerPoint files: use the dedicated Word and presentation app tools/.test(prompt));
+check("sandbox prompt no longer directs document-generation workflows", !/For a PowerPoint, output a complete Python script|For PDF generation, prefer fpdf2/.test(prompt));
+
+check("worker installs document and data analysis dependencies plus compatibility libraries", /"pandas"[\s\S]*?"matplotlib"[\s\S]*?"openpyxl"[\s\S]*?"pypdf"[\s\S]*?"python-docx"[\s\S]*?"beautifulsoup4"[\s\S]*?"fpdf2"[\s\S]*?"python-pptx"/.test(worker));
+check("worker upload handler uses a stream reader and writes chunks to VFS", /type === "upload"[\s\S]*?file\.stream\(\)\.getReader\(\)[\s\S]*?reader\.read\(\)[\s\S]*?pyodide\.FS\.write\(stream, value/.test(worker));
+check("worker upload handler creates /uploads and isolates duplicate filenames", /const uploadsDir = "\/uploads"[\s\S]*?while \(exists\(filePath\)\)/.test(worker));
+check("worker removes partial uploads and exposes uploaded-file cleanup", /pyodide\.FS\.unlink\(filePath\)[\s\S]*?type === "cleanup-uploads"[\s\S]*?pyodide\.FS\.unlink\(path\)/.test(worker));
+
+check("main thread uploads every selected File before Python execution", /for \(const file of uploadFiles\)[\s\S]*?sandboxRequest\("upload", \{ file \}[\s\S]*?sandboxRequest\("run", \{ code: source \}/.test(app));
+check("main thread forwards the selected attachment list into Python execution", /const uploadFiles = pending\.map\(\(p\) => p\.file\)[\s\S]*?opts\.uploadFiles = uploadFiles/.test(app) && /runPythonInSandbox\(pythonCode, chat, assistant, opts\.uploadFiles \|\| \[\]\)/.test(app));
+check("attachment UI retains File references without eagerly reading large files", /file: f, dataURL: null[\s\S]*?f\.size <= 25 \* 1024 \* 1024[\s\S]*?ready for Python analysis/.test(app));
+check("main thread requests uploaded-file cleanup after each run", /sandboxRequest\("cleanup-uploads"/.test(app));
+check("main thread keeps upload progress messages on the active request", /message.type === "upload_progress"[\s\S]*?pending.onProgress/.test(app) && /setStatusFor\(chat, "sandbox", `Uploading \$\{progress.filename\}\.\.\./.test(app));
+check("main thread gives large-file analyses an extended bounded execution timeout", /uploadBytes >= 500 \* 1024 \* 1024 \? 15 \* 60 \* 1000/.test(app));
+
+async function exerciseWorkerUpload() {
+  const disk = new Map();
+  const mockFS = {
+    mkdir() {},
+    open(filePath) { disk.set(filePath, { chunks: [], size: 0 }); return { path: filePath }; },
+    write(stream, bytes, offset, length) {
+      const record = disk.get(stream.path);
+      record.chunks.push(bytes.subarray(offset, offset + length));
+      record.size += length;
+      return length;
+    },
+    close() {},
+    stat(filePath) {
+      if (filePath === "/uploads") return { mode: 16384 };
+      if (!disk.has(filePath)) throw Object.assign(new Error("missing"), { errno: 44 });
+      return { mode: 32768, size: disk.get(filePath).size };
+    },
+    readdir(dir) { return [".", "..", ...Array.from(disk.keys()).filter((key) => key.startsWith(dir + "/")).map((key) => key.slice(dir.length + 1))]; },
+    isDir(mode) { return (mode & 16384) === 16384; },
+    unlink(filePath) { if (!disk.delete(filePath)) throw new Error("missing"); },
+    rmdir() {},
+  };
+  const posted = [];
+  let messageHandler;
+  const self = {
+    addEventListener(type, handler) { if (type === "message") messageHandler = handler; },
+    postMessage(message) { posted.push(message); },
+  };
+  const context = { self, mockPyodide: { FS: mockFS }, console, Uint8Array, TextDecoder, TextEncoder, setTimeout, clearTimeout };
+  vm.runInNewContext(worker.replace("let pyodide = null;", "let pyodide = mockPyodide;"), context, { filename: "sandbox-worker.js" });
+  const makeFile = (name, chunks) => ({ name, stream: () => {
+    let i = 0;
+    return { getReader: () => ({
+      async read() { return i < chunks.length ? { done: false, value: new Uint8Array(chunks[i++]) } : { done: true }; },
+      async cancel() {}, releaseLock() {},
+    }) };
+  } });
+  const dispatch = async (data) => {
+    const before = posted.length;
+    await messageHandler({ data });
+    return posted[posted.length - 1];
+  };
+  const first = await dispatch({ requestId: 1, type: "upload", file: makeFile("report.csv", [[97, 44], [98, 10]]) });
+  const csvBytes = disk.get(first.path).chunks.flatMap((chunk) => Array.from(chunk));
+  check("worker streams all chunks into a readable uploaded VFS file", first.type === "upload_success" && first.path === "/uploads/report.csv" && csvBytes.join(",") === "97,44,98,10");
+  const second = await dispatch({ requestId: 2, type: "upload", file: makeFile("report.csv", [[120]]) });
+  check("worker safely assigns distinct paths for duplicate uploaded names", second.path === "/uploads/report (2).csv" && disk.size === 2);
+  const largeFile = { name: "large.csv", size: 5 * 1024 * 1024 + 1, stream: () => ({ getReader: () => {
+    let sent = false;
+    return { async read() {
+      if (sent) return { done: true };
+      sent = true;
+      return { done: false, value: new Uint8Array(5 * 1024 * 1024 + 1) };
+    }, async cancel() {}, releaseLock() {} };
+  } }) };
+  const progressStart = posted.length;
+  const large = await dispatch({ requestId: 3, type: "upload", file: largeFile });
+  const progress = posted.slice(progressStart).find((message) => message.type === "upload_progress");
+  check("worker reports progress at 5 MiB intervals during large uploads", large.type === "upload_success" && progress && progress.requestId === 3 && progress.bytesWritten >= 5 * 1024 * 1024 && progress.totalSize === largeFile.size);
+  const cleaned = await dispatch({ requestId: 4, type: "cleanup-uploads" });
+  check("worker cleanup removes uploaded files from the VFS", cleaned.type === "uploads-cleaned" && cleaned.filesRemoved === 3 && disk.size === 0);
+}
+
+(async () => {
+  try {
+    await exerciseWorkerUpload();
+  } catch (error) {
+    check("worker upload handler executes in the regression harness", false);
+    console.error(error);
+  }
+  const failures = checks.filter((entry) => !entry.condition);
+  console.log(`\n${checks.length - failures.length} passed, ${failures.length} failed`);
+  if (failures.length) process.exitCode = 1;
+})();
