@@ -41,7 +41,7 @@ self.addEventListener("message", async (event) => {
         await pyodide.loadPackage(["micropip", "lxml", "pillow"]);
         const micropip = pyodide.pyimport("micropip");
         try {
-          await micropip.install(["python-pptx", "python-docx", "pandas", "matplotlib", "reportlab", "openpyxl"]);
+          await micropip.install(["python-pptx", "python-docx", "pandas", "matplotlib", "reportlab", "openpyxl", "fpdf2"]);
         } finally {
           micropip.destroy();
         }
