@@ -25,6 +25,7 @@ check("sandbox prompt no longer directs document-generation workflows", !/For a 
 
 check("worker installs document and data analysis dependencies plus compatibility libraries", /"pandas"[\s\S]*?"matplotlib"[\s\S]*?"openpyxl"[\s\S]*?"pypdf"[\s\S]*?"python-docx"[\s\S]*?"beautifulsoup4"[\s\S]*?"fpdf2"[\s\S]*?"python-pptx"/.test(worker));
 check("worker upload handler uses a stream reader and writes chunks to VFS", /type === "upload"[\s\S]*?file\.stream\(\)\.getReader\(\)[\s\S]*?reader\.read\(\)[\s\S]*?pyodide\.FS\.write\(stream, value/.test(worker));
+check("worker relies on the VFS stream offset instead of passing a null position", /pyodide\.FS\.write\(stream, value, offset, value\.byteLength - offset\)/.test(worker));
 check("worker upload handler creates /uploads and isolates duplicate filenames", /const uploadsDir = "\/uploads"[\s\S]*?while \(exists\(filePath\)\)/.test(worker));
 check("worker removes partial uploads and exposes uploaded-file cleanup", /pyodide\.FS\.unlink\(filePath\)[\s\S]*?type === "cleanup-uploads"[\s\S]*?pyodide\.FS\.unlink\(path\)/.test(worker));
 
@@ -40,11 +41,15 @@ async function exerciseWorkerUpload() {
   const disk = new Map();
   const mockFS = {
     mkdir() {},
-    open(filePath) { disk.set(filePath, { chunks: [], size: 0 }); return { path: filePath }; },
-    write(stream, bytes, offset, length) {
+    open(filePath) { disk.set(filePath, { chunks: [], size: 0 }); return { path: filePath, position: 0 }; },
+    write(stream, bytes, offset, length, position) {
+      if (position === null) throw new Error("explicit null position is not supported by the VFS");
       const record = disk.get(stream.path);
+      const start = position === undefined ? stream.position : position;
+      if (start !== record.size) throw new Error("non-sequential VFS write");
       record.chunks.push(bytes.subarray(offset, offset + length));
       record.size += length;
+      stream.position = start + length;
       return length;
     },
     close() {},
@@ -95,8 +100,8 @@ async function exerciseWorkerUpload() {
   const large = await dispatch({ requestId: 3, type: "upload", file: largeFile });
   const progress = posted.slice(progressStart).find((message) => message.type === "upload_progress");
   check("worker reports progress at 5 MiB intervals during large uploads", large.type === "upload_success" && progress && progress.requestId === 3 && progress.bytesWritten >= 5 * 1024 * 1024 && progress.totalSize === largeFile.size);
-  const invalidPdf = await dispatch({ requestId: 4, type: "upload", file: makeFile("broken.pdf", [[37, 33, 80, 68, 70, 45, 49]]) });
-  check("worker rejects mislabeled or damaged PDFs before Python sees them", invalidPdf.type === "error" && /no %PDF- signature/.test(invalidPdf.message) && !disk.has("/uploads/broken.pdf"));
+  const invalidPdf = await dispatch({ requestId: 4, type: "upload", file: makeFile("broken.pdf", [[210, 177, 103, 90, 230, 185, 84, 132, 37, 80, 68, 70, 45, 49]]) });
+  check("worker rejects PDFs whose first bytes are corrupt even if a later signature appears", invalidPdf.type === "error" && /does not begin with a %PDF- signature/.test(invalidPdf.message) && !disk.has("/uploads/broken.pdf"));
   const truncated = await dispatch({ requestId: 5, type: "upload", file: { ...makeFile("truncated.csv", [[97, 98]]), size: 10 } });
   check("worker rejects truncated transfers and removes their partial VFS file", truncated.type === "error" && /Upload size mismatch/.test(truncated.message) && !disk.has("/uploads/truncated.csv"));
   const cleaned = await dispatch({ requestId: 6, type: "cleanup-uploads" });
