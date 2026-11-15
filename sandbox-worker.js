@@ -88,12 +88,17 @@ self.addEventListener("message", async (event) => {
       let reader = null;
       let bytesWritten = 0;
       let nextProgressAt = 5 * 1024 * 1024;
+      const pdfHeaderBytes = [];
       try {
         stream = pyodide.FS.open(filePath, "w");
         reader = file.stream().getReader();
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
+          if (/\.pdf$/i.test(safeName) && pdfHeaderBytes.length < 1024) {
+            const sampleLength = Math.min(value.byteLength, 1024 - pdfHeaderBytes.length);
+            for (let i = 0; i < sampleLength; i++) pdfHeaderBytes.push(value[i]);
+          }
           let offset = 0;
           while (offset < value.byteLength) {
             const written = pyodide.FS.write(stream, value, offset, value.byteLength - offset, null);
@@ -113,6 +118,13 @@ self.addEventListener("message", async (event) => {
         }
         pyodide.FS.close(stream);
         stream = null;
+        const expectedSize = Number(file.size);
+        if (Number.isFinite(expectedSize) && bytesWritten !== expectedSize) {
+          throw new Error(`Upload size mismatch for ${safeName}: received ${bytesWritten} of ${expectedSize} bytes`);
+        }
+        if (/\.pdf$/i.test(safeName) && !String.fromCharCode(...pdfHeaderBytes).includes("%PDF-")) {
+          throw new Error(`Invalid PDF upload ${safeName}: no %PDF- signature found in its first 1,024 bytes; the file may be damaged or mislabeled`);
+        }
       } catch (error) {
         if (reader) {
           try { await reader.cancel(); } catch {}
