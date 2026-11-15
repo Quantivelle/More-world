@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Micro-OS Worker Sandbox Check</title>
+  <!-- Classic, same-origin COI bootstrap; keep before all other scripts. -->
+  <script src="/coi-serviceworker.js"></script>
+  <style>
+    body { max-width: 58rem; margin: 2rem auto; padding: 0 1rem; font: 16px/1.5 system-ui, sans-serif; }
+    #output { background: #111; color: #9f9; padding: 1rem; height: 24rem; overflow: auto; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <h1>Micro-OS Worker Sandbox Check</h1>
+  <p>Pyodide and QuickJS execute in a module worker. No deliberately huge Pyodide allocation is run.</p>
+  <pre id="output" aria-live="polite">Starting…</pre>
+
+  <script type="module">
+    const output = document.getElementById("output");
+    const lines = ["Starting…"];
+    const QUICKJS_MEMORY_LIMIT = 64 * 1024 * 1024;
+
+    function log(message) {
+      lines.push(message);
+      output.textContent = lines.join("\n");
+      output.scrollTop = output.scrollHeight;
+      console.log(message);
+    }
+
+    function spawnWorker() {
+      const worker = new Worker("/sandbox-worker.js", { type: "module" });
+      const pending = new Map();
+      let nextId = 1;
+      let failed = false;
+
+      function failAll(error) {
+        if (failed) return;
+        failed = true;
+        for (const { reject, timer } of pending.values()) {
+          clearTimeout(timer);
+          reject(error);
+        }
+        pending.clear();
+      }
+
+      worker.addEventListener("message", (event) => {
+        const message = event.data || {};
+        const task = pending.get(message.requestId);
+        if (!task) return;
+        pending.delete(message.requestId);
+        clearTimeout(task.timer);
+        if (message.type === "error") {
+          task.reject(new Error(`${message.name || "Worker error"}: ${message.message || "unknown error"}`));
+        } else {
+          task.resolve(message);
+        }
+      });
+
+      worker.addEventListener("error", (event) => {
+        event.preventDefault();
+        const message = event.message || "Worker terminated unexpectedly";
+        log(`FAIL: Worker crashed! ${message}`);
+        failAll(new Error(message));
+      });
+
+      worker.addEventListener("messageerror", () => {
+        const message = "Worker message could not be deserialized";
+        log(`FAIL: ${message}`);
+        failAll(new Error(message));
+      });
+
+      return {
+        worker,
+        request(type, payload = {}, timeoutMs = 120000) {
+          if (failed) return Promise.reject(new Error("Worker is no longer available"));
+          const requestId = nextId++;
+          return new Promise((resolve, reject) => {
+            const timer = setTimeout(() => {
+              pending.delete(requestId);
+              const error = new Error(`Worker timed out during ${type}; it may have stopped responding`);
+              reject(error);
+            }, timeoutMs);
+            pending.set(requestId, { resolve, reject, timer });
+            worker.postMessage({ requestId, type, ...payload });
+          });
+        },
+        terminate() {
+          failAll(new Error("Worker terminated by the page"));
+          worker.terminate();
+        }
+      };
+    }
+
+    async function startWorker() {
+      const session = spawnWorker();
+      const ready = await session.request("init");
+      if (ready.type !== "ready") throw new Error("Worker did not report ready");
+      return session;
+    }
+
+    async function main() {
+      log("Waiting for COI…");
+      const coi = await window.coiServiceWorker?.settled;
+      if (coi?.status !== "isolated" || window.crossOriginIsolated !== true) {
+        throw new Error(`COI failed${coi?.reason ? `: ${coi.reason}` : ". Service worker not active."}`);
+      }
+      log("PASS: COI active.");
+
+      let session;
+      try {
+        log("Spawning module worker…");
+        session = await startWorker();
+        log("PASS: Worker loaded Pyodide + QuickJS.");
+
+        const quickjs = await session.request("quickjs-basic");
+        if (quickjs.type !== "quickjs-result" || quickjs.data !== 2) {
+          throw new Error(`QuickJS returned ${String(quickjs.data)} instead of 2`);
+        }
+        log(`PASS: QuickJS result = ${quickjs.data}.`);
+
+        const memory = await session.request("quickjs-memory-test");
+        if (!memory.enforced) {
+          throw new Error(`QuickJS 64 MiB limit was not verified: ${memory.error}`);
+        }
+        log("PASS: QuickJS memory limit enforced (64 MiB limit rejected 80 MiB allocation).");
+
+        const vfsCode = [
+          'with open("/test.txt", "w") as f:',
+          '    f.write("hello")',
+          'with open("/test.txt", "r") as f:',
+          '    f.read()'
+        ].join("\n");
+        const vfs = await session.request("run-python", { code: vfsCode });
+        if (vfs.type !== "python-result" || vfs.data !== "hello") {
+          throw new Error(`Pyodide VFS read-back failed: ${String(vfs.data)}`);
+        }
+        log(`PASS: Pyodide VFS result = ${vfs.data}.`);
+
+        // Exercise worker shutdown/restart without risking the entire browser
+        // renderer with a multi-gigabyte allocation. A real OOM may or may not
+        // dispatch an error event and is not guaranteed to spare the browser.
+        const stopped = await session.request("controlled-stop");
+        if (stopped.type !== "stopped") throw new Error("Worker did not stop cleanly");
+        session.terminate();
+        session = null;
+        log("PASS: Controlled worker exit received; main UI is still responsive.");
+
+        log("Starting a fresh worker to verify restart…");
+        session = await startWorker();
+        log("PASS: Fresh worker restarted successfully.");
+        session.terminate();
+        session = null;
+
+        log("Pyodide OOM/crash test: skipped; no giant allocation was attempted.");
+        log("PASS: Worker sandbox checks complete. COI active, Pyodide + QuickJS loaded, VFS works, QuickJS memory limit enforced, worker restart verified. Pyodide OOM isolation not proven.");
+      } catch (error) {
+        if (session) {
+          session.terminate();
+          session = null;
+        }
+        log(`FAIL: ${error?.message || String(error)}`);
+
+        // If execution failed because the worker vanished or stopped replying,
+        // try a new one so the UI demonstrates recovery rather than hanging.
+        try {
+          log("Attempting recovery with a fresh worker…");
+          session = await startWorker();
+          log("PASS: Recovery worker started; main UI remained responsive.");
+        } catch (restartError) {
+          log(`Recovery failed: ${restartError?.message || String(restartError)}`);
+        } finally {
+          session?.terminate();
+        }
+      }
+    }
+
+    main().catch((error) => log(`FAIL: ${error?.message || String(error)}`));
+  </script>
+</body>
+</html>

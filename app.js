@@ -534,6 +534,7 @@
     return l === "files" || /^(?:doc|docx|docu|document|word|worddoc|worddocument)$/.test(l);
   };
   const isPdfFenceLang = (lang) => /^(?:pdf|pdf-form|pdfform)$/.test(String(lang || "").toLowerCase().trim());
+  const isPythonFenceLang = (lang) => /^(?:python|py)$/.test(String(lang || "").toLowerCase().trim());
   /* the PPTX tool block — JSON containing slide HTML, never rendered in chat */
   const isPptxFenceLang = (lang) => /^(?:pptx|powerpoint)$/.test(String(lang || "").toLowerCase().trim());
   /* the task tool block — tool data, never rendered */
@@ -632,6 +633,7 @@
         while (i < lines.length && !/^\s*```+\s*$/.test(lines[i])) buf.push(lines[i++]);
         i++;
         const code = buf.join("\n");
+        if (isPythonFenceLang(lang)) continue; // executable sandbox code — never render the model's code block
         if (lang === "memory") continue; // memory tool call — never rendered
         // the document tool block: raw JSON, never rendered — not even while it streams
         if (isDocFenceLang(lang)) continue;
@@ -749,6 +751,8 @@
     pdf: { state: "writing", text: "Creating your PDF", sound: null },
     pdferror: { state: "error", text: "The PDF could not be built", sound: null },
     pptx: { state: "writing", text: "Creating your presentation", sound: null },
+    sandbox: { state: "writing", text: "Booting Python Sandbox...", sound: null },
+    sandboxrunning: { state: "writing", text: "Running Python code...", sound: null },
     pptxerror: { state: "error", text: "The presentation could not be built", sound: null },
     docerror: { state: "error", text: "The document could not be built", sound: null },
     docskip: { state: "error", text: "No file was built for this reply", sound: null },
@@ -783,6 +787,8 @@
     pdf: "i-file",
     pdferror: "i-x",
     pptx: "i-file",
+    sandbox: "i-code",
+    sandboxrunning: "i-code",
     pptxerror: "i-x",
     docerror: "i-x",
     docskip: "i-file",
@@ -889,6 +895,22 @@
         "Applies the presentation theme and shared 960x540 layout styles.",
         "The card under the answer carries the Preview and the Download buttons.",
         "The .pptx itself is converted on demand, in your browser, when you ask for it.",
+      ],
+    },
+    sandbox: {
+      info: "Booting Pyodide and the Python document libraries in the background.",
+      lines: [
+        "Started a module worker so Python startup and execution stay off the chat UI thread.",
+        "Loading Pyodide and preparing the Python packages required by this task.",
+        "The first run can take longer while the runtime and libraries are initialized.",
+      ],
+    },
+    sandboxrunning: {
+      info: "Running the requested Python code in the worker.",
+      lines: [
+        "Sent the Python script to the worker runtime.",
+        "Captured print output and checked the in-memory filesystem for generated documents.",
+        "Returned eligible PowerPoint or Word files to the app for download.",
       ],
     },
     truncated: {
@@ -1694,10 +1716,10 @@
     parts.push(ARTIFACT_TOOL_DOC);
     // the assistant can hand back a finished Word file
     parts.push(documentToolDoc());
+    // the assistant can execute user-requested Python in the local sandbox
+    parts.push(SANDBOX_TOOL_DOC);
     // the assistant can hand back a filled PDF form
     parts.push(pdfToolDoc());
-    // the assistant can hand back a real PowerPoint file from semantic slides
-    parts.push(PPT_TOOL_DOC);
     // only when this turn's message really asks for a file
     const docNote = documentRequestNote(chat);
     if (docNote) parts.push(docNote);
@@ -2490,16 +2512,21 @@ Never explain. Output only the JSON.`;
           e instanceof TypeError
             ? "Lost the connection to the server. Make sure server.js is running, then retry."
             : e.message || String(e);
-        const pendingDeck = typeof extractPptxOps === "function" ? extractPptxOps(acc) : { ops: [], error: "" };
-        const hasPendingDeck = (typeof PPTX_FENCE_RE !== "undefined" && PPTX_FENCE_RE.test(acc)) ||
+        const rawAcc = acc;
+        const pendingPython = extractPythonOps(rawAcc);
+        const hasPendingPython = pendingPython.ops.length > 0 || /```[ \t]*(?:python|py)[ \t]*\r?\n/i.test(rawAcc);
+        const pendingDeck = typeof extractPptxOps === "function" ? extractPptxOps(rawAcc) : { ops: [], error: "" };
+        const hasPendingDeck = (typeof PPTX_FENCE_RE !== "undefined" && PPTX_FENCE_RE.test(rawAcc)) ||
           pendingDeck.ops.length > 0 || !!pendingDeck.error;
-        const hasPendingToolPayload = DOC_FENCE_RE.test(acc) ||
-          (typeof PDF_FENCE_RE !== "undefined" && PDF_FENCE_RE.test(acc)) || hasPendingDeck;
+        const hasPendingToolPayload = DOC_FENCE_RE.test(rawAcc) ||
+          (typeof PDF_FENCE_RE !== "undefined" && PDF_FENCE_RE.test(rawAcc)) || hasPendingDeck || hasPendingPython;
         if (hasPendingDeck) {
           // A failed request is rendered as plain error text, not by md().
           // Remove the in-flight payload first so it cannot appear there.
           const plan = condenseDocumentPlan(visibleDocumentPlan(acc));
           acc = (plan ? plan + "\n\n" : "") + `⚠︎ ${msg}`;
+        } else if (hasPendingPython) {
+          acc = pendingPython.clean.replace(/```[ \t]*(?:python|py)[ \t]*\r?\n[\s\S]*$/i, "").trim();
         } else if (!hasPendingToolPayload) acc += (acc ? "\n\n" : "") + `⚠︎ ${msg}`;
         assistant.retryable = true;
         toast("Request failed");
@@ -2534,7 +2561,37 @@ Never explain. Output only the JSON.`;
           const { ops: pptxOps, clean: afterPptx, summary: pptxSummary } = pptxResult;
           presentationFailure = pptxResult.error || "";
           presentationSeen = pptxOps.length > 0 || !!presentationFailure;
-          const { memory: memOps, clean: afterMem } = extractOps(afterPptx);
+
+          // PPTX payloads are parsed first because they may contain arbitrary
+          // embedded markup. Python tool blocks are then removed before all
+          // remaining tool parsers and are never shown as model-authored code.
+          const { ops: pythonOps, clean: afterPython } = extractPythonOps(afterPptx);
+          let pythonOutput = "";
+          if (!stopped && pythonOps.length) {
+            const resultBlocks = [];
+            const safeFenceText = (text) => String(text).replace(/`{3,}/g, (ticks) => ticks.slice(0, 2) + "\u200b" + ticks.slice(2));
+            for (const pythonCode of pythonOps) {
+              const run = await runPythonInSandbox(pythonCode, chat, assistant);
+              if (run.ok) {
+                const displayed = run.output || (run.result != null ? String(run.result) : "Code executed successfully.");
+                resultBlocks.push(`**Sandbox Output:**\n\`\`\`\n${safeFenceText(displayed)}\n\`\`\``);
+              } else {
+                resultBlocks.push(`**Sandbox Error:**\n\`\`\`\n${safeFenceText(run.error)}\n\`\`\``);
+              }
+              if (run.ok && run.downloads && run.downloads.downloaded.length) {
+                resultBlocks.push(`**Download requested:** ${run.downloads.downloaded.map((name) => `\`${name}\``).join(", ")}`);
+              }
+              if (run.ok && run.downloads && run.downloads.errors.length) {
+                resultBlocks.push(`**Download issue:** ${safeFenceText(run.downloads.errors.join("; "))}`);
+              }
+              if (run.ok && run.fileWarnings && run.fileWarnings.length) {
+                resultBlocks.push(`**File note:** ${safeFenceText(run.fileWarnings.join("; "))}`);
+              }
+            }
+            pythonOutput = resultBlocks.join("\n\n");
+          }
+
+          const { memory: memOps, clean: afterMem } = extractOps(afterPython);
           const { ops: taskOps, clean: stripped } = extractTaskOps(afterMem);
           const { ops: pdfOps, clean: afterPdf, summary: pdfSummary } = typeof extractPdfOps === "function"
             ? extractPdfOps(stripped)
@@ -2589,6 +2646,7 @@ Never explain. Output only the JSON.`;
           // strip every tool block from the visible answer, whatever tool it was
           // (assign even when it becomes empty — an empty string is a valid result)
           acc = clean;
+          if (pythonOutput) acc = (acc.trim() ? acc.trim() + "\n\n" : "") + pythonOutput;
 
           // the Word file: built in the background on this device. It has
           // its own guard — a failure here must never cost the user their answer
@@ -4118,6 +4176,24 @@ RULES:
 - Inside the block output ONLY valid JSON with exactly "filename" and "html" keys. Escape JSON quotes, backslashes and newlines; escape HTML text such as & and <. Never use trailing commas or comments. If the requested content cannot fit, explain the limitation rather than omit slides or facts.
 - After the block, add 1-3 concise sentences explaining the slides. Never claim a file is ready before its card appears.`;
 
+  const SANDBOX_TOOL_DOC = `You can execute Python code in a worker-isolated environment that runs off the main UI thread. This is a convenience execution environment, not a security boundary or a hard memory limit.
+The worker has standard Python plus the python-pptx and python-docx libraries installed. Use this Python sandbox ONLY for PowerPoint (.pptx) generation, complex data processing, or file manipulation. Do NOT use this for standard Word documents.
+To create a PowerPoint, save a .pptx file directly in the VFS root (for example, "/output.pptx"). Root-level .pptx and .docx files are transferred to the app and the browser is asked to download them; files are limited to 50 MiB total per run.
+
+When the user asks for a PowerPoint, use exactly one fenced block labeled python and create a complete .pptx file with python-pptx. For example:
+
+${"```"}python
+from pptx import Presentation
+
+prs = Presentation()
+slide = prs.slides.add_slide(prs.slide_layouts[0])
+slide.shapes.title.text = "Hello World"
+prs.save("/output.pptx")
+print("Created /output.pptx")
+${"```"}
+
+For calculations or data processing, use the same python fence and print the result. After the block, briefly explain what you did. Do NOT use Python unless the user asks you to run code, calculate something, process data, or create a file.`;
+
   const PDF_TOOL_DOC = `You can generate a real premium PDF (.pdf) for the user. Before the PDF block, write a short 2-5 line plan describing the PDF purpose, the document style, the visual theme, and the filename. Emit exactly one fenced block using the label pdf:
 
 ${"```"}pdf
@@ -4136,6 +4212,7 @@ Do not put the PDF JSON in chat prose. Do not claim the PDF is ready before the 
 Use PDF only when a completed PDF document is the appropriate deliverable. After the card, add 1-3 concise sentences explaining the authored content and practical value.`;
 
   const DOCUMENT_TOOL_DOC = `You can generate real Word files (.docx) for the user. Dozens of templates ship with this app — the catalog below lists every one of them: you choose the id that best fits the request, supply the values, and the app fills the template in the browser. The finished file appears on a card under your reply with Preview and Download buttons — nothing downloads by itself; the user presses Download whenever they want it, and the card keeps the file for later. The user never has to copy, paste or open Word.
+Use this for standard Word documents (.docx) using the provided templates. Do NOT use Python for standard Word documents.
 
 === WHEN TO USE IT ===
 Use it when you decide from the user's intent, purpose, and context that a real file is the appropriate deliverable. This includes direct requests and indirect requests where a document is the natural outcome: letters, reports, resumes, proposals, invoices, certificates, plans, minutes, checklists, exports, submissions, and similar keepable or shareable work. Do not decide by matching a fixed list of keywords. Ordinary conversation about documents, formats, templates, or an existing topic does not automatically require a file. When uncertain, infer whether the request describes a completed artifact or merely information to discuss.
@@ -4300,6 +4377,193 @@ Before generating the payload, design the document for its audience and purpose:
 
   function pdfToolDoc() {
     return PDF_TOOL_DOC.replace("__PDF_CATALOG__", PDF_CATALOG_TEXT);
+  }
+
+  // Reuse one module worker between calls. Synchronous Python that stalls is
+  // bounded by the main-thread timeout, which terminates and discards the worker.
+  let sandboxWorker = null;
+  let sandboxReady = false;
+  let sandboxInitPromise = null;
+  let sandboxRequestId = 0;
+  const sandboxPending = new Map();
+
+  function discardSandboxWorker(error, expectedWorker = sandboxWorker) {
+    if (!expectedWorker || expectedWorker !== sandboxWorker) return;
+    const oldWorker = sandboxWorker;
+    sandboxWorker = null;
+    sandboxReady = false;
+    sandboxInitPromise = null;
+    oldWorker.terminate();
+    for (const [id, pending] of sandboxPending) {
+      clearTimeout(pending.timer);
+      sandboxPending.delete(id);
+      pending.reject(error);
+    }
+  }
+
+  function ensureSandboxWorker() {
+    if (sandboxWorker) return sandboxWorker;
+    const worker = new Worker("/sandbox-worker.js", { type: "module" });
+    sandboxWorker = worker;
+    worker.addEventListener("message", (event) => {
+      const message = event.data || {};
+      const pending = sandboxPending.get(message.requestId);
+      if (message.type === "log") {
+        if (pending && pending.onLog) pending.onLog(String(message.data == null ? "" : message.data));
+        return;
+      }
+      if (!pending) return;
+      sandboxPending.delete(message.requestId);
+      clearTimeout(pending.timer);
+      if (message.type === "error") {
+        pending.reject(new Error(message.message || "Sandbox execution failed"));
+      } else {
+        pending.resolve(message);
+      }
+    });
+    worker.addEventListener("error", (event) => {
+      event.preventDefault();
+      const message = event.message || "Sandbox worker stopped unexpectedly";
+      discardSandboxWorker(new Error(message), worker);
+    });
+    worker.addEventListener("messageerror", () => {
+      discardSandboxWorker(new Error("Sandbox worker returned an unreadable message"), worker);
+    });
+    return worker;
+  }
+
+  function sandboxRequest(type, payload = {}, onLog = null, timeoutMs = 10000) {
+    const worker = ensureSandboxWorker();
+    const requestId = ++sandboxRequestId;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        sandboxPending.delete(requestId);
+        const error = new Error(type === "init"
+          ? "Sandbox startup timed out. Please retry."
+          : "Execution timed out. The code may have been too complex.");
+        error.sandboxTimeout = true;
+        reject(error);
+      }, timeoutMs);
+      sandboxPending.set(requestId, { resolve, reject, onLog, timer });
+      try {
+        worker.postMessage({ requestId, type, ...payload });
+      } catch (error) {
+        clearTimeout(timer);
+        sandboxPending.delete(requestId);
+        reject(error);
+      }
+    });
+  }
+
+  async function ensureSandboxReady(timeoutMs = 120000) {
+    if (sandboxReady && sandboxWorker) return;
+    if (sandboxInitPromise) return sandboxInitPromise;
+    const worker = ensureSandboxWorker();
+    const initPromise = sandboxRequest("init", {}, null, timeoutMs).then((message) => {
+      if (message.type !== "ready") throw new Error("Sandbox worker did not become ready");
+      if (worker !== sandboxWorker) throw new Error("Sandbox worker was replaced during startup");
+      sandboxReady = true;
+    }).catch((error) => {
+      discardSandboxWorker(error, worker);
+      throw error;
+    });
+    sandboxInitPromise = initPromise;
+    try {
+      await initPromise;
+    } finally {
+      if (sandboxInitPromise === initPromise) sandboxInitPromise = null;
+    }
+  }
+
+  function downloadSandboxFiles(files) {
+    const downloaded = [];
+    const errors = [];
+    const items = Array.isArray(files) ? files.slice(0, 5) : [];
+    if (Array.isArray(files) && files.length > items.length) errors.push("Only five files can be downloaded from one run.");
+    for (const file of items) {
+      try {
+        const originalName = String(file && file.name || "").split(/[\\/]/).pop();
+        const match = originalName.match(/^(.*)\.(pptx|docx)$/i);
+        if (!match) throw new Error("Only .pptx and .docx files can be downloaded from the sandbox.");
+        const extension = match[2].toLowerCase();
+        const basename = (match[1].replace(/[^a-z0-9._ -]/gi, "_").replace(/^\.+/, "") || "sandbox-file").slice(0, 100);
+        const filename = `${basename}.${extension}`;
+        const data = file.data;
+        const byteLength = data instanceof ArrayBuffer ? data.byteLength : ArrayBuffer.isView(data) ? data.byteLength : 0;
+        if (!byteLength) throw new Error(`${filename} is empty or has an unsupported data format.`);
+        if (byteLength > 50 * 1024 * 1024) throw new Error(`${filename} is larger than the 50 MiB download limit.`);
+        const mime = extension === "pptx"
+          ? "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+          : "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+        const blob = new Blob([data], { type: mime });
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = filename;
+        anchor.hidden = true;
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1500);
+        downloaded.push(filename);
+      } catch (error) {
+        errors.push(error && error.message ? error.message : String(error));
+      }
+    }
+    return { downloaded, errors };
+  }
+
+  async function runPythonInSandbox(code, chat, assistant) {
+    const source = String(code == null ? "" : code);
+    if (!source.trim()) return { ok: false, error: "The Python block was empty." };
+    if (source.length > 50000) return { ok: false, error: "The Python block is too large (50,000 character limit)." };
+
+    const firstRun = sandboxReady === false;
+    const timeoutMs = firstRun ? 45000 : 10000;
+    const deadline = Date.now() + timeoutMs;
+    let output = "";
+    let truncated = false;
+    showPythonCreating(
+      assistant,
+      null,
+      chat,
+      firstRun ? "sandbox" : "sandboxrunning",
+      firstRun ? "Initializing Python sandbox (this takes a few seconds)..." : "Running Python code..."
+    );
+    try {
+      await ensureSandboxReady(Math.max(1, deadline - Date.now()));
+      // Replacing the booting state with the execution state makes successful
+      // initialization visible without leaving the loading indicator behind.
+      showPythonCreating(assistant, null, chat, "sandboxrunning", "Running Python code...");
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        const error = new Error("Sandbox startup timed out. Please retry.");
+        error.sandboxTimeout = true;
+        throw error;
+      }
+      const message = await sandboxRequest("run", { code: source }, (chunk) => {
+        const available = 20000 - output.length;
+        if (available > 0) output += chunk.slice(0, available) + "\n";
+        if (chunk.length > available) truncated = true;
+      }, remaining);
+      if (message.type !== "result") throw new Error("Sandbox worker returned an unexpected result");
+      if (truncated) output += "\n[Output truncated at 20,000 characters.]";
+      const files = Array.isArray(message.files) ? message.files : [];
+      const downloads = downloadSandboxFiles(files);
+      return {
+        ok: true,
+        output: output.trim(),
+        result: message.data,
+        files,
+        downloads,
+        fileWarnings: Array.isArray(message.fileWarnings) ? message.fileWarnings : []
+      };
+    } catch (error) {
+      if (error && error.sandboxTimeout) discardSandboxWorker(error);
+      return { ok: false, error: error && error.message ? error.message : String(error) };
+    } finally {
+      clearPythonCreating(assistant);
+    }
   }
 
   /* ---------------------------------------------------------
@@ -6043,6 +6307,15 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       sandboxed isolate — here a Web Worker, entirely on device)
      --------------------------------------------------------- */
 
+  function extractPythonOps(text) {
+    const original = String(text == null ? "" : text);
+    const out = [];
+    const regex = /```[ \t]*(?:python|py)[ \t]*\r?\n([\s\S]*?)```/gi;
+    let match;
+    while ((match = regex.exec(original)) !== null) out.push(match[1]);
+    return { ops: out, clean: original.replace(regex, "").trim() };
+  }
+
   function extractOps(text) {
     const out = { memory: [], clean: text };
     const kinds = [["memory", "memory"]];
@@ -6819,6 +7092,35 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       `</div>` +
       `</figure>`
     );
+  }
+
+  function showPythonCreating(m, node, chat, statusKey = "sandbox", label = "Initializing Python sandbox...") {
+    if (!m) return;
+    const host = node || $("#threadInner").querySelector('[data-id="' + m.id + '"]');
+    if (host) {
+      const body = host.querySelector(".body");
+      let card = host.querySelector("[data-sandbox-card]");
+      if (!card && body) {
+        body.insertAdjacentHTML("afterend",
+          `<figure class="doc-card is-skeleton" data-sandbox-card="" aria-busy="true" aria-label="${esc(label)}">` +
+          `<figcaption class="doc-head"><span class="doc-badge">${icon("i-code", "ic sm")}</span>` +
+          `<span class="doc-id"><b class="sk-line" style="width:190px"></b><small>${esc(label)}</small></span><span class="grow"></span></figcaption>` +
+          `<div class="doc-sheet"><span class="sk-block" style="width:58%;height:16px"></span><span class="sk-block" style="width:100%;height:11px"></span><span class="sk-block" style="width:84%;height:11px"></span><span class="sk-block" style="width:100%;height:78px;margin-top:14px"></span></div></figure>`
+        );
+        card = host.querySelector("[data-sandbox-card]");
+      }
+      if (card) {
+        card.setAttribute("aria-label", label);
+        const small = card.querySelector(".doc-id small");
+        if (small) small.textContent = label;
+      }
+    }
+    setStatusFor(chat || activeChat(), statusKey, label, m);
+  }
+
+  function clearPythonCreating(m) {
+    const host = m && $("#threadInner").querySelector('[data-id="' + m.id + '"]');
+    if (host) host.querySelectorAll("[data-sandbox-card]").forEach((card) => card.remove());
   }
 
   /* show the skeleton (once) and move the system indicator to "creating" */
@@ -7725,8 +8027,8 @@ Rules: only save personal, durable facts about the user — never secrets, crede
   /* the extra line this turn's system prompt gets when a file was asked for */
   function documentRequestNote() {
     return (
-      "For each user message, choose the deliverable format from the user's explicit request and intent: .pdf means use the PDF tool and PDF catalog only; .docx or 'Word document' means use the Word document tool and Word catalog only; .pptx or a request to create a PowerPoint, presentation, or slide deck means use the PPTX semantic-HTML tool only. " +
-      "Never route a PDF request through the Word document tool, and never answer a request for a file with an HTML artifact, a Markdown outline, or instructions to build it by hand. An unspecified file request lets you decide from the purpose. " +
+      "If the user asks for a PowerPoint (.pptx), use the Python Sandbox tool. If the user asks for a Word document, use the Word document tool. " +
+      "Never use Python for a standard Word document, never use the Word tool for a PowerPoint, and never answer a file request with an HTML artifact, a Markdown outline, or instructions to build it by hand. An unspecified file request lets you decide from the purpose. " +
       "If the user asks for ordinary conversation, explanation, comparison, rewriting, or code without requesting a file, answer normally without a file tool block. " +
       "Use this skill-level judgment every turn. When you decide that a file is appropriate, complete planning and creation in one reply with exactly one tool block for that format. Keep the brief plan visible and let the application render the preview and summary."
     );

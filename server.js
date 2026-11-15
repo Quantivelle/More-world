@@ -126,6 +126,9 @@ const PUBLIC_FILES = new Set([
   "manifest.webmanifest",
   "icon.svg",
   "sw.js",
+  /* on-device Python/QuickJS execution worker and the COI helper used by the sanity page */
+  "sandbox-worker.js",
+  "coi-serviceworker.js",
   /* the Word tool: the module that fills the templates */
   "docx.js",
   /* the PDF tool: the module that fills the form template */
