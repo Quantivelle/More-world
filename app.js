@@ -820,7 +820,8 @@
     pdf: { state: "writing", text: "Creating your PDF", sound: null },
     pdferror: { state: "error", text: "The PDF could not be built", sound: null },
     pptx: { state: "writing", text: "Creating your presentation", sound: null },
-    sandbox: { state: "writing", text: "Booting Python Sandbox...", sound: null },
+    sandbox: { state: "writing", text: "Preparing Python analysis...", sound: null },
+    sandboxstarting: { state: "writing", text: "Starting Python Sandbox...", sound: null },
     sandboxrunning: { state: "writing", text: "Running Python code...", sound: null },
     sandboxreview: { state: "thinking", text: "Reviewing sandbox results...", sound: "processing" },
     pptxerror: { state: "error", text: "The presentation could not be built", sound: null },
@@ -858,6 +859,7 @@
     pdferror: "i-x",
     pptx: "i-file",
     sandbox: "i-code",
+    sandboxstarting: "i-code",
     sandboxrunning: "i-code",
     sandboxreview: "i-spark",
     pptxerror: "i-x",
@@ -2475,11 +2477,39 @@ Never explain. Output only the JSON.`;
 
         const reader = res.body.getReader();
         const dec = new TextDecoder();
+        const readStreamChunk = () => new Promise((resolve, reject) => {
+          let settled = false;
+          const finish = (complete, value) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(waitingTimer);
+            clearTimeout(idleTimer);
+            complete(value);
+          };
+          const waitingTimer = setTimeout(() => {
+            if (ctrl.signal.aborted) return;
+            setStatusFor(
+              chat,
+              needsSandboxFileAnalysis && sandboxCodeSeen ? "sandbox" : "writing",
+              needsSandboxFileAnalysis && sandboxCodeSeen
+                ? "Waiting for the model to finish the Python analysis code..."
+                : "The model is still preparing its response...",
+              assistant
+            );
+          }, 30000);
+          const idleTimer = setTimeout(() => {
+            const error = new Error("The model stopped streaming before the Python analysis was ready. Please retry the request.");
+            error.streamIdleTimeout = true;
+            finish(reject, error);
+            ctrl.abort();
+          }, 180000);
+          reader.read().then((chunk) => finish(resolve, chunk), (error) => finish(reject, error));
+        });
         let buf = "";
         let sawDone = false;
         let finishReason = "";
         for (;;) {
-          const { value, done } = await reader.read();
+          const { value, done } = await readStreamChunk();
           if (done) {
             buf += dec.decode();
             break;
@@ -2650,7 +2680,12 @@ Never explain. Output only the JSON.`;
                 acc += d.content;
                 if (needsSandboxFileAnalysis && !sandboxCodeSeen && /```[ \t]*(?:python|py)[ \t]*\r?\n/i.test(acc)) {
                   sandboxCodeSeen = true;
-                  setStatusFor(chat, "sandbox", "Preparing the attached files for Python analysis...", assistant);
+                  setStatusFor(chat, "sandboxstarting", "Starting the Python runtime while the analysis code is prepared...", assistant);
+                  void ensureSandboxReady(180000, assistant, chat).then(() => {
+                    if (!ctrl.signal.aborted) setStatusFor(chat, "sandbox", "Python runtime ready; finishing the analysis code...", assistant);
+                  }).catch((error) => {
+                    console.warn("[sandbox] early startup failed", error && error.message ? error.message : error);
+                  });
                 }
                 if (!raf) raf = requestAnimationFrame(paint);
               }
@@ -4907,7 +4942,7 @@ Before generating the payload, design the document for its audience and purpose:
     if (sandboxInitPromise) return sandboxInitPromise;
     const worker = ensureSandboxWorker();
     const initPromise = sandboxRequest("init", {}, null, timeoutMs, null, (status) => {
-      if (status && status.message) showPythonCreating(assistant, null, chat, "sandbox", status.message);
+      if (status && status.message) showPythonCreating(assistant, null, chat, "sandboxstarting", status.message);
     }).then((message) => {
       if (message.type !== "ready") throw new Error("Sandbox worker did not become ready");
       if (worker !== sandboxWorker) throw new Error("Sandbox worker was replaced during startup");
@@ -4941,8 +4976,8 @@ Before generating the payload, design the document for its audience and purpose:
       assistant,
       null,
       chat,
-      firstRun ? "sandbox" : "sandboxrunning",
-      firstRun ? "Initializing Python sandbox and loading libraries..." : "Running Python code..."
+      firstRun ? "sandboxstarting" : "sandboxrunning",
+      firstRun ? "Initializing the Python runtime..." : "Running Python code..."
     );
     try {
       // Runtime startup and any import-triggered package preparation are
