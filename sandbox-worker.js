@@ -1,7 +1,85 @@
 // Module worker: both runtimes and all user-code execution stay off the UI thread.
 let pyodide = null;
 let runSandboxed = null;
+let quickJsInitPromise = null;
+let micropipReady = false;
+const loadedPyodidePackages = new Set();
+const installedPipPackages = new Set();
 const QUICKJS_MEMORY_LIMIT = 64 * 1024 * 1024;
+
+const PYTHON_DEPENDENCIES = [
+  { modules: ["numpy"], pyodide: ["numpy"] },
+  { modules: ["pandas"], pyodide: ["numpy"], pip: ["pandas"] },
+  { modules: ["matplotlib"], pyodide: ["numpy", "pillow"], pip: ["matplotlib"] },
+  { modules: ["PIL"], pyodide: ["pillow"] },
+  { modules: ["lxml"], pyodide: ["lxml"] },
+  { modules: ["openpyxl"], pip: ["openpyxl"] },
+  { modules: ["pypdf", "PyPDF2"], pip: ["pypdf"] },
+  { modules: ["docx"], pyodide: ["lxml"], pip: ["python-docx"] },
+  { modules: ["bs4"], pip: ["beautifulsoup4"] },
+  { modules: ["fpdf"], pip: ["fpdf2"] },
+  { modules: ["pptx"], pip: ["python-pptx"] },
+  { modules: ["reportlab"], pyodide: ["pillow"], pip: ["reportlab"] },
+];
+
+async function preparePythonDependencies(code, requestId) {
+  const source = String(code || "");
+  const pyodidePackages = new Set();
+  const pipPackages = new Set();
+  for (const dependency of PYTHON_DEPENDENCIES) {
+    const moduleNames = dependency.modules.join("|");
+    const importPattern = new RegExp("\\b(?:from|import)\\s+(?:" + moduleNames + ")\\b", "i");
+    const dynamicPattern = new RegExp(`__import__\\(\\s*['"](?:${moduleNames})['"]`, "i");
+    if (!importPattern.test(source) && !dynamicPattern.test(source)) continue;
+    for (const name of dependency.pyodide || []) {
+      if (!loadedPyodidePackages.has(name)) pyodidePackages.add(name);
+    }
+    for (const name of dependency.pip || []) {
+      if (!installedPipPackages.has(name)) pipPackages.add(name);
+    }
+  }
+  if (!pyodidePackages.size && !pipPackages.size) return;
+
+  if (pyodidePackages.size) {
+    respond(requestId, { type: "status", message: "Loading Python libraries: " + [...pyodidePackages].join(", ") + "..." });
+    const names = [...pyodidePackages];
+    await pyodide.loadPackage(names);
+    names.forEach((name) => loadedPyodidePackages.add(name));
+  }
+  if (pipPackages.size) {
+    const names = [...pipPackages];
+    if (!micropipReady) {
+      respond(requestId, { type: "status", message: "Preparing the Python package installer..." });
+      await pyodide.loadPackage("micropip");
+      micropipReady = true;
+    }
+    respond(requestId, { type: "status", message: "Installing Python libraries: " + names.join(", ") + "..." });
+    const micropip = pyodide.pyimport("micropip");
+    try {
+      await micropip.install(names);
+      names.forEach((name) => installedPipPackages.add(name));
+    } finally {
+      micropip.destroy();
+    }
+  }
+}
+
+async function ensureQuickJs() {
+  if (runSandboxed) return;
+  if (!quickJsInitPromise) {
+    quickJsInitPromise = (async () => {
+      const [{ loadQuickJs }, { default: variant }] = await Promise.all([
+        import("https://esm.sh/@sebastianwessel/quickjs@3.1.0?bundle"),
+        import("https://esm.sh/@jitl/quickjs-ng-wasmfile-release-sync@0.32.0?bundle")
+      ]);
+      ({ runSandboxed } = await loadQuickJs(variant));
+    })().catch((error) => {
+      quickJsInitPromise = null;
+      throw error;
+    });
+  }
+  await quickJsInitPromise;
+}
 
 function respond(requestId, payload, transfer = []) {
   self.postMessage({ requestId, ...payload }, transfer);
@@ -26,36 +104,28 @@ self.addEventListener("message", async (event) => {
 
   try {
     if (type === "init") {
-      if (!pyodide || !runSandboxed) {
+      if (!pyodide) {
         // Pyodide's ESM entry works in a module worker; importScripts() is not
-        // available in module workers. indexURL points to the matching CDN files.
+        // available in module workers. Keep startup lean: analysis libraries
+        // and the optional QuickJS test runtime are loaded only when requested.
+        respond(requestId, { type: "status", message: "Downloading Python runtime..." });
         const { loadPyodide } = await import(
           "https://cdn.jsdelivr.net/pyodide/v0.29.5/full/pyodide.mjs"
         );
+        respond(requestId, { type: "status", message: "Starting Python runtime..." });
         pyodide = await loadPyodide({
           indexURL: "https://cdn.jsdelivr.net/pyodide/v0.29.5/full/"
         });
-
-        // These dependencies include native Python components in the Pyodide
-        // distribution; install compatible wheels once during worker startup.
-        await pyodide.loadPackage(["micropip", "lxml", "pillow"]);
-        const micropip = pyodide.pyimport("micropip");
-        try {
-          await micropip.install([
-            "pandas", "matplotlib", "openpyxl", "pypdf", "python-docx",
-            "beautifulsoup4", "lxml", "fpdf2", "python-pptx", "reportlab"
-          ]);
-        } finally {
-          micropip.destroy();
-        }
-
-        const [{ loadQuickJs }, { default: variant }] = await Promise.all([
-          import("https://esm.sh/@sebastianwessel/quickjs@3.1.0?bundle"),
-          import("https://esm.sh/@jitl/quickjs-ng-wasmfile-release-sync@0.32.0?bundle")
-        ]);
-        ({ runSandboxed } = await loadQuickJs(variant));
+        respond(requestId, { type: "status", message: "Python runtime ready; libraries load only when needed..." });
       }
       respond(requestId, { type: "ready" });
+      return;
+    }
+
+    if (type === "prepare") {
+      if (!pyodide) throw new Error("Pyodide is not initialized");
+      await preparePythonDependencies(code, requestId);
+      respond(requestId, { type: "prepared" });
       return;
     }
 
@@ -243,7 +313,7 @@ self.addEventListener("message", async (event) => {
     }
 
     if (type === "quickjs-basic") {
-      if (!runSandboxed) throw new Error("QuickJS is not initialized");
+      await ensureQuickJs();
       const result = await runSandboxed(
         ({ evalCode }) => evalCode("export default 1 + 1"),
         { allowFs: true, memoryLimit: QUICKJS_MEMORY_LIMIT }
@@ -254,7 +324,7 @@ self.addEventListener("message", async (event) => {
     }
 
     if (type === "quickjs-memory-test") {
-      if (!runSandboxed) throw new Error("QuickJS is not initialized");
+      await ensureQuickJs();
       const result = await runSandboxed(
         ({ evalCode }) => evalCode("new Uint8Array(80 * 1024 * 1024)"),
         { allowFs: true, memoryLimit: QUICKJS_MEMORY_LIMIT }

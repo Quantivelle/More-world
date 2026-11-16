@@ -4853,6 +4853,10 @@ Before generating the payload, design the document for its audience and purpose:
         if (pending && pending.onProgress) pending.onProgress(message);
         return;
       }
+      if (message.type === "status") {
+        if (pending && pending.onStatus) pending.onStatus(message);
+        return;
+      }
       if (!pending) return;
       sandboxPending.delete(message.requestId);
       clearTimeout(pending.timer);
@@ -4875,7 +4879,7 @@ Before generating the payload, design the document for its audience and purpose:
     return worker;
   }
 
-  function sandboxRequest(type, payload = {}, onLog = null, timeoutMs = 10000, onProgress = null) {
+  function sandboxRequest(type, payload = {}, onLog = null, timeoutMs = 10000, onProgress = null, onStatus = null) {
     const worker = ensureSandboxWorker();
     const requestId = ++sandboxRequestId;
     return new Promise((resolve, reject) => {
@@ -4887,7 +4891,7 @@ Before generating the payload, design the document for its audience and purpose:
         error.sandboxTimeout = true;
         reject(error);
       }, timeoutMs);
-      sandboxPending.set(requestId, { resolve, reject, onLog, onProgress, timer });
+      sandboxPending.set(requestId, { resolve, reject, onLog, onProgress, onStatus, timer });
       try {
         worker.postMessage({ requestId, type, ...payload });
       } catch (error) {
@@ -4898,11 +4902,13 @@ Before generating the payload, design the document for its audience and purpose:
     });
   }
 
-  async function ensureSandboxReady(timeoutMs = 120000) {
+  async function ensureSandboxReady(timeoutMs = 120000, assistant = null, chat = null) {
     if (sandboxReady && sandboxWorker) return;
     if (sandboxInitPromise) return sandboxInitPromise;
     const worker = ensureSandboxWorker();
-    const initPromise = sandboxRequest("init", {}, null, timeoutMs).then((message) => {
+    const initPromise = sandboxRequest("init", {}, null, timeoutMs, null, (status) => {
+      if (status && status.message) showPythonCreating(assistant, null, chat, "sandbox", status.message);
+    }).then((message) => {
       if (message.type !== "ready") throw new Error("Sandbox worker did not become ready");
       if (worker !== sandboxWorker) throw new Error("Sandbox worker was replaced during startup");
       sandboxReady = true;
@@ -4939,9 +4945,9 @@ Before generating the payload, design the document for its audience and purpose:
       firstRun ? "Initializing Python sandbox and loading libraries..." : "Running Python code..."
     );
     try {
-      // Dependency installation (especially matplotlib) is a separate startup
-      // phase. Keep the established 45s/10s code-execution limits after init.
-      await ensureSandboxReady(firstRun ? 180000 : 10000);
+      // Runtime startup and any import-triggered package preparation are
+      // separate phases. Keep the established 45s/10s limit for Python code.
+      await ensureSandboxReady(firstRun ? 180000 : 10000, assistant, chat);
       for (const file of uploadFiles) {
         if (!file || typeof file.stream !== "function") continue;
         setStatusFor(chat, "sandbox", "Uploading files to sandbox...", assistant);
@@ -4953,6 +4959,9 @@ Before generating the payload, design the document for its audience and purpose:
         if (uploaded.type !== "upload_success" || !uploaded.path) throw new Error("Sandbox did not confirm the uploaded file");
         uploadedFiles = true;
       }
+      await sandboxRequest("prepare", { code: source }, null, 180000, null, (status) => {
+        if (status && status.message) showPythonCreating(assistant, null, chat, "sandbox", status.message);
+      });
       showPythonCreating(assistant, null, chat, "sandboxrunning", "Running Python code...");
       const deadline = Date.now() + executionTimeoutMs;
       const message = await sandboxRequest("run", { code: source }, (chunk) => {
