@@ -186,14 +186,17 @@ function serveStatic(req, res, urlPath) {
 function lastUserText(messages) {
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i];
-    if (m && m.role === "user" && typeof m.content === "string" && m.content.trim()) return m.content.trim();
+    if (!m || m.role !== "user" || typeof m.content !== "string" || !m.content.trim()) continue;
+    const text = m.content.trim();
+    if (/^(?:AUTONOMOUS FILE-ANALYSIS MODE:|The Python sandbox has completed\.)/.test(text)) continue;
+    return text;
   }
   return "";
 }
 
-/* Load workspace skills from one canonical folder and attach them to the
-   system context. The same skill file is used by VS Code discovery and the
-   live AI request; there is no separate prompt copy maintained by the server. */
+/* Load skills from the canonical workspace folder. chat() selects only the
+   skill(s) relevant to the active request, so unrelated tool instructions do
+   not leak into every model turn. */
 function loadWorkspaceSkills() {
   const skillsRoot = path.join(ROOT, ".github", "skills");
   if (!fs.existsSync(skillsRoot)) return [];
@@ -208,8 +211,11 @@ function loadWorkspaceSkills() {
     };
     visit(skillsRoot);
     return found
-      .map((file) => fs.readFileSync(file, "utf8").replace(/^---[\s\S]*?---\s*/i, "").trim())
-      .filter(Boolean);
+      .map((file) => ({
+        name: path.basename(path.dirname(file)),
+        text: fs.readFileSync(file, "utf8").replace(/^---[\s\S]*?---\s*/i, "").trim(),
+      }))
+      .filter((skill) => skill.text);
   } catch (error) {
     console.error("[skills] could not load workspace skills:", error && error.message || error);
     return [];
@@ -231,9 +237,30 @@ async function chat(req, res) {
   if (!messages.length) return json(res, 400, { error: "no_messages" });
   const chatId = typeof payload.chatId === "string" ? payload.chatId : "";
 
-  const workspaceSkills = loadWorkspaceSkills();
+  const requestText = [...messages].reverse().find((message) =>
+    message && message.role === "user" && typeof message.content === "string" &&
+    !/^(?:AUTONOMOUS FILE-ANALYSIS MODE:|The Python sandbox has completed\.)/.test(message.content.trim())
+  )?.content || lastUserText(messages);
+  const systemMessage = messages.find((message) => message && message.role === "system");
+  const attachmentAnalysisTurn = !!(
+    systemMessage && typeof systemMessage.content === "string" && /CURRENT-TURN ATTACHMENTS/.test(systemMessage.content)
+  ) || messages.some((message) => message && message.role === "user" && typeof message.content === "string" && /AUTONOMOUS FILE-ANALYSIS MODE/.test(message.content));
+  const outputFormats = "pdf|docx|word document|word file|powerpoint|pptx|presentation|slide deck|slides|invoice|receipt";
+  const outputVerbs = "create|make|generate|build|prepare|export|download|save|fill|write|draft|convert";
+  const directOutput = new RegExp("\\b(?:" + outputVerbs + ")\\s+(?:me\\s+)?(?:(?:a|an|the)\\s+)?(?:(?!(?:of|from|about|attached|this|these)\\b)[a-z0-9-]+\\s+){0,2}(" + outputFormats + ")\\b", "i").exec(requestText);
+  const explicitFormatTarget = new RegExp("\\b(?:as|to|into|in)\\s+(?:a\\s+)?(" + outputFormats + ")\\b", "i").exec(requestText);
+  const requestedOutputFormat = String((explicitFormatTarget || directOutput || [])[1] || "").toLowerCase();
+  const workspaceSkills = loadWorkspaceSkills().filter((skill) => {
+    const name = skill.name;
+    if (name === "universal-file-analysis") return attachmentAnalysisTurn;
+    if (name === "web-search") return !!payload.web;
+    if (name === "pptx-generation") return /^(?:pptx|powerpoint|presentation|slide deck|slides)$/.test(requestedOutputFormat);
+    if (name === "pdf-generation") return requestedOutputFormat === "pdf";
+    if (name === "document-generation") return /^(?:docx|word document|word file|invoice|receipt)$/.test(requestedOutputFormat);
+    return false;
+  });
   if (workspaceSkills.length) {
-    const skillText = workspaceSkills.map((text, index) => `WORKSPACE SKILL ${index + 1}:\n${text}`).join("\n\n");
+    const skillText = workspaceSkills.map((skill, index) => `WORKSPACE SKILL ${index + 1} (${skill.name}):\n${skill.text}`).join("\n\n");
     const sys = messages.find((m) => m && m.role === "system");
     if (sys && typeof sys.content === "string") sys.content += "\n\n" + skillText;
     else messages.unshift({ role: "system", content: skillText });
