@@ -4263,7 +4263,11 @@ Use only these installed analysis packages: pandas, matplotlib, openpyxl, pypdf,
 === PYTHON RULES ===
 - Return a complete executable Python script in exactly one fenced block labeled python when Python analysis is needed. Explain the findings briefly after the block.
 - For large CSV files, prefer a streaming loop with csv.DictReader or pandas.read_csv(path, chunksize=...), accumulating only the statistics needed. Use encoding="utf-8-sig" when appropriate and handle malformed rows explicitly.
-- For PDFs, validate that the file is a real PDF and catch pypdf.errors.PdfReadError around reader creation and page access. “Cannot find Root object in pdf” means the PDF catalog/trailer is malformed or truncated; do not report a page count as zero or invent results. Tell the user the PDF could not be parsed and ask for a fresh, uncorrupted copy. Do not attempt unsupported repair.
+=== PDF PAGE AND LINE COVERAGE (MANDATORY) ===
+- For every PDF analysis, inspect every page in order; never read only reader.pages[0] or stop after the first page. Use len(reader.pages) for the total and enumerate(reader.pages, start=1).
+- Prefer page.extract_text(extraction_mode="layout") to retain line breaks and approximate visual columns; if that argument is unsupported, fall back to page.extract_text(). Process page text with splitlines() and use both page and line numbers for line-level findings.
+- Track pages with text, empty/scanned pages, and page-level extraction errors. State the total pages checked and any pages that could not be read. Do not claim complete scanning if a page failed, text was truncated, or only part of the file was examined. Text-only extraction cannot read scanned image pages; explain that OCR is required rather than inventing their contents.
+- For PDFs, validate that the file is real and catch pypdf.errors.PdfReadError around reader creation and page access. “Cannot find Root object in pdf” means the PDF catalog/trailer is malformed or truncated; do not report a page count as zero or invent results. Tell the user the PDF could not be parsed and ask for a fresh, uncorrupted copy. Do not attempt unsupported repair.
 - Keep print statements simple and each print call on one line. Use \n inside strings for line breaks. Use English identifiers; Unicode is fine in text values.
 - Never use multi-line f-strings with ordinary quotes. Avoid splitting print arguments across lines.
 - Save requested analysis artifacts at the VFS root. Save charts to /chart.png so the app can attach them to the reply.
