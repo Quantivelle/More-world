@@ -38,7 +38,7 @@ Related docs: `TOOL-INSTRUCTIONS.md` (prompt docs), `RESPONSE-PARSER.md`
 | `test-pptx-pipeline.cjs` | Exercises the PPTX parser, semantic validation, scoped design styles, compatibility and export wiring with test DOM/UI stubs (`npm run test:pptx`, zero deps). |
 | `test_pdf.html`, `sanity_pdf.html` | Manual browser QA pages. |
 | `sanity_pptx_export.html` | Manual QA for the live PPTX engine: renders a hidden 960x540 slide, converts it with `dom-to-pptx`, and prints PASS/FAIL while downloading `sanity-test.pptx`. Open it with any static server (it is deliberately outside `PUBLIC_FILES`, like the other sanity pages). |
-| `.github/skills/{document,pdf,pptx}-generation,web-search/SKILL.md` | Agent skill docs; `pptx-generation` teaches the semantic-HTML/`dom-to-pptx` pipeline. |
+| `.github/skills/{document,pdf,pptx}-generation,web-search,universal-file-analysis/SKILL.md` | Workspace skills are loaded by `server.js` into every model system context. `universal-file-analysis` defines the Python fence handoff, attachment access, full-page PDF coverage, and large-file streaming rules. |
 | `package.json` | Scripts: `start`, `check` (syntax gate over every JS file incl. the regression suite), `build:templates`, `verify:templates`, `generate:pdf-templates`, `verify:ppt`, `test:pptx`. DevDeps only: `easy-template-x`, `pdf-lib`, `pdfkit` — the runtime PowerPoint converter (`dom-to-pptx`) is a pinned CDN import, not a dependency. |
 | `cmds.txt` | Local run/stop notes (contains secrets — do not commit further). |
 

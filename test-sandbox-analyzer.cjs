@@ -4,6 +4,8 @@ const path = require("path");
 const vm = require("vm");
 const app = fs.readFileSync(path.join(__dirname, "app.js"), "utf8");
 const worker = fs.readFileSync(path.join(__dirname, "sandbox-worker.js"), "utf8");
+const server = fs.readFileSync(path.join(__dirname, "server.js"), "utf8");
+const sandboxSkill = fs.readFileSync(path.join(__dirname, ".github/skills/universal-file-analysis/SKILL.md"), "utf8");
 const checks = [];
 function check(name, condition) {
   checks.push({ name, condition: Boolean(condition) });
@@ -21,6 +23,10 @@ check("PDF prompt treats a missing Root object as a parse failure, not an empty 
 check("PDF prompt requires every page in order rather than page zero only", /inspect every page in order[\s\S]*?never read only reader\.pages\[0\][\s\S]*?enumerate\(reader\.pages, start=1\)/.test(prompt));
 check("PDF prompt preserves line layout and reports page/line locations", /extraction_mode="layout"[\s\S]*?splitlines\(\)[\s\S]*?page and line numbers/.test(prompt));
 check("PDF prompt reports empty/scanned pages and incomplete coverage honestly", /empty\/scanned pages/.test(prompt) && /Do not claim complete scanning/.test(prompt) && /OCR is required/.test(prompt));
+check("sandbox invocation contract explains the exact executable Python fence", /exactly one complete fenced block labeled python[\s\S]*?after your response finishes/.test(prompt));
+check("sandbox system prompt requires attached files to be analyzed instead of ignored", /CURRENT-TURN ATTACHMENTS[\s\S]*?MUST emit one complete python code fence/.test(app) && /systemPrompt\(chat, opts\.systemExtra, taskDone && taskDone\.note, opts\.uploadFiles \|\| \[\]\)/.test(app));
+check("dedicated file-analysis skill documents routing, uploads and page coverage", /name: universal-file-analysis/.test(sandboxSkill) && /streams the original files into the Python worker/.test(sandboxSkill) && /enumerate\(reader\.pages, start=1\)/.test(sandboxSkill));
+check("server loads all canonical workspace skills into model system context", /loadWorkspaceSkills\(\)/.test(server) && /\.github", "skills"/.test(server) && /sys\.content \+=/.test(server));
 check("prompt retains python-docx and fpdf2 support", /python-docx[\s\S]*?fpdf2/.test(prompt));
 check("sandbox is explicitly limited to analysis, data processing, and charts", /Use this sandbox ONLY for analysis, data processing, and chart generation \(save charts to \/chart\.png\)/.test(prompt));
 check("Word and PowerPoint generation is directed to dedicated app tools", /do not use Python to generate Word or PowerPoint files: use the dedicated Word and presentation app tools/.test(prompt));
