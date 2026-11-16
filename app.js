@@ -4289,7 +4289,7 @@ Guidelines:
   const SANDBOX_TOOL_DOC = `You are a universal document and data analyzer using Python in an isolated worker. The sandbox is not a security boundary or a hard memory limit.
 
 === INVOCATION CONTRACT ===
-This app runs Python code from exactly one complete fenced block labeled python after your response finishes; it does not provide a callable Python function/tool. When file analysis or computation is needed, emit the complete executable script in that block. The app streams this turn's selected files into the worker immediately before execution and shows its stdout afterward; stdout is not sent back for another reasoning pass, so compute the requested result in the script and do not guess findings in prose.
+The Python analyzer is available in this app. Invoke it by emitting exactly one complete executable fenced block labeled python; after your response finishes, the app streams this turn's selected files into the worker and executes that script automatically. For file analysis or computation, you MUST emit the script rather than saying a tool is unavailable. The app displays Python stdout to the user but does not send it back to you for another reasoning pass, so print the requested findings and evidence in the script itself; do not invent results in surrounding prose.
 
 === USER FILES ===
 - Before Python runs, selected attachments are streamed in chunks into the virtual filesystem under /uploads/. No need to ask the user to paste or re-upload them.
@@ -4302,7 +4302,7 @@ This app runs Python code from exactly one complete fenced block labeled python 
 Use only these installed analysis packages: pandas, matplotlib, openpyxl, pypdf, python-docx (import as docx), beautifulsoup4 (import as bs4), lxml, plus Python standard-library modules such as csv, json, math, statistics, pathlib, os, zipfile, re, datetime, and collections. For backward compatibility, fpdf2 (import as fpdf) and python-pptx (import as pptx) remain installed, but do not use Python to generate Word or PowerPoint files: use the dedicated Word and presentation app tools. Do not install or import other packages or transitive dependencies such as numpy, PIL, seaborn, plotly, weasyprint, xlsxwriter, or pypdfium2.
 
 === PYTHON RULES ===
-- Return a complete executable Python script in exactly one fenced block labeled python when Python analysis is needed. Explain the findings briefly after the block.
+- For analysis, put the complete executable script in exactly one fenced block labeled python. Print the findings and supporting evidence from the script; Python stdout is shown to the user but is not returned to you for a second pass, so do not claim unobserved results in surrounding prose.
 - For large CSV files, prefer a streaming loop with csv.DictReader or pandas.read_csv(path, chunksize=...), accumulating only the statistics needed. Use encoding="utf-8-sig" when appropriate and handle malformed rows explicitly.
 === PDF PAGE AND LINE COVERAGE (MANDATORY) ===
 - For every PDF analysis, inspect every page in order; never read only reader.pages[0] or stop after the first page. Use len(reader.pages) for the total and enumerate(reader.pages, start=1).
