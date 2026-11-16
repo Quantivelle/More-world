@@ -46,13 +46,15 @@ check("sandbox is explicitly limited to analysis, data processing, and charts", 
 check("Word and PowerPoint generation is directed to dedicated app tools", /do not use Python to generate Word or PowerPoint files: use the dedicated Word and presentation app tools/.test(prompt));
 check("sandbox prompt no longer directs document-generation workflows", !/For a PowerPoint, output a complete Python script|For PDF generation, prefer fpdf2/.test(prompt));
 
-check("worker installs document and data analysis dependencies plus compatibility libraries", /"pandas"[\s\S]*?"matplotlib"[\s\S]*?"openpyxl"[\s\S]*?"pypdf"[\s\S]*?"python-docx"[\s\S]*?"beautifulsoup4"[\s\S]*?"fpdf2"[\s\S]*?"python-pptx"/.test(worker));
+check("Python package installs are deferred until source imports need those libraries", /type === "prepare"[\s\S]*?preparePythonDependencies\(code, requestId\)/.test(worker) && /modules: \[\"pandas\"\][\s\S]*?pip: \[\"pandas\"\]/.test(worker) && /modules: \[\"pptx\"\][\s\S]*?pip: \[\"python-pptx\"\]/.test(worker) && !/micropip\.install\(\[[\s\S]*?\]\);\s*\n\s*\}/.test(worker));
+check("Python sandbox startup does not block on analysis libraries, micropip, or optional QuickJS", /if \(!pyodide\)[\s\S]*?loadPyodide\([\s\S]*?respond\(requestId, \{ type: \"ready\" \}\)/.test(worker) && !/if \(!pyodide\)[\s\S]*?loadPackage\(\"micropip\"\)/.test(worker) && /async function ensureQuickJs\(\)/.test(worker) && /type === \"quickjs-basic\"\)[\s\S]*?await ensureQuickJs\(\)/.test(worker));
 check("worker upload handler uses a stream reader and writes chunks to VFS", /type === "upload"[\s\S]*?file\.stream\(\)\.getReader\(\)[\s\S]*?reader\.read\(\)[\s\S]*?pyodide\.FS\.write\(stream, value/.test(worker));
 check("worker relies on the VFS stream offset instead of passing a null position", /pyodide\.FS\.write\(stream, value, offset, value\.byteLength - offset\)/.test(worker));
 check("worker upload handler creates /uploads and isolates duplicate filenames", /const uploadsDir = "\/uploads"[\s\S]*?while \(exists\(filePath\)\)/.test(worker));
 check("worker removes partial uploads and exposes uploaded-file cleanup", /pyodide\.FS\.unlink\(filePath\)[\s\S]*?type === "cleanup-uploads"[\s\S]*?pyodide\.FS\.unlink\(path\)/.test(worker));
 
-check("main thread uploads every selected File before Python execution", /for \(const file of uploadFiles\)[\s\S]*?sandboxRequest\("upload", \{ file \}[\s\S]*?sandboxRequest\("run", \{ code: source \}/.test(app));
+check("main thread uploads every selected File before Python execution", /for \(const file of uploadFiles\)[\s\S]*?sandboxRequest\("upload", \{ file \}[\s\S]*?sandboxRequest\("prepare", \{ code: source \}[\s\S]*?sandboxRequest\("run", \{ code: source \}/.test(app));
+check("sandbox startup and package preparation report progress without resolving pending requests", /message\.type === "status"[\s\S]*?pending\.onStatus\(message\)[\s\S]*?if \(!pending\) return/.test(app) && /Downloading Python runtime/.test(worker) && /Installing Python libraries/.test(worker));
 check("main thread forwards selected attachment File objects into Python execution", /const attachmentItems = pending\.slice\(\)[\s\S]*?const uploadFiles = attachmentItems\.map\(\(p\) => p\.file\)\.filter\(Boolean\)[\s\S]*?opts\.uploadFiles = uploadFiles/.test(app) && /runPythonInSandbox\(pythonCode, chat, assistant, opts\.uploadFiles \|\| \[\]\)/.test(app));
 check("editing restores persisted attachment bytes and exposes remove/replace chips", /async function editMessage\(m\)[\s\S]*?restoreAttachmentFiles\(m\.id\) : \[\][\s\S]*?pending = restoredItems\.concat\(pending\)[\s\S]*?renderEditAttachmentChip/.test(app) && /async function persistAttachmentFiles[\s\S]*?store\.put\(\{ id: messageId, files \}\)/.test(app));
 check("edited messages update attachment metadata and stored blobs instead of silently retaining stale files", /msg\.attachments = attachmentMeta[\s\S]*?persistAttachmentFiles\(msg\.id, attachmentItems\)/.test(app) && /msg\.images = imgs\.map[\s\S]*?else delete msg\.images/.test(app));
@@ -93,12 +95,19 @@ async function exerciseWorkerUpload() {
     rmdir() {},
   };
   const posted = [];
+  const packageCalls = [];
+  const installedPackages = [];
   let messageHandler;
   const self = {
     addEventListener(type, handler) { if (type === "message") messageHandler = handler; },
     postMessage(message) { posted.push(message); },
   };
-  const context = { self, mockPyodide: { FS: mockFS }, console, Uint8Array, TextDecoder, TextEncoder, setTimeout, clearTimeout };
+  const mockPyodide = {
+    FS: mockFS,
+    async loadPackage(names) { packageCalls.push(...(Array.isArray(names) ? names : [names])); },
+    pyimport() { return { async install(names) { installedPackages.push(...names); }, destroy() {} }; },
+  };
+  const context = { self, mockPyodide, console, Uint8Array, TextDecoder, TextEncoder, setTimeout, clearTimeout };
   vm.runInNewContext(worker.replace("let pyodide = null;", "let pyodide = mockPyodide;"), context, { filename: "sandbox-worker.js" });
   const makeFile = (name, chunks) => ({ name, size: chunks.reduce((sum, chunk) => sum + chunk.length, 0), stream: () => {
     let i = 0;
@@ -108,10 +117,15 @@ async function exerciseWorkerUpload() {
     }) };
   } });
   const dispatch = async (data) => {
-    const before = posted.length;
     await messageHandler({ data });
     return posted[posted.length - 1];
   };
+  const plainPreparation = await dispatch({ requestId: 10, type: "prepare", code: "print('hello')" });
+  check("stdlib-only Python runs do not load any packages", plainPreparation.type === "prepared" && packageCalls.length === 0 && installedPackages.length === 0);
+  const pandasPreparation = await dispatch({ requestId: 11, type: "prepare", code: "import pandas as pd\\nprint(pd.__version__)" });
+  check("only requested analysis packages are installed and cached", pandasPreparation.type === "prepared" && packageCalls.includes("numpy") && packageCalls.includes("micropip") && installedPackages.join(",") === "pandas");
+  const repeatedPreparation = await dispatch({ requestId: 12, type: "prepare", code: "import pandas as pd" });
+  check("previously prepared libraries are not loaded again", repeatedPreparation.type === "prepared" && installedPackages.join(",") === "pandas" && packageCalls.filter((name) => name === "numpy").length === 1);
   const first = await dispatch({ requestId: 1, type: "upload", file: makeFile("report.csv", [[97, 44], [98, 10]]) });
   const csvBytes = disk.get(first.path).chunks.flatMap((chunk) => Array.from(chunk));
   check("worker streams all chunks into a readable uploaded VFS file", first.type === "upload_success" && first.path === "/uploads/report.csv" && csvBytes.join(",") === "97,44,98,10");
