@@ -2194,7 +2194,7 @@ Never explain. Output only the JSON.`;
           else if (pdfDetected) showPdfCreating(assistant, live, chat);
           else showDocCreating(assistant, live, chat);
         } else if (lb) {
-          lb.innerHTML = needsSandboxFileAnalysis ? "" : md(slice);
+          lb.innerHTML = needsSandboxFileAnalysis && !sandboxSynthesisVisible ? "" : md(slice);
         }
         const th = $("#thread");
         const active = activeChat();
@@ -2227,6 +2227,7 @@ Never explain. Output only the JSON.`;
     let contentStarted = false;
     let suppressToolContent = false;
     let sandboxCodeSeen = false;
+    let sandboxSynthesisVisible = false;
     const usedMemory = sys.includes("User memory");
     /* the turn starts as ordinary work - "Searching the web…" only appears
        when the assistant really goes and searches */
@@ -2838,23 +2839,52 @@ Never explain. Output only the JSON.`;
                 const detail = await reviewResponse.json().catch(() => ({}));
                 throw new Error(detail.message || detail.detail || detail.error || `HTTP ${reviewResponse.status}`);
               }
-              const eventText = await reviewResponse.text();
+              sandboxSynthesisVisible = true;
+              acc = "";
+              assistant.content = "";
+              const answerNode = $("#threadInner").querySelector('[data-id="' + assistant.id + '"] .body');
+              if (answerNode) answerNode.innerHTML = "";
+              const reader = reviewResponse.body.getReader();
+              const decoder = new TextDecoder();
               let answer = "";
-              for (const line of eventText.split(/\r?\n/)) {
-                if (!line.startsWith("data:")) continue;
+              let sseBuffer = "";
+              const consumeReviewLine = (rawLine) => {
+                const line = rawLine.trim();
+                if (!line.startsWith("data:")) return;
                 const payload = line.slice(5).trim();
-                if (!payload || payload === "[DONE]") continue;
+                if (!payload || payload === "[DONE]") return;
                 try {
                   const event = JSON.parse(payload);
                   const choice = event.choices && event.choices[0];
-                  answer += choice && choice.delta && typeof choice.delta.content === "string"
+                  const delta = choice && choice.delta && typeof choice.delta.content === "string"
                     ? choice.delta.content
                     : choice && choice.message && typeof choice.message.content === "string"
                     ? choice.message.content
                     : "";
+                  if (!delta) return;
+                  answer += delta;
+                  const openPython = /```[ \t]*(?:python|py)\b/i.exec(answer);
+                  acc = openPython ? answer.slice(0, openPython.index).trim() : extractPythonOps(answer).clean;
+                  assistant.content = acc;
+                  touchStep(assistant, "sandboxreview", "AI is composing the answer — " + answer.length + " characters so far.");
+                  if (!raf) raf = requestAnimationFrame(paint);
                 } catch {}
+              };
+              for (;;) {
+                const chunk = await reader.read();
+                if (chunk.done) break;
+                sseBuffer += decoder.decode(chunk.value, { stream: true });
+                let lineEnd;
+                while ((lineEnd = sseBuffer.indexOf("\n")) >= 0) {
+                  consumeReviewLine(sseBuffer.slice(0, lineEnd));
+                  sseBuffer = sseBuffer.slice(lineEnd + 1);
+                }
               }
-              const finalText = extractPythonOps(answer).clean.trim();
+              sseBuffer += decoder.decode();
+              if (sseBuffer) consumeReviewLine(sseBuffer);
+              const cleanAnswer = extractPythonOps(answer).clean;
+              const unfinishedPython = /```[ \t]*(?:python|py)\b/i.exec(cleanAnswer);
+              const finalText = (unfinishedPython ? cleanAnswer.slice(0, unfinishedPython.index) : cleanAnswer).trim();
               acc = finalText || "The sandbox ran, but the assistant could not produce a readable summary. Please retry the request.";
             } catch (reviewError) {
               if (reviewError && reviewError.name === "AbortError") {
