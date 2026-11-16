@@ -2023,6 +2023,8 @@ Never explain. Output only the JSON.`;
     // presentation fit check (or an older message is being regenerated).
     const requestUser = opts.detectUser || [...(opts.history || chat.msgs)].reverse().find((m) => m.role === "user");
     const requestText = String(opts.trigger || (requestUser && requestUser.content) || "");
+    const needsSandboxFileAnalysis = Array.isArray(opts.uploadFiles) && opts.uploadFiles.length > 0 &&
+      /\b(?:analy[sz]e|summari[sz]e|scan|read|extract|review|inspect|count|compare|search|find|list|classify|translate|interpret|describe|check|what(?:'s| is) in|tell me about|look at)\b/i.test(requestText);
 
     /* the turn is registered from the very first moment: the stop button works
        right away, and a second message cannot slip in while this one runs */
@@ -2274,6 +2276,7 @@ Never explain. Output only the JSON.`;
       let lastTruncatedLength = -1;
       let stalledTruncations = 0;
       let legacyPptxRetries = 0;
+      let sandboxFileRetries = 0;
       /* a long task keeps going until it is finished; this ceiling only
          exists so a model that never finishes cannot run forever */
       const maxContinuations = 60;
@@ -2555,6 +2558,23 @@ Never explain. Output only the JSON.`;
           stalledTruncations = 0;
           continue;
         }
+        if (needsSandboxFileAnalysis && sandboxFileRetries < 1 && !extractPythonOps(acc).ops.length) {
+          sandboxFileRetries++;
+          const priorReply = acc.trim();
+          acc = "";
+          assistant.content = "";
+          const live = $("#threadInner").querySelector('[data-id="' + assistant.id + '"]');
+          const liveBody = live && live.querySelector(".body");
+          if (liveBody) liveBody.textContent = "";
+          setStatusFor(chat, "sandbox", "The attached files were not analyzed yet — retrying with the Python analyzer.", assistant);
+          msgs = baseMsgs.concat([
+            { role: "assistant", content: priorReply || "I will inspect the attached files with the Python analyzer." },
+            { role: "user", content: "Do not say the analysis tool is unavailable. This app's Python sandbox is available through one complete fenced code block labeled python; the app will stream the attached files into /uploads/ and execute it. The user asked you to analyze attached files. Return exactly one runnable Python block that opens every relevant file under /uploads/, performs the requested analysis, and prints concise results with file/page/line references. Do not answer from filenames alone, guess results, or ask the user to reattach files already attached to this turn." }
+          ]);
+          lastTruncatedLength = -1;
+          stalledTruncations = 0;
+          continue;
+        }
 
         /* Stop only when the work is finished: the provider ended the reply
            naturally AND the answer itself holds nothing half-written. A
@@ -2642,6 +2662,11 @@ Never explain. Output only the JSON.`;
       let presentationFailure = "";
       let presentationSeen = false;
       const stopped = ((assistant.steps || []).slice(-1)[0] || {}).kind === "stopped";
+      if (!failed && needsSandboxFileAnalysis && sandboxFileRetries > 0 && !extractPythonOps(acc).ops.length) {
+        acc = (acc.trim() ? acc.trim() + "\n\n" : "") +
+          "⚠︎ The attached files were not analyzed because the model did not return an executable Python block after retry. No file findings are being claimed; please try again or simplify the analysis request.";
+        assistant.content = acc;
+      }
       try {
         if (!failed && acc) {
           const parsedPptxResult = typeof extractPptxOps === "function"
