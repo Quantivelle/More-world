@@ -331,7 +331,8 @@ async function makeDownloadHarness() {
     const html = fs.readFileSync(require.resolve('./index.html'), 'utf8');
     assert.equal(html.includes(['coi', '-serviceworker.js'].join('')), false);
     assert.match(app, /async function cleanupAppServiceWorkers\(\)[\s\S]*?getRegistrations\(\)[\s\S]*?registration\.unregister\(\)/);
-    assert.match(app, /void cleanupAppServiceWorkers\(\)/);
+    assert.match(app, /const appServiceWorkerCleanup = cleanupAppServiceWorkers\(\)/);
+    assert.match(app, /await appServiceWorkerCleanup;[\s\S]*await import\("\.\/ai-computer-tools\.js"\)/);
     assert.equal(app.includes('.register("./sw.js")'), false);
     assert.equal(app.includes('reg.update()'), false);
     assert.equal(app.includes(['controller', 'change'].join('')), false);
