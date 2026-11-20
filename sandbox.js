@@ -1,9 +1,17 @@
 /* ============================================================
    sandbox.js — v86-based browser "AI computer" sandbox.
-   ES module. Boots a real x86 VM (Buildroot Linux 6.8, busybox)
-   entirely client-side via v86 and drives it over the serial
-   console. No COOP/COEP/SharedArrayBuffer required — v86 does
-   not use them.
+   ES module. Boots a real x86 VM entirely client-side via v86
+   and drives it over the serial console. No COOP/COEP/
+   SharedArrayBuffer required — v86 does not use them.
+
+   Guest image: Linux (buildroot, uClibc busybox) extracted from the
+   v86 project's linux.iso (VGA console by default). We boot the
+   kernel directly with  init=/bin/sh  on  console=ttyS0  so the
+   shell is reachable on the serial port with no login and no
+   getty (the stock inittab would spawn one). The rootfs is an
+   ext2 ramdisk image (assets/rootfs.bin). The image has no
+   base64 applet — file ops therefore use  printf '%b'  (write)
+   and  od -An -tx1  (read).
 
    Public API:
      bootSandbox([opts])  → handle | {error}
@@ -25,13 +33,15 @@ const CDN_BASE = "./assets";
 export const V86_CDN = CDN_BASE + "/libv86.mjs";
 const WASM_URL = CDN_BASE + "/v86.wasm";
 const BIOS_BASE = CDN_BASE + "/bios";
-/* the official hosted guest kernel used by the v86 serial example and CI */
-const KERNEL_URL = "https://i.copy.sh/buildroot-bzimage68.bin";
-const KERNEL_CMDLINE = "tsc=reliable mitigations=off random.trust_cpu=on";
+/* vendored guest kernel + ext2 ramdisk rootfs, extracted from copy/images linux.iso */
+const KERNEL_URL = "./assets/buildroot-bzimage.bin";
+const INITRD_URL = "./assets/rootfs.bin";
+const KERNEL_CMDLINE = "console=ttyS0 init=/bin/sh rw ramdisk_size=8192";
+const BOOT_PROBE = "__SBXBOOT__";
+const PROBE_CMD = "echo " + BOOT_PROBE;
 
 const MARKER_START = "__SBXSTART";
 const MARKER_END = "__SBXEND";
-const PROMPT = "~% ";
 const BOOT_TIMEOUT_MS = 240000;
 const EXEC_TIMEOUT_MS = 30000;
 const SOFT_CAP = 1024 * 1024;      /* trim buffer down to this after exec */
@@ -51,18 +61,8 @@ let serialTap = null; /* optional opts.onSerialText(chunk: string) hook */
 
 const now = () => (globalThis.performance && performance.now ? performance.now() : Date.now());
 
-const b64encode = (text) => {
-  const bytes = new TextEncoder().encode(String(text));
-  let bin = "";
-  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-  return btoa(bin);
-};
-const b64decodeToText = (b64) => {
-  const bin = atob(String(b64).replace(/\s+/g, ""));
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return new TextDecoder().decode(bytes);
-};
+const octalEscapes = (bytes) =>
+  bytes.reduce((s, b) => s + "\\" + b.toString(8).padStart(3, "0"), "");
 const esc = (p) => "'" + String(p).replace(/'/g, "'\\''") + "'";
 const isAbs = (p) => typeof p === "string" && p.startsWith("/");
 const dirname = (p) => {
@@ -114,11 +114,18 @@ function onSerialByte(b) {
   buffer += ch;
   if (serialTap) { try { serialTap(ch); } catch (e) { /* never let the tap break the VM */ } }
 
-  if (pendingBoot && buffer.endsWith(PROMPT)) {
-    const pb = pendingBoot;
-    pendingBoot = null;
-    clearTimeout(pb.timer);
-    pb.resolve();
+  if (pendingBoot) {
+    /* probe-based boot detection: works for any console profile, no prompt constant
+       needed. The shell prints BOOT_PROBE on its own line once it is up; the terminal
+       echo of our probe command carries an "echo " prefix so it never matches. */
+    const probeRe = new RegExp("(^|\n)" + escapeRe(BOOT_PROBE) + "(\n|$)");
+    if (probeRe.test(buffer)) {
+      const pb = pendingBoot;
+      pendingBoot = null;
+      clearTimeout(pb.timer);
+      clearInterval(pb.probeTimer);
+      pb.resolve();
+    }
   }
   tryFinishCurrentExec();
 
@@ -146,11 +153,12 @@ export async function bootSandbox(opts = {}) {
 
     const bootDone = new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
-        const err = new Error("boot timed out after " + timeoutMs + "ms — no shell prompt seen (CDN unreachable, kernel fetch failed, or the VM is still initializing)");
+        const err = new Error("boot timed out after " + timeoutMs + "ms — the shell never answered the boot probe (kernel/initrd fetch failed or the VM is stuck)");
+        if (pendingBoot) clearInterval(pendingBoot.probeTimer);
         pendingBoot = null;
         reject(err);
       }, timeoutMs);
-      pendingBoot = { resolve, reject, timer };
+      pendingBoot = { resolve, reject, timer, probeTimer: null };
     });
 
     emulator = new V86({
@@ -160,12 +168,24 @@ export async function bootSandbox(opts = {}) {
       bios: { url: BIOS_BASE + "/seabios.bin" },
       vga_bios: { url: BIOS_BASE + "/vgabios.bin" },
       bzimage: { url: KERNEL_URL, async: false },
+      initrd: { url: INITRD_URL, async: false },
       filesystem: {},
       cmdline: KERNEL_CMDLINE,
       autostart: true,
       disable_keyboard: true,
     });
     emulator.add_listener("serial0-output-byte", onSerialByte);
+
+    /* kick the boot probe immediately and then every 2s until the shell answers.
+       Kernel output can arrive before /bin/sh starts reading; bytes sent early sit
+       in the serial FIFO and are consumed once the shell is up. */
+    const startProbing = () => {
+      try { emulator.serial0_send(PROBE_CMD + "\n"); } catch (e) {}
+      if (pendingBoot) pendingBoot.probeTimer = setInterval(() => {
+        try { emulator.serial0_send(PROBE_CMD + "\n"); } catch (e) {}
+      }, 2000);
+    };
+    startProbing();
 
     await bootDone;
     bootTimeMs = Math.round(now() - t0);
@@ -243,20 +263,20 @@ export async function writeFile(path, content) {
         return { error: "write_file: cannot create directory " + dir + ": " + (r.error || r.stdout) };
       }
     }
-    const b64 = b64encode(content == null ? "" : content);
-    if (b64.length === 0) {
+    const bytes = new TextEncoder().encode(content == null ? "" : String(content));
+    if (bytes.length === 0) {
       const r = await exec(": > " + esc(path));
       if (r.error || (r.exit !== null && r.exit !== 0)) return { error: "write_file: " + (r.error || r.stdout) };
       return { ok: true, path, bytes: 0 };
     }
-    const CHUNK = 768; /* keeps each shell line comfortably small; multiples of 4 keep base64 decodable per chunk */
-    for (let i = 0; i < b64.length; i += CHUNK) {
-      const part = b64.slice(i, i + CHUNK);
-      const r = await exec("echo " + part + " | base64 -d " + (i === 0 ? "> " : ">> ") + esc(path));
+    const CHUNK = 512; /* keeps the escaped printf line comfortably small */
+    for (let i = 0; i < bytes.length; i += CHUNK) {
+      const part = bytes.slice(i, i + CHUNK);
+      const r = await exec("printf '%b' '" + octalEscapes(part) + "' " + (i === 0 ? "> " : ">> ") + esc(path));
       if (r.error) return { error: "write_file: " + r.error };
-      if (r.exit !== null && r.exit !== 0) return { error: "write_file: base64 -d failed (exit " + r.exit + "): " + r.stdout };
+      if (r.exit !== null && r.exit !== 0) return { error: "write_file: printf failed (exit " + r.exit + "): " + r.stdout };
     }
-    return { ok: true, path, bytes: new TextEncoder().encode(String(content)).length };
+    return { ok: true, path, bytes: bytes.length };
   } catch (err) {
     return { error: "write_file: " + (err && err.message ? err.message : String(err)) };
   }
@@ -265,11 +285,15 @@ export async function writeFile(path, content) {
 export async function readFile(path) {
   try {
     if (!isAbs(path)) return { error: "read_file: path must be absolute, got: " + path };
-    const r = await exec("base64 " + esc(path));
+    const r = await exec("od -An -v -tx1 " + esc(path));
     if (r.error) return { error: "read_file: " + r.error };
     if (r.exit !== null && r.exit !== 0) return { error: "read_file: cannot read " + path + " (exit " + r.exit + "): " + r.stdout };
-    const text = b64decodeToText(r.stdout);
-    return { content: text, bytes: new TextEncoder().encode(text).length };
+    const hex = r.stdout.replace(/[^0-9a-fA-F]/g, "");
+    if (hex.length % 2 !== 0) return { error: "read_file: unexpected od output" };
+    const bytes = new Uint8Array(hex.length / 2);
+    for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(hex.substr(i * 2, 2), 16);
+    const text = new TextDecoder().decode(bytes);
+    return { content: text, bytes: bytes.length };
   } catch (err) {
     return { error: "read_file: " + (err && err.message ? err.message : String(err)) };
   }
