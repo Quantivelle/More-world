@@ -12,14 +12,14 @@
   }
   #banner {
     position: sticky; top: 0; z-index: 9999;
-    padding: 24px 16px 18px; text-align: center; color: #fff; background: #555;
+    padding: 22px 16px 16px; text-align: center; color: #fff; background: #555;
     border-radius: 0 0 14px 14px;
   }
   #word { font: 800 clamp(34px, 8vw, 56px)/1.15 system-ui, sans-serif; letter-spacing: -0.5px; }
   #sub  { font: 600 clamp(13px, 3vw, 18px)/1.4 system-ui, sans-serif; margin-top: 6px; opacity: .95; }
   #report-line {
-    font: 600 clamp(12px, 2.6vw, 15px)/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
-    margin-top: 14px; padding: 10px 12px; background: rgba(0,0,0,.28);
+    font: 600 clamp(11px, 2.4vw, 14px)/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+    margin-top: 12px; padding: 10px 12px; background: rgba(0,0,0,.28);
     border-radius: 8px; overflow-wrap: anywhere; user-select: all;
   }
   #copy-btn {
@@ -27,47 +27,147 @@
     cursor: pointer; border: 0; border-radius: 10px; color: #111; background: #fff;
   }
   #copy-btn:active { transform: scale(.97); }
-  h1 { font-size: 17px; margin: 18px 16px 4px; color: #e6edf3; }
-  details { margin: 16px; background: #161b22; border: 1px solid #30363d; border-radius: 8px; }
-  summary { padding: 12px 14px; cursor: pointer; color: #e6edf3; font: 600 15px system-ui, sans-serif; }
-  #log {
-    padding: 4px 14px 14px; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere;
-    min-height: 120px; font-size: 12px;
+  #assets {
+    margin: 14px 16px 0; padding: 12px 14px; background: #161b22;
+    border: 1px solid #30363d; border-radius: 8px; font-size: 12.5px;
   }
+  .asset { padding: 2px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .asset.ok   { color: #3fb950; }
+  .asset.fail { color: #f85149; }
+  .asset.wait { color: #d29922; }
+  h1 { font-size: 17px; margin: 18px 16px 4px; color: #e6edf3; }
+  p.note { margin: 2px 16px 0; color: #8b949e; font-size: 12px; }
+  details { margin: 14px 16px 0; background: #161b22; border: 1px solid #30363d; border-radius: 8px; }
+  summary { padding: 12px 14px; cursor: pointer; color: #e6edf3; font: 600 15px system-ui, sans-serif; }
+  #vmlog, #log {
+    padding: 4px 14px 14px; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere;
+    font-size: 11.5px;
+  }
+  #vmlog { min-height: 60px; max-height: 40vh; overflow: auto; color: #a5d6ff; }
+  #log { min-height: 60px; color: #c9d1d9; }
 </style>
 </head>
 <body>
 <div id="banner">
   <div id="word">TESTING…</div>
-  <div id="sub">Booting the v86 sandbox and running 5 checks. This can take a minute on first load.</div>
-  <div id="report-line">Paste this to founder: COLOR=grey WORD=TESTING CHECKS=0/5 BOOT=no</div>
+  <div id="sub">Probing assets, then booting the v86 sandbox and running 5 checks (up to 4 minutes).</div>
+  <div id="report-line">Paste this to founder: COLOR=grey WORD=TESTING CHECKS=0/5 BOOT=no ASSETS=kernel⏳,esm⏳,wasm⏳,bios⏳,vgabios⏳</div>
   <button id="copy-btn" type="button">📋 Copy report</button>
 </div>
+<div id="assets">
+  <div class="asset wait" id="asset-kernel">⏳ kernel (https://i.copy.sh/buildroot-bzimage68.bin) — probing…</div>
+  <div class="asset wait" id="asset-esm">⏳ v86 ESM (self-hosted ./assets/libv86.mjs) — probing…</div>
+  <div class="asset wait" id="asset-wasm">⏳ v86 WASM (self-hosted ./assets/v86.wasm) — probing…</div>
+  <div class="asset wait" id="asset-bios">⏳ seabios.bin (self-hosted ./assets/bios/seabios.bin) — probing…</div>
+  <div class="asset wait" id="asset-vgabios">⏳ vgabios.bin (self-hosted ./assets/bios/vgabios.bin) — probing…</div>
+</div>
 <h1>OpenChat — Sandbox Final Check</h1>
+<p class="note">Emulator/WASM/BIOS are loaded from this repo (assets/). Only the guest kernel still comes from i.copy.sh — its probe line above tells you instantly if it is the problem. No COOP/COEP/ServiceWorker involved.</p>
 <details open>
-  <summary>Logs (tap to collapse)</summary>
+  <summary>VM serial output (live)</summary>
+  <pre id="vmlog"></pre>
+</details>
+<details open>
+  <summary>Test log</summary>
   <pre id="log"></pre>
 </details>
 
 <script>
-/* Classic script FIRST: log sink + banner/report updater + last-resort
-   handlers, all live before the module script (and its CDN import) can fail. */
+/* Classic script FIRST: asset probes, log sinks, banner/report, serial tail.
+   All live before the module (and any CDN/VM fetch) can fail. */
 (function () {
   var logEl = document.getElementById("log");
+  var vmlogEl = document.getElementById("vmlog");
   var wordEl = document.getElementById("word");
   var subEl = document.getElementById("sub");
   var reportEl = document.getElementById("report-line");
   var banner = document.getElementById("banner");
   var t0 = Date.now();
   var settled = false;
+  var serialTail = "";
+  var assetState = { kernel: "⏳", esm: "⏳", wasm: "⏳", bios: "⏳", vgabios: "⏳" };
 
   function stamp() { return ((Date.now() - t0) / 1000).toFixed(1) + "s"; }
+  function assetsReport() {
+    return "ASSETS=kernel" + assetState.kernel + ",esm" + assetState.esm + ",wasm" + assetState.wasm +
+           ",bios" + assetState.bios + ",vgabios" + assetState.vgabios;
+  }
+  function sanitizeTail(s) {
+    return String(s).replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim().slice(-500);
+  }
 
+  /* ---------- per-asset probes ---------- */
+  function setAsset(id, ok, text) {
+    assetState[id] = ok ? "✔" : "✘";
+    var el = document.getElementById("asset-" + id);
+    if (el) {
+      el.textContent = (ok ? "✔ " : "✘ ") + text;
+      el.className = "asset " + (ok ? "ok" : "fail");
+    }
+    refreshReportLine();
+  }
+  function refreshReportLine() {
+    if (!reportEl || settled) return;
+    reportEl.textContent = "Paste this to founder: COLOR=grey WORD=TESTING CHECKS=0/5 BOOT=no " + assetsReport();
+  }
+  function probeHead(id, url, label) {
+    var done = false;
+    var timer = setTimeout(function () { if (!done) { done = true; setAsset(id, false, label + " — FAIL: timeout after 10s"); } }, 10000);
+    fetch(url, { method: "HEAD" }).then(function (res) {
+      if (done) return; done = true; clearTimeout(timer);
+      var len = res.headers.get("content-length");
+      setAsset(id, res.ok, label + " — HTTP " + res.status + (len ? " (" + (Number(len) / 1048576).toFixed(1) + "MB)" : ""));
+    }).catch(function (e) {
+      if (done) return; done = true; clearTimeout(timer);
+      setAsset(id, false, label + " — FAIL: " + ((e && e.message) || e));
+    });
+  }
+  probeHead("esm", "./assets/libv86.mjs", "v86 ESM (self-hosted)");
+  probeHead("wasm", "./assets/v86.wasm", "v86 WASM (self-hosted)");
+  probeHead("bios", "./assets/bios/seabios.bin", "seabios.bin (self-hosted)");
+  probeHead("vgabios", "./assets/bios/vgabios.bin", "vgabios.bin (self-hosted)");
+  (function probeKernel() {
+    var url = "https://i.copy.sh/buildroot-bzimage68.bin";
+    var done = false;
+    var ctl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    var timer = setTimeout(function () {
+      if (done) return; done = true;
+      try { if (ctl) ctl.abort(); } catch (e) {}
+      setAsset("kernel", false, "kernel (i.copy.sh, ~10MB) — FAIL: timeout after 20s");
+    }, 20000);
+    fetch(url, { signal: ctl ? ctl.signal : undefined }).then(function (res) {
+      if (done) return; done = true; clearTimeout(timer);
+      var len = res.headers.get("content-length");
+      var cancelled = res.body && res.body.cancel ? res.body.cancel() : Promise.resolve();
+      Promise.resolve(cancelled).finally(function () {
+        setAsset("kernel", res.ok, "kernel (i.copy.sh) — HTTP " + res.status + (len ? " (" + (Number(len) / 1048576).toFixed(1) + "MB)" : "") + " — " + (res.ok ? "reachable" : "HTTP_ERROR"));
+      });
+    }).catch(function (e) {
+      if (done) return; done = true; clearTimeout(timer);
+      setAsset("kernel", false, "kernel (i.copy.sh) — FAIL: " + ((e && e.name) || (e && e.message) || e));
+    });
+  })();
+
+  /* ---------- logs / VM serial tap ---------- */
   window.__sb = {
     log: function (line) {
       if (logEl) logEl.textContent += "[" + stamp() + "] " + line + "\n";
       try { console.log(line); } catch (e) {}
     },
+    appendSerial: (function () {
+      var pending = "", flushTimer = null;
+      return function (chunk) {
+        pending += chunk;
+        serialTail = (serialTail + chunk).slice(-500);
+        if (flushTimer) return;
+        flushTimer = setTimeout(function () {
+          flushTimer = null;
+          if (vmlogEl && pending) vmlogEl.textContent += pending;
+          pending = "";
+        }, 100);
+      };
+    })(),
+    serialTail: function () { return serialTail; },
     setBanner: function (hex, word, sub, report) {
       if (settled && report == null) return;
       if (banner) banner.style.background = hex;
@@ -87,12 +187,15 @@
         sub = "Boot works, but " + failedNames.length + " of " + checksTotal + " checks failed: " + failedNames.join(", ");
       } else {
         hex = "#d93025"; word = "🔴 FAIL"; colorName = "red"; wordName = "FAIL";
-        sub = "Sandbox did not boot — see the logs below";
+        sub = "Sandbox did not boot — serial tail is in the report line and the log below";
       }
-      var report = "COLOR=" + colorName + " WORD=" + wordName + " CHECKS=" + checksPassed + "/" + checksTotal + " BOOT=" + (bootOk ? "yes" : "no");
+      var report = "COLOR=" + colorName + " WORD=" + wordName + " CHECKS=" + checksPassed + "/" + checksTotal +
+                   " BOOT=" + (bootOk ? "yes" : "no") + " " + assetsReport();
+      if (!bootOk && serialTail) report += " TAIL=" + sanitizeTail(serialTail);
       window.__sb.setBanner(hex, word, sub, report);
       try { document.title = wordName + " — OpenChat Sandbox Check"; } catch (e) {}
       window.__sb.log("verdict: " + report);
+      if (!bootOk && serialTail) window.__sb.log("serial tail (last 500 chars):\n" + serialTail);
     }
   };
 
@@ -127,13 +230,13 @@
     if (!settled) window.__sb.finish("FAIL", 0, 5, false, ["boot"]);
   });
 
-  /* overall watchdog — a stalled CDN/kernel fetch fires no event at all */
+  /* overall watchdog — the VM may be slow; fail only if NOTHING settled */
   window.__watchdog = setTimeout(function () {
     if (!settled) {
-      window.__sb.log("watchdog: no verdict after 150s");
+      window.__sb.log("watchdog: no verdict after 240s");
       window.__sb.finish("FAIL", 0, 5, false, ["boot (timed out)"]);
     }
-  }, 150000);
+  }, 240000);
 })();
 </script>
 
@@ -144,7 +247,7 @@ const log = (l) => window.__sb.log(l);
 
 const checks = [
   { name: "boot", fn: async () => {
-      const h = await bootSandbox();
+      const h = await bootSandbox({ onSerialText: (chunk) => window.__sb.appendSerial(chunk) });
       if (h && h.error) throw new Error(h.error);
       window.__bootSeconds = ((h.bootTimeMs || 0) / 1000).toFixed(1);
       window.__handle = h;
