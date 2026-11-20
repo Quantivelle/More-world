@@ -708,6 +708,35 @@ async function makeDownloadHarness() {
     assert.match(app, /hidden: true, created: Date\.now\(\)/);
     assert.match(app, /assistant\.toolResults = \(assistant\.toolResults \|\| \[\]\)\.concat\(statusItems\)[\s\S]*?statusHost\.innerHTML/);
   });
+  await test('reported blank UI: tool-code display fallback works when helper script is absent', async () => {
+    const app = fs.readFileSync(require.resolve('./app.js'), 'utf8');
+    const userMatch = app.match(/  function userAskedToSeeCode\(text\) \{[\s\S]*?\n  \}/);
+    const preprocessMatch = app.match(/  function preprocessToolTextForDisplay\(text, toolCalls, lastUserText\) \{[\s\S]*?\n  \}/);
+    assert.ok(userMatch && preprocessMatch);
+    const windowMock = { AIComputerTools: null };
+    const userAsked = new Function('window', 'return (' + userMatch[0].trim() + ');')(windowMock);
+    const preprocess = new Function('window', 'userAskedToSeeCode', 'return (' + preprocessMatch[0].trim() + ');')(windowMock, userAsked);
+    const calls = [{ id: 'missing-helper', function: { name: 'run_python', arguments: '{}' } }];
+    assert.equal(preprocess('Here is the code:\n```python\nprint(1)\n```', calls, 'compute'), '');
+    assert.equal(preprocess('42 is the answer.\n```python\nprint(42)\n```', calls, 'compute'), '42 is the answer.');
+    assert.equal(userAsked('show me the code'), true);
+    assert.match(app, /if \(!window\.AIComputerTools \|\| typeof window\.AIComputerTools\.createEnsureAiComputer/);
+  });
+  await test('reported 404s: helper scripts are present and allowlisted by the current server', async () => {
+    const html = fs.readFileSync(require.resolve('./index.html'), 'utf8');
+    const server = fs.readFileSync(require.resolve('./server.js'), 'utf8');
+    for (const asset of ['toolSchema.js', 'ai-computer-tools.js']) assert.ok(fs.existsSync(require.resolve('./' + asset)));
+    assert.match(html, /src="toolSchema\.js" defer/);
+    assert.match(html, /src="ai-computer-tools\.js" defer/);
+    assert.match(server, /"toolschema\.js"/);
+    assert.match(server, /"ai-computer-tools\.js"/);
+  });
+  await test('reload notice: manual refresh cannot trigger a false auto-reload alert', async () => {
+    const app = fs.readFileSync(require.resolve('./app.js'), 'utf8');
+    assert.equal(app.includes('lastUnloadAt'), false);
+    assert.equal(app.includes('Auto-reload detected'), false);
+    assert.equal(app.match(/location\.reload\(\)/g).length, 1);
+  });
   console.log(`${tests}/${tests + (process.exitCode ? 1 : 0)} mock tests passed`);
   delete global.document;
 })();
