@@ -1,4 +1,5 @@
-/* OpenChat service worker.
+/* No longer registered by the app — retained for legacy cleanup only.
+   OpenChat service worker.
    Network-first for the app shell so a new build is picked up immediately;
    cache is only a fallback for offline use. Bump CACHE when the shell changes. */
 const CACHE = "openchat-v49";
