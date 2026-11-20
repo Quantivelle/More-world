@@ -1,0 +1,246 @@
+/* Browser-local Pyodide AI Computer. No server or COI headers required. */
+(function (root, factory) {
+  const api = factory(root);
+  if (typeof module === "object" && module.exports) module.exports = api;
+  if (root) {
+    root.aiComputerSandbox = api;
+    root.aiSystem = api.aiSystem;
+  }
+})(typeof globalThis !== "undefined" ? globalThis : this, function (root) {
+  "use strict";
+
+  const CDN_BASE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
+  const SCRIPT_URL = CDN_BASE + "pyodide.js";
+  const BOOT_TIMEOUT_MS = 60000;
+  const RUN_TIMEOUT_MS = 30000;
+  const PRELOAD = ["numpy", "pandas", "openpyxl", "Pillow", "micropip"];
+  let pyodide = null;
+  let bootPromise = null;
+  let persistenceAvailable = false;
+  let micropipReady = false;
+  let preloadPromise = Promise.resolve();
+
+  const asError = (error) => ({ error: error && error.message ? error.message : String(error || "Unknown error") });
+  const timeout = (promise, ms, label) => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(label + " timed out after " + Math.round(ms / 1000) + " seconds")), ms);
+    Promise.resolve(promise).then((value) => { clearTimeout(timer); resolve(value); }, (error) => { clearTimeout(timer); reject(error); });
+  });
+
+  function ensureWorkspacePath(path) {
+    const raw = String(path == null ? "" : path).replace(/\\/g, "/");
+    const normalized = raw.startsWith("/") ? raw : "/workspace/" + raw;
+    if (normalized !== "/workspace" && !normalized.startsWith("/workspace/")) {
+      throw new Error("Path must be inside /workspace");
+    }
+    if (normalized.split("/").includes("..")) throw new Error("Path traversal is not allowed");
+    return normalized || "/workspace";
+  }
+
+  function syncFs(populate) {
+    return new Promise((resolve, reject) => {
+      try {
+        pyodide.FS.syncfs(!!populate, (error) => error ? reject(error) : resolve());
+      } catch (error) { reject(error); }
+    });
+  }
+
+  async function persistWorkspace() {
+    if (!persistenceAvailable) return;
+    try { await syncFs(false); }
+    catch (error) {
+      persistenceAvailable = false;
+      console.warn("[AI Computer] IndexedDB persistence failed; continuing without persistence:", error && error.message ? error.message : error);
+    }
+  }
+
+  async function loadRuntimeScript() {
+    if (typeof root.loadPyodide === "function") return root.loadPyodide;
+    if (typeof document === "undefined") throw new Error("Pyodide loader is unavailable outside a browser");
+    await new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = SCRIPT_URL;
+      script.async = true;
+      script.onload = resolve;
+      script.onerror = () => reject(new Error("CDN unreachable — check network (" + SCRIPT_URL + ")"));
+      document.head.appendChild(script);
+    });
+    if (typeof root.loadPyodide !== "function") throw new Error("Pyodide loaded but loadPyodide was not defined");
+    return root.loadPyodide;
+  }
+
+  function backgroundPreload(runtime) {
+    preloadPromise = Promise.resolve().then(() => runtime.loadPackage(PRELOAD)).then(() => {
+      micropipReady = true;
+      console.info("[AI Computer] Preloaded successfully:", PRELOAD.join(", "));
+      return { loaded: PRELOAD.slice(), failed: [] };
+    }).catch((error) => {
+      const loadedNames = Object.keys(runtime.loadedPackages || {});
+      const normalize = (name) => String(name).toLowerCase().replace(/[-_.]/g, "");
+      const loaded = PRELOAD.filter((name) => loadedNames.some((loadedName) => normalize(loadedName) === normalize(name)));
+      const failed = PRELOAD.filter((name) => !loaded.includes(name));
+      console.info("[AI Computer] Preloaded successfully:", loaded.length ? loaded.join(", ") : "none");
+      console.warn("[AI Computer] Preload failed:", failed.length ? failed.join(", ") : "none", error && error.message ? error.message : error);
+      return { loaded, failed, error: error && error.message ? error.message : String(error) };
+    });
+    api.preloadPromise = preloadPromise;
+  }
+
+  async function bootSandbox() {
+    if (pyodide) return { ok: true, pyodide };
+    if (bootPromise) return bootPromise;
+    bootPromise = timeout((async () => {
+      const loadPyodide = await loadRuntimeScript();
+      const runtime = await loadPyodide({ indexURL: CDN_BASE });
+      pyodide = runtime;
+      root.pyodide = runtime;
+      try {
+        try { runtime.FS.mkdir("/workspace"); } catch (error) {
+          if (!runtime.FS.analyzePath || !runtime.FS.analyzePath("/workspace").exists) throw error;
+        }
+        runtime.FS.mount(runtime.FS.filesystems.IDBFS, {}, "/workspace");
+        await syncFs(true);
+        persistenceAvailable = true;
+        console.info("[AI Computer] Workspace restored from IndexedDB.");
+      } catch (error) {
+        persistenceAvailable = false;
+        console.warn("[AI Computer] IndexedDB persistence unavailable; continuing without persistence:", error && error.message ? error.message : error);
+      }
+      backgroundPreload(runtime);
+      return { ok: true, pyodide: runtime };
+    })(), BOOT_TIMEOUT_MS, "Pyodide boot").catch((error) => {
+      bootPromise = null;
+      pyodide = null;
+      return asError(error);
+    });
+    return bootPromise;
+  }
+
+  async function run_python(code) {
+    try {
+      if (!pyodide) return { error: "Sandbox is not booted" };
+      const source = JSON.stringify(String(code == null ? "" : code));
+      const program = [
+        "import sys, io, traceback",
+        "_ai_out = io.StringIO()",
+        "_ai_err = io.StringIO()",
+        "_ai_oldout, _ai_olderr = sys.stdout, sys.stderr",
+        "_ai_failure = None",
+        "sys.stdout, sys.stderr = _ai_out, _ai_err",
+        "try:",
+        "    exec(" + source + ", globals())",
+        "except BaseException as _ai_e:",
+        "    _ai_failure = type(_ai_e).__name__ + ': ' + str(_ai_e)",
+        "    traceback.print_exc(file=_ai_err)",
+        "finally:",
+        "    sys.stdout, sys.stderr = _ai_oldout, _ai_olderr",
+        "(_ai_out.getvalue(), _ai_err.getvalue(), _ai_failure)"
+      ].join("\n");
+      const result = await timeout(pyodide.runPythonAsync(program), RUN_TIMEOUT_MS, "Python execution");
+      const values = result && typeof result.toJs === "function" ? result.toJs() : result;
+      if (result && typeof result.destroy === "function") result.destroy();
+      const [stdout, stderr, error] = Array.from(values || []);
+      return { stdout: stdout || "", stderr: stderr || "", ...(error ? { error } : {}) };
+    } catch (error) { return asError(error); }
+  }
+
+  async function write_file(path, content) {
+    try {
+      if (!pyodide) return { error: "Sandbox is not booted" };
+      const target = ensureWorkspacePath(path);
+      const parent = target.slice(0, target.lastIndexOf("/")) || "/workspace";
+      pyodide.FS.mkdirTree(parent);
+      pyodide.FS.writeFile(target, String(content == null ? "" : content), { encoding: "utf8" });
+      await persistWorkspace();
+      return { ok: true };
+    } catch (error) { return asError(error); }
+  }
+
+  async function read_file(path) {
+    try {
+      if (!pyodide) return { error: "Sandbox is not booted" };
+      return { content: pyodide.FS.readFile(ensureWorkspacePath(path), { encoding: "utf8" }) };
+    } catch (error) { return asError(error); }
+  }
+
+  async function list_dir(path) {
+    try {
+      if (!pyodide) return { error: "Sandbox is not booted" };
+      const entries = pyodide.FS.readdir(ensureWorkspacePath(path)).filter((name) => name !== "." && name !== "..");
+      return { entries };
+    } catch (error) { return asError(error); }
+  }
+
+  async function delete_file(path) {
+    try {
+      if (!pyodide) return { error: "Sandbox is not booted" };
+      pyodide.FS.unlink(ensureWorkspacePath(path));
+      await persistWorkspace();
+      return { ok: true };
+    } catch (error) { return asError(error); }
+  }
+
+  async function download(path) {
+    try {
+      if (!pyodide) return { error: "Sandbox is not booted" };
+      if (typeof document === "undefined" || typeof URL === "undefined") throw new Error("Browser download is unavailable");
+      const filePath = ensureWorkspacePath(path);
+      const data = pyodide.FS.readFile(filePath);
+      const blob = new Blob([data]);
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = filePath.split("/").pop() || "download";
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      return { ok: true };
+    } catch (error) { return asError(error); }
+  }
+
+  async function install_package(name) {
+    try {
+      if (!pyodide) return { error: "Sandbox is not booted" };
+      const packageName = String(name || "").trim();
+      if (!packageName) return { error: "Package name is required" };
+      if (!micropipReady) {
+        await pyodide.loadPackage("micropip");
+        micropipReady = true;
+      }
+      const micropip = pyodide.pyimport("micropip");
+      try {
+        await micropip.install(packageName);
+      } catch (error) {
+        const reason = error && error.message ? error.message : String(error);
+        return { error: /native|c extension|platform|wheel|wasm/i.test(reason)
+          ? packageName + " is not available in Pyodide (native-C extensions are unsupported): " + reason
+          : reason };
+      } finally {
+        if (micropip && typeof micropip.destroy === "function") micropip.destroy();
+      }
+      let version = "installed";
+      try {
+        const versionProxy = pyodide.runPython("import importlib.metadata as _m; _m.version(" + JSON.stringify(packageName.replace(/[-_.]+/g, "-")) + ")");
+        version = typeof versionProxy === "string" ? versionProxy : String(versionProxy);
+        if (versionProxy && typeof versionProxy.destroy === "function") versionProxy.destroy();
+      } catch (_) { /* some import names differ from distribution names */ }
+      return { ok: true, version };
+    } catch (error) { return asError(error); }
+  }
+
+  async function list_packages() {
+    try {
+      if (!pyodide) return { error: "Sandbox is not booted" };
+      const loaded = pyodide.loadedPackages || {};
+      return { installed: loaded instanceof Map ? Array.from(loaded.keys()) : Object.keys(loaded) };
+    } catch (error) { return asError(error); }
+  }
+
+  const api = { bootSandbox, run_python, write_file, read_file, list_dir, delete_file, download, install_package, list_packages };
+  api.aiSystem = {
+    runPython: run_python, readFile: read_file, writeFile: write_file,
+    listDir: list_dir, deleteFile: delete_file, download, installPackage: install_package, listPackages: list_packages
+  };
+  api.constants = { CDN_BASE, SCRIPT_URL, BOOT_TIMEOUT_MS, RUN_TIMEOUT_MS, PRELOAD };
+  return api;
+});
