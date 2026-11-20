@@ -25,12 +25,22 @@
   });
   function createEnsureAiComputer(options = {}) {
     const target = options.target || (typeof window !== "undefined" ? window : globalThis);
-    const timeoutMs = options.timeoutMs == null ? 120000 : options.timeoutMs;
+    const timeoutMs = options.timeoutMs == null ? 240000 : options.timeoutMs;
     const setTimer = options.setTimer || setTimeout;
     const clearTimer = options.clearTimer || clearTimeout;
     let bootPromise = null;
     return function ensureAiComputer() {
       if (bootPromise) return bootPromise;
+      const reportProgress = (progress = {}) => {
+        const pct = Math.max(0, Math.min(100, Number(progress.pct) || 0));
+        const status = progress.stage === "packages" || progress.stage === "packages-done"
+          ? "loading-packages"
+          : progress.stage === "ready" ? "ready"
+          : progress.stage === "failed" ? "failed"
+          : "loading-runtime";
+        target.aiComputer = { ...(target.aiComputer || {}), status, progress: pct, message: String(progress.msg || "") };
+        if (typeof options.onProgress === "function") options.onProgress({ ...progress, pct, status });
+      };
       bootPromise = (async () => {
         const [sandboxMod = {}, schemaMod = {}] = await options.loadModules();
         const schema = sandboxMod.SANDBOX_TOOL_SCHEMA || schemaMod.SANDBOX_TOOL_SCHEMA ||
@@ -42,29 +52,37 @@
         let handle;
         try {
           handle = await Promise.race([
-            Promise.resolve().then(() => boot.call(sandboxMod)),
+            Promise.resolve().then(() => boot.call(sandboxMod, reportProgress)),
             new Promise((_, reject) => {
-              timer = setTimer(() => reject(new Error("boot timeout 120s")), timeoutMs);
+              timer = setTimer(() => reject(new Error("boot timeout " + Math.max(1, Math.ceil(timeoutMs / 1000)) + "s")), timeoutMs);
             })
           ]);
         } finally {
           if (timer !== undefined) clearTimer(timer);
         }
         if (!handle || handle.error) throw new Error(handle && handle.error || "Pyodide boot failed");
-        // sandbox.js already starts its background preload (micropip + openpyxl) during boot;
-        // do not launch a duplicate install concurrently with that preload.
-        target.aiComputer = { ...(target.aiComputer || {}), handle, ready: true, schema, error: "" };
+        target.aiComputer = { ...(target.aiComputer || {}), handle, ready: true, schema, error: "", status: "ready", progress: 100, message: "AI Computer ready" };
+        reportProgress({ stage: "ready", pct: 100, msg: "AI Computer ready" });
         return handle;
       })().catch((error) => {
         bootPromise = null;
         target.aiComputer = target.aiComputer || {};
         target.aiComputer.ready = false;
+        target.aiComputer.status = "failed";
         target.aiComputer.error = error && error.message ? error.message : String(error);
+        target.aiComputer.message = target.aiComputer.error;
+        if (typeof options.onProgress === "function") options.onProgress({ stage: "failed", pct: target.aiComputer.progress || 0, msg: target.aiComputer.error, status: "failed" });
         console.error("AI Computer boot failed:", error);
         throw error;
       });
       return bootPromise;
     };
+  }
+
+  function scheduleReadyBannerHide(element, setTimer = setTimeout) {
+    return setTimer(() => {
+      if (element && element.dataset && element.dataset.state === "ready") element.hidden = true;
+    }, 3000);
   }
 
   function isAppServiceWorkerRegistration(registration) {
@@ -149,6 +167,12 @@
     catch (error) { args = null; }
     try {
       if (!method) throw new Error("Unsupported AI Computer tool: " + name);
+      if (context.aiComputer && context.aiComputer.status !== "ready") {
+        const state = context.aiComputer;
+        if (state.status === "failed") throw new Error("AI Computer failed to start: " + (state.error || state.message || "unknown error") + ". Please retry.");
+        const progress = Number.isFinite(Number(state.progress)) ? Number(state.progress) : 0;
+        throw new Error("AI Computer is still starting (" + progress + "%). Please retry in a few seconds.");
+      }
       if (context.ensureComputer) {
         try { context.computer = await context.ensureComputer(); context.ready = true; }
         catch (error) { throw new Error("AI Computer not ready: " + (error && error.message ? error.message : String(error))); }
@@ -206,5 +230,5 @@
     const nextMessages = (conversation || []).concat([assistantTurn], tools.map(({ role, tool_call_id, content }) => ({ role, tool_call_id, content })));
     return { done: false, messages: nextMessages, assistantTurn, toolMessages: tools, failures, downloads, toolCalls: calls, iteration: guard.iterations };
   }
-  return { TOOL_METHODS, createEnsureAiComputer, isAppServiceWorkerRegistration, unregisterMatchingServiceWorkers, userExplicitlyRequestsCode, preprocessToolAssistantText, formatToolResultStatus, createToolLoopGuard, executeToolCall, handleToolResponse };
+  return { TOOL_METHODS, createEnsureAiComputer, scheduleReadyBannerHide, isAppServiceWorkerRegistration, unregisterMatchingServiceWorkers, userExplicitlyRequestsCode, preprocessToolAssistantText, formatToolResultStatus, createToolLoopGuard, executeToolCall, handleToolResponse };
 });

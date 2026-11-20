@@ -11,7 +11,7 @@
 
   const CDN_BASE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
   const SCRIPT_URL = CDN_BASE + "pyodide.js";
-  const BOOT_TIMEOUT_MS = 60000;
+  const BOOT_TIMEOUT_MS = 240000;
   const RUN_TIMEOUT_MS = 30000;
   const BUILTIN_PRELOAD = ["numpy", "pandas", "micropip", "Pillow"];
   const OPTIONAL_PRELOAD = ["openpyxl"];
@@ -120,13 +120,23 @@
     api.preloadPromise = preloadPromise;
   }
 
-  async function bootSandbox() {
-    if (pyodide) return { ok: true, pyodide, run_python, read_file, write_file, list_dir, delete_file, download, install_package, list_packages };
+  async function bootSandbox(onProgress) {
+    const report = (stage, pct, msg) => {
+      if (typeof onProgress === "function") {
+        try { onProgress({ stage, pct, msg }); } catch {}
+      }
+    };
+    if (pyodide) {
+      report("ready", 100, "AI Computer ready");
+      return { ok: true, pyodide, run_python, read_file, write_file, list_dir, delete_file, download, install_package, list_packages };
+    }
     if (bootPromise) return bootPromise;
     bootPromise = timeout((async () => {
+      report("runtime", 10, "Starting AI Computer…");
       const loadPyodide = await loadRuntimeScript();
       const runtime = await loadPyodide({ indexURL: CDN_BASE });
       pyodide = runtime;
+      report("runtime-loaded", 40, "Pyodide runtime loaded");
       root.pyodide = runtime;
       try {
         try { runtime.FS.mkdir("/workspace"); } catch (error) {
@@ -140,7 +150,11 @@
         persistenceAvailable = false;
         console.warn("[AI Computer] IndexedDB persistence unavailable; continuing without persistence:", error && error.message ? error.message : error);
       }
+      report("packages", 60, "Loading packages…");
       backgroundPreload(runtime);
+      await preloadPromise;
+      report("packages-done", 90, "Packages loaded");
+      report("ready", 100, "AI Computer ready");
       return { ok: true, pyodide: runtime, run_python, read_file, write_file, list_dir, delete_file, download, install_package, list_packages };
     })(), BOOT_TIMEOUT_MS, "Pyodide boot").catch((error) => {
       bootPromise = null;
@@ -151,8 +165,24 @@
   }
 
   async function run_python(code) {
+    let createdFiles = [];
     try {
-      if (!pyodide) return { error: "Sandbox is not booted" };
+      if (!pyodide) return { error: "Sandbox is not booted", createdFiles };
+      const listWorkspaceFiles = () => {
+        const files = [];
+        const walk = (directory) => {
+          for (const name of pyodide.FS.readdir(directory)) {
+            if (name === "." || name === "..") continue;
+            const absolutePath = directory.replace(/\/$/, "") + "/" + name;
+            const stat = pyodide.FS.stat(absolutePath);
+            if (pyodide.FS.isDir(stat.mode)) walk(absolutePath);
+            else files.push(absolutePath.slice("/workspace/".length));
+          }
+        };
+        walk("/workspace");
+        return files;
+      };
+      const filesBefore = new Set(listWorkspaceFiles());
       const source = JSON.stringify(String(code == null ? "" : code));
       const program = [
         "import os",
@@ -179,8 +209,10 @@
       const values = result && typeof result.toJs === "function" ? result.toJs() : result;
       if (result && typeof result.destroy === "function") result.destroy();
       const [stdout, stderr, error] = Array.from(values || []);
-      return { stdout: stdout || "", stderr: stderr || "", ...(error ? { error } : {}) };
-    } catch (error) { return asError(error); }
+      const filesAfter = listWorkspaceFiles();
+      createdFiles = filesAfter.filter((file) => !filesBefore.has(file));
+      return { stdout: stdout || "", stderr: stderr || "", createdFiles, ...(error ? { error } : {}) };
+    } catch (error) { return { ...asError(error), createdFiles }; }
   }
 
   async function write_file(path, content) {

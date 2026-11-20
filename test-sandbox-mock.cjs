@@ -31,6 +31,8 @@ function mockFs(options = {}) {
       }
       return [...names];
     },
+    stat(path) { if (dirs.has(path)) return { mode: 0x4000 }; if (files.has(path)) return { mode: 0x8000 }; throw new Error('ENOENT: ' + path); },
+    isDir(mode) { return (mode & 0x4000) === 0x4000; },
     unlink(path) { if (!files.delete(path)) throw new Error('ENOENT: ' + path); }
   };
   return { fs, files, syncCalls };
@@ -43,6 +45,7 @@ function createRuntime(options = {}) {
     loadPackage: async (names) => { if (options.preloadError) throw options.preloadError; runtime.preloaded = (runtime.preloaded || []).concat(Array.isArray(names) ? names : [names]); },
     runPythonAsync: async (program) => {
       let stdout = '', stderr = '', error = null;
+      if (program.includes('CREATE_A_CSV')) fs.writeFile('/workspace/a.csv', 'a,b\\n1,2');
       if (program.includes("print('hello')")) stdout = 'hello\n';
       else if (program.includes('numpy.__version__')) stdout = '2.1.0\n';
       else if (program.includes("DataFrame({'a':[1,2,3]})")) stdout = '6\n';
@@ -99,6 +102,8 @@ async function makeDownloadHarness() {
       }
       return [...names];
     },
+    stat(path) { if (dirs.has(path)) return { mode: 0x4000 }; if (files.has(path)) return { mode: 0x8000 }; throw new Error('ENOENT: ' + path); },
+    isDir(mode) { return (mode & 0x4000) === 0x4000; },
     unlink(path) { if (!files.delete(path)) throw new Error('ENOENT: ' + path); }
   };
   const runtime = {
@@ -107,8 +112,9 @@ async function makeDownloadHarness() {
     pyimport: () => ({ install: async () => {}, destroy() {} }),
     runPython: () => '1.0.0',
     runPythonAsync: async (program) => {
-      if (program.includes("open('x.csv'")) {
-        const target = program.includes("os.chdir('/workspace')") ? '/workspace/x.csv' : '/home/pyodide/x.csv';
+      const generatedName = (program.match(/open\('(x|a)\.csv'/) || [])[1];
+      if (generatedName) {
+        const target = program.includes("os.chdir('/workspace')") ? '/workspace/' + generatedName + '.csv' : '/home/pyodide/' + generatedName + '.csv';
         files.set(target, Buffer.from('a,b'));
       }
       return { toJs: () => ['', '', null], destroy() {} };
@@ -166,12 +172,14 @@ async function makeDownloadHarness() {
     assert.equal(config.indexURL, 'https://cdn.jsdelivr.net/pyodide/v314.0.8/full/');
     return mock.runtime;
   };
-  const boot = await sandbox.bootSandbox();
+  const bootEvents = [];
+  const boot = await sandbox.bootSandbox((event) => bootEvents.push(event));
   assert.equal(boot.ok, true);
-  await test('boot success returns Pyodide handle and restores IDBFS', async () => {
+  await test('boot success returns Pyodide handle and restores IDBFS with all five progress stages', async () => {
     assert.equal(boot.pyodide, mock.runtime);
     assert.equal(global.pyodide, mock.runtime);
     assert.deepEqual(mock.syncCalls, [true]);
+    assert.deepEqual(bootEvents.map((event) => event.pct), [10, 40, 60, 90, 100]);
   });
   await sandbox.preloadPromise;
   await test('preload uses built-ins only and installs openpyxl separately', async () => {
@@ -200,7 +208,7 @@ async function makeDownloadHarness() {
     assert.deepEqual(mock.syncCalls, [true, false, false, false]);
   });
   await test('run_python captures stdout', async () => {
-    assert.deepEqual(await sandbox.run_python("print('hello')"), { stdout: 'hello\n', stderr: '' });
+    assert.deepEqual(await sandbox.run_python("print('hello')"), { stdout: 'hello\n', stderr: '', createdFiles: [] });
   });
   await test('run_python returns captured Python exception as error and stderr', async () => {
     const result = await sandbox.run_python('raise ValueError("boom")');
@@ -323,7 +331,7 @@ async function makeDownloadHarness() {
     const html = fs.readFileSync(require.resolve('./index.html'), 'utf8');
     assert.equal(html.includes(['coi', '-serviceworker.js'].join('')), false);
     assert.match(app, /async function cleanupAppServiceWorkers\(\)[\s\S]*?getRegistrations\(\)[\s\S]*?registration\.unregister\(\)/);
-    assert.match(app, /await cleanupAppServiceWorkers\(\)/);
+    assert.match(app, /void cleanupAppServiceWorkers\(\)/);
     assert.equal(app.includes('.register("./sw.js")'), false);
     assert.equal(app.includes('reg.update()'), false);
     assert.equal(app.includes(['controller', 'change'].join('')), false);
@@ -406,7 +414,7 @@ async function makeDownloadHarness() {
       target, timeoutMs: 10,
       loadModules: async () => [{ bootSandbox: () => new Promise(() => {}) }, {}]
     });
-    await assert.rejects(ensure(), /boot timeout 120s/);
+    await assert.rejects(ensure(), /boot timeout 1s/);
     assert.equal(target.aiComputer.ready, false);
     assert.match(target.aiComputer.error, /timeout/);
   });
@@ -736,6 +744,103 @@ async function makeDownloadHarness() {
     assert.equal(app.includes('lastUnloadAt'), false);
     assert.equal(app.includes('Auto-reload detected'), false);
     assert.equal(app.match(/location\.reload\(\)/g).length, 1);
+  });
+  await test('download + boot banner: schema requires immediate downloads for requested files', async () => {
+    const run = schemas.find((item) => item.function.name === 'run_python').function.description;
+    const download = schemas.find((item) => item.function.name === 'download').function.description;
+    assert.match(run, /Files created by Python are NOT downloaded automatically[\s\S]*MUST call download\(\)/);
+    assert.match(download, /Call this for every file the user wants saved[\s\S]*Use immediately after creating the file[\s\S]*📥 Downloaded X/);
+    const app = fs.readFileSync(require.resolve('./app.js'), 'utf8');
+    assert.match(app, /## File Creation Rule[\s\S]*IMMEDIATELY call download\(\)[\s\S]*Downloaded <filename> \(<size> bytes\)/);
+    const fileIntent = app.match(/const wantsWorkspaceFile = ([\s\S]*?);\n    const wantsPdfOutput/);
+    assert.ok(fileIntent);
+    const wantsWorkspaceFile = new Function('requestText', 'return (' + fileIntent[1] + ');');
+    assert.equal(wantsWorkspaceFile('create a CSV file'), true);
+    assert.equal(wantsWorkspaceFile('hello'), false);
+    assert.match(app, /wantsWorkspaceFile && !wantsPdfOutput && !wantsPptxOutput && !wantsWordOutput/);
+  });
+  await test('download + boot banner: run_python returns names of newly created workspace files', async () => {
+    const result = await sandbox.run_python('# CREATE_A_CSV');
+    assert.deepEqual(result.createdFiles, ['a.csv']);
+    assert.equal(result.stdout != null && result.stderr != null, true);
+  });
+  await test('download + boot banner: file creation alone does not trigger a download', async () => {
+    const harness = await makeDownloadHarness();
+    try {
+      const result = await aiTools.executeToolCall({ id: 'create-a', function: { name: 'run_python', arguments: JSON.stringify({ code: "open('a.csv','w').write('a,b')" }) } }, { ready: true, computer: harness.sandbox });
+      assert.deepEqual(result.result.createdFiles, ['a.csv']);
+      assert.deepEqual(harness.mock.clicked, []);
+    } finally { harness.restore(); }
+  });
+  await test('download + boot banner: LLM download tool saves the created file and confirms it', async () => {
+    const harness = await makeDownloadHarness();
+    try {
+      const run = await harness.sandbox.run_python("open('a.csv','w').write('a,b')");
+      assert.deepEqual(run.createdFiles, ['a.csv']);
+      const confirmations = [];
+      const turn = await aiTools.handleToolResponse({ tool_calls: [{ id: 'save-a', function: { name: 'download', arguments: '{"path":"/workspace/a.csv"}' } }] }, [], {
+        ready: true, computer: harness.sandbox,
+        onDownload: (filename, result) => confirmations.push('📥 Downloaded ' + filename + ' (' + result.size + ' bytes)')
+      });
+      assert.equal(harness.mock.clicked.length, 1);
+      assert.deepEqual(turn.downloads.map((item) => item.filename), ['a.csv']);
+      assert.deepEqual(confirmations, ['📥 Downloaded a.csv (3 bytes)']);
+      assert.deepEqual(turn.toolMessages[0].result.createdFiles, undefined);
+      assert.equal(turn.toolMessages[0].result.ok, true);
+    } finally { harness.restore(); }
+  });
+  await test('download + boot banner: five boot progress events update state through ready', async () => {
+    const target = { aiComputer: { status: 'idle', progress: 0, ready: false } };
+    const onProgress = [];
+    const ensure = aiTools.createEnsureAiComputer({
+      target, onProgress: (event) => onProgress.push({ status: target.aiComputer.status, progress: target.aiComputer.progress }),
+      loadModules: async () => [{ bootSandbox: async (report) => {
+        report({ stage: 'runtime', pct: 10, msg: 'Starting AI Computer…' });
+        report({ stage: 'runtime-loaded', pct: 40, msg: 'Pyodide runtime loaded' });
+        report({ stage: 'packages', pct: 60, msg: 'Loading packages…' });
+        report({ stage: 'packages-done', pct: 90, msg: 'Packages loaded' });
+        return { ok: true, run_python() {} };
+      } }, { SANDBOX_TOOL_SCHEMA: schemas }]
+    });
+    await ensure();
+    assert.deepEqual(onProgress.map((event) => event.progress), [10, 40, 60, 90, 100]);
+    assert.deepEqual(onProgress.map((event) => event.status), ['loading-runtime', 'loading-runtime', 'loading-packages', 'loading-packages', 'ready']);
+  });
+  await test('download + boot banner: tool call during boot returns explicit in-band retry error', async () => {
+    const call = { id: 'booting', function: { name: 'run_python', arguments: '{"code":"print(1)"}' } };
+    const result = await aiTools.executeToolCall(call, { aiComputer: { status: 'loading-runtime', progress: 40 }, ready: false, computer: null });
+    assert.deepEqual(JSON.parse(result.content), { error: 'AI Computer is still starting (40%). Please retry in a few seconds.' });
+  });
+  await test('download + boot banner: failure is persistent and ordinary chat remains enabled', async () => {
+    const target = { aiComputer: { status: 'idle', progress: 10 } };
+    const ensure = aiTools.createEnsureAiComputer({ target, loadModules: async () => [{ bootSandbox: async () => ({ error: 'CDN unavailable' }) }, {}] });
+    await assert.rejects(ensure(), /CDN unavailable/);
+    assert.equal(target.aiComputer.status, 'failed');
+    const app = fs.readFileSync(require.resolve('./app.js'), 'utf8');
+    const html = fs.readFileSync(require.resolve('./index.html'), 'utf8');
+    const css = fs.readFileSync(require.resolve('./style.css'), 'utf8');
+    assert.match(app, /🔴 AI Computer failed:/);
+    assert.match(app, /retry\.textContent = "Retry"/);
+    assert.match(html, /<textarea id="input"[^>]*aria-label="Message"/);
+    assert.match(css, /\.ai-boot-banner\[data-state="failed"\][^{]*\{[^}]*pointer-events:auto/);
+  });
+  await test('download + boot banner: ready banner auto-hides after exactly three seconds', async () => {
+    let delay = 0;
+    let callback;
+    const banner = { hidden: false, dataset: { state: 'ready' } };
+    aiTools.scheduleReadyBannerHide(banner, (fn, ms) => { callback = fn; delay = ms; return 123; });
+    assert.equal(delay, 3000);
+    callback();
+    assert.equal(banner.hidden, true);
+  });
+  await test('download + boot banner: input stays enabled while runtime and packages load', async () => {
+    const app = fs.readFileSync(require.resolve('./app.js'), 'utf8');
+    const html = fs.readFileSync(require.resolve('./index.html'), 'utf8');
+    assert.match(html, /<textarea id="input" rows="1" placeholder="Message OpenChat" aria-label="Message"><\/textarea>/);
+    assert.doesNotMatch(app, /(?:loading-runtime|loading-packages)[\s\S]{0,180}(?:input\.disabled|#input[^\n]*disabled)/);
+    assert.match(app, /status === "loading-packages"[\s\S]*Loading packages/);
+    assert.match(app, /sessionStorage\.setItem\("aiBootedThisSession", "1"\)/);
+    assert.match(app, /ensureAiComputer\(\)\.catch\(\(\) => \{\}\)/);
   });
   console.log(`${tests}/${tests + (process.exitCode ? 1 : 0)} mock tests passed`);
   delete global.document;
