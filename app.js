@@ -9947,20 +9947,14 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       navigator.serviceWorker
         .register("./sw.js")
         .then((reg) => {
-          // a new build is waiting -> activate it and reload once so the user
-          // never keeps running a stale copy of the app
+          // Activate updates in the background. Do not reload the open chat:
+          // it may contain an in-progress response or unsaved composer text.
           reg.addEventListener("updatefound", () => {
             const sw = reg.installing;
             if (!sw) return;
             sw.addEventListener("statechange", () => {
               if (sw.state === "installed" && navigator.serviceWorker.controller) {
                 sw.postMessage({ type: "SKIP_WAITING" });
-                let reloaded = false;
-                navigator.serviceWorker.addEventListener("controllerchange", () => {
-                  if (reloaded) return;
-                  reloaded = true;
-                  location.reload();
-                });
               }
             });
           });

@@ -228,6 +228,15 @@ function createRuntime(options = {}) {
     assert.equal(global.SANDBOX_TOOL_SCHEMA, schemas);
     assert.equal(global.SANDBOX_TOOL_SCHEMA.length, 7);
   });
+  await test('chat shell avoids reload loops from competing service workers', async () => {
+    const app = fs.readFileSync(require.resolve('./app.js'), 'utf8');
+    const html = fs.readFileSync(require.resolve('./index.html'), 'utf8');
+    const registration = app.slice(app.indexOf('.register("./sw.js")'), app.indexOf('setInterval(() => reg.update()', app.indexOf('.register("./sw.js")')));
+    assert.equal(html.includes('coi-serviceworker.js'), false);
+    assert.match(registration, /SKIP_WAITING/);
+    assert.equal(registration.includes('controllerchange'), false);
+    assert.equal(registration.includes('location.reload()'), false);
+  });
   await test('chat sends tool schemas with tool_choice auto and handles streamed client tool calls', async () => {
     const app = fs.readFileSync(require.resolve('./app.js'), 'utf8');
     const server = fs.readFileSync(require.resolve('./server.js'), 'utf8');
