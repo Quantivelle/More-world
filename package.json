@@ -22,5 +22,8 @@
     "pdf-lib": "^1.17.1",
     "pdfkit": "^0.20.2",
     "playwright": "^1.65.1"
+  },
+  "dependencies": {
+    "v86": "^0.5.473"
   }
 }
