@@ -23,6 +23,68 @@
     download: "📥 preparing download…",
     install_package: "📦 installing package…"
   });
+  function createEnsureAiComputer(options = {}) {
+    const target = options.target || (typeof window !== "undefined" ? window : globalThis);
+    const timeoutMs = options.timeoutMs == null ? 120000 : options.timeoutMs;
+    const setTimer = options.setTimer || setTimeout;
+    const clearTimer = options.clearTimer || clearTimeout;
+    let bootPromise = null;
+    return function ensureAiComputer() {
+      if (bootPromise) return bootPromise;
+      bootPromise = (async () => {
+        const [sandboxMod = {}, schemaMod = {}] = await options.loadModules();
+        const schema = sandboxMod.SANDBOX_TOOL_SCHEMA || schemaMod.SANDBOX_TOOL_SCHEMA ||
+          target.SANDBOX_TOOL_SCHEMA || target.aiComputerToolSchema || [];
+        target.SANDBOX_TOOL_SCHEMA = schema;
+        const boot = sandboxMod.bootSandbox || (target.aiComputerSandbox && target.aiComputerSandbox.bootSandbox);
+        if (typeof boot !== "function") throw new Error("Pyodide bootSandbox is unavailable");
+        let timer;
+        let handle;
+        try {
+          handle = await Promise.race([
+            Promise.resolve().then(() => boot.call(sandboxMod)),
+            new Promise((_, reject) => {
+              timer = setTimer(() => reject(new Error("boot timeout 120s")), timeoutMs);
+            })
+          ]);
+        } finally {
+          if (timer !== undefined) clearTimer(timer);
+        }
+        if (!handle || handle.error) throw new Error(handle && handle.error || "Pyodide boot failed");
+        target.aiComputer = { ...(target.aiComputer || {}), handle, ready: true, schema, error: "" };
+        return handle;
+      })().catch((error) => {
+        bootPromise = null;
+        target.aiComputer = target.aiComputer || {};
+        target.aiComputer.ready = false;
+        target.aiComputer.error = error && error.message ? error.message : String(error);
+        console.error("AI Computer boot failed:", error);
+        throw error;
+      });
+      return bootPromise;
+    };
+  }
+
+  function isAppServiceWorkerRegistration(registration) {
+    return [registration && registration.active, registration && registration.installing, registration && registration.waiting]
+      .filter(Boolean)
+      .some((worker) => {
+        try {
+          const path = new URL(worker.scriptURL).pathname;
+          return path.endsWith("sw.js") || path.endsWith(["coi", "-serviceworker.js"].join(""));
+        } catch { return false; }
+      });
+  }
+
+  async function unregisterMatchingServiceWorkers(registrations, predicate) {
+    const matches = (registrations || []).filter((registration) => {
+      try { return predicate(registration); } catch { return false; }
+    });
+    return Promise.all(matches.map((registration) => Promise.resolve()
+      .then(() => registration.unregister())
+      .catch(() => false)));
+  }
+
   function createToolLoopGuard(maxIterations = 8) {
     let iterations = 0;
     return {
@@ -44,7 +106,11 @@
     catch (error) { args = null; }
     try {
       if (!method) throw new Error("Unsupported AI Computer tool: " + name);
-      if (!context.ready || !context.computer) throw new Error("AI Computer still starting, please retry in a few seconds");
+      if (context.ensureComputer) {
+        try { context.computer = await context.ensureComputer(); context.ready = true; }
+        catch (error) { throw new Error("AI Computer not ready: " + (error && error.message ? error.message : String(error))); }
+      }
+      if (!context.ready || !context.computer) throw new Error("AI Computer not ready");
       if (!args || typeof args !== "object" || Array.isArray(args)) throw new Error("Tool arguments must be a JSON object");
       if (context.onStatus) context.onStatus(LABELS[name] || "🖥️ using AI Computer…", name);
       const result = await context.computer[method](...(
@@ -97,5 +163,5 @@
     const nextMessages = (conversation || []).concat([assistantTurn], tools.map(({ role, tool_call_id, content }) => ({ role, tool_call_id, content })));
     return { done: false, messages: nextMessages, assistantTurn, toolMessages: tools, failures, downloads, toolCalls: calls, iteration: guard.iterations };
   }
-  return { TOOL_METHODS, createToolLoopGuard, executeToolCall, handleToolResponse };
+  return { TOOL_METHODS, createEnsureAiComputer, isAppServiceWorkerRegistration, unregisterMatchingServiceWorkers, createToolLoopGuard, executeToolCall, handleToolResponse };
 });
