@@ -51,18 +51,19 @@
 <div id="banner">
   <div id="word">TESTING…</div>
   <div id="sub">Probing assets, then booting the v86 sandbox and running 5 checks (up to 4 minutes).</div>
-  <div id="report-line">Paste this to founder: COLOR=grey WORD=TESTING CHECKS=0/5 BOOT=no ASSETS=kernel⏳,esm⏳,wasm⏳,bios⏳,vgabios⏳</div>
+  <div id="report-line">Paste this to founder: COLOR=grey WORD=TESTING CHECKS=0/5 BOOT=no ASSETS=kernel⏳,initrd⏳,esm⏳,wasm⏳,bios⏳,vgabios⏳</div>
   <button id="copy-btn" type="button">📋 Copy report</button>
 </div>
 <div id="assets">
-  <div class="asset wait" id="asset-kernel">⏳ kernel (https://i.copy.sh/buildroot-bzimage68.bin) — probing…</div>
+  <div class="asset wait" id="asset-kernel">⏳ kernel (./assets/buildroot-bzimage.bin) — probing…</div>
+  <div class="asset wait" id="asset-initrd">⏳ initrd/rootfs (./assets/rootfs.bin) — probing…</div>
   <div class="asset wait" id="asset-esm">⏳ v86 ESM (self-hosted ./assets/libv86.mjs) — probing…</div>
   <div class="asset wait" id="asset-wasm">⏳ v86 WASM (self-hosted ./assets/v86.wasm) — probing…</div>
   <div class="asset wait" id="asset-bios">⏳ seabios.bin (self-hosted ./assets/bios/seabios.bin) — probing…</div>
   <div class="asset wait" id="asset-vgabios">⏳ vgabios.bin (self-hosted ./assets/bios/vgabios.bin) — probing…</div>
 </div>
 <h1>OpenChat — Sandbox Final Check</h1>
-<p class="note">Emulator/WASM/BIOS are loaded from this repo (assets/). Only the guest kernel still comes from i.copy.sh — its probe line above tells you instantly if it is the problem. No COOP/COEP/ServiceWorker involved.</p>
+<p class="note">Emulator, WASM, BIOS, guest kernel and initrd are all loaded from this repo (assets/) — there is no external dependency. No COOP/COEP/ServiceWorker involved.</p>
 <details open>
   <summary>VM serial output (live)</summary>
   <pre id="vmlog"></pre>
@@ -85,11 +86,17 @@
   var t0 = Date.now();
   var settled = false;
   var serialTail = "";
-  var assetState = { kernel: "⏳", esm: "⏳", wasm: "⏳", bios: "⏳", vgabios: "⏳" };
+  var assetState = { kernel: "⏳", initrd: "⏳", esm: "⏳", wasm: "⏳", bios: "⏳", vgabios: "⏳" };
+  var ASSET_COUNT = 6;
+  var assetsPending = ASSET_COUNT, anyAssetFailed = false;
+  var assetFailures = [];
+  var preflightResolve;
+  var preflightPromise = new Promise(function (resolve) { preflightResolve = resolve; });
 
   function stamp() { return ((Date.now() - t0) / 1000).toFixed(1) + "s"; }
   function assetsReport() {
-    return "ASSETS=kernel" + assetState.kernel + ",esm" + assetState.esm + ",wasm" + assetState.wasm +
+    return "ASSETS=kernel" + assetState.kernel + ",initrd" + assetState.initrd +
+           ",esm" + assetState.esm + ",wasm" + assetState.wasm +
            ",bios" + assetState.bios + ",vgabios" + assetState.vgabios;
   }
   function sanitizeTail(s) {
@@ -104,7 +111,22 @@
       el.textContent = (ok ? "✔ " : "✘ ") + text;
       el.className = "asset " + (ok ? "ok" : "fail");
     }
+    assetsPending -= 1;
+    if (!ok) { anyAssetFailed = true; assetFailures.push(id); }
     refreshReportLine();
+    if (assetsPending === 0) onPreflightDone();
+  }
+  /* K4: as soon as the pre-flight verdict is known, stop on any failure —
+     red banner, no boot, no waiting for the watchdog. */
+  function onPreflightDone() {
+    if (anyAssetFailed) {
+      if (window.__sb && window.__sb.log) window.__sb.log("pre-flight: asset(s) failed — " + assetFailures.join(", ") + " — not booting");
+      window.__sb.finish("FAIL", 0, 5, false, ["assets: " + assetFailures.join(", ")]);
+      preflightResolve(false);
+    } else {
+      if (window.__sb && window.__sb.log) window.__sb.log("pre-flight: all " + ASSET_COUNT + " assets OK — proceeding to boot");
+      preflightResolve(true);
+    }
   }
   function refreshReportLine() {
     if (!reportEl || settled) return;
@@ -122,31 +144,12 @@
       setAsset(id, false, label + " — FAIL: " + ((e && e.message) || e));
     });
   }
+  probeHead("kernel", "./assets/buildroot-bzimage.bin", "kernel (./assets/buildroot-bzimage.bin)");
+  probeHead("initrd", "./assets/rootfs.bin", "initrd/rootfs (./assets/rootfs.bin)");
   probeHead("esm", "./assets/libv86.mjs", "v86 ESM (self-hosted)");
   probeHead("wasm", "./assets/v86.wasm", "v86 WASM (self-hosted)");
   probeHead("bios", "./assets/bios/seabios.bin", "seabios.bin (self-hosted)");
   probeHead("vgabios", "./assets/bios/vgabios.bin", "vgabios.bin (self-hosted)");
-  (function probeKernel() {
-    var url = "https://i.copy.sh/buildroot-bzimage68.bin";
-    var done = false;
-    var ctl = typeof AbortController !== "undefined" ? new AbortController() : null;
-    var timer = setTimeout(function () {
-      if (done) return; done = true;
-      try { if (ctl) ctl.abort(); } catch (e) {}
-      setAsset("kernel", false, "kernel (i.copy.sh, ~10MB) — FAIL: timeout after 20s");
-    }, 20000);
-    fetch(url, { signal: ctl ? ctl.signal : undefined }).then(function (res) {
-      if (done) return; done = true; clearTimeout(timer);
-      var len = res.headers.get("content-length");
-      var cancelled = res.body && res.body.cancel ? res.body.cancel() : Promise.resolve();
-      Promise.resolve(cancelled).finally(function () {
-        setAsset("kernel", res.ok, "kernel (i.copy.sh) — HTTP " + res.status + (len ? " (" + (Number(len) / 1048576).toFixed(1) + "MB)" : "") + " — " + (res.ok ? "reachable" : "HTTP_ERROR"));
-      });
-    }).catch(function (e) {
-      if (done) return; done = true; clearTimeout(timer);
-      setAsset("kernel", false, "kernel (i.copy.sh) — FAIL: " + ((e && e.name) || (e && e.message) || e));
-    });
-  })();
 
   /* ---------- logs / VM serial tap ---------- */
   window.__sb = {
@@ -168,6 +171,7 @@
       };
     })(),
     serialTail: function () { return serialTail; },
+    waitPreflight: function () { return preflightPromise; },
     setBanner: function (hex, word, sub, report) {
       if (settled && report == null) return;
       if (banner) banner.style.background = hex;
@@ -176,6 +180,7 @@
       if (reportEl && report != null) reportEl.textContent = "Paste this to founder: " + report;
     },
     finish: function (kind, checksPassed, checksTotal, bootOk, failedNames) {
+      if (settled) return; /* pre-flight FAIL already settled the page */
       settled = true;
       try { clearTimeout(window.__watchdog); } catch (e) {}
       var hex, word, sub, colorName, wordName;
@@ -247,6 +252,8 @@ const log = (l) => window.__sb.log(l);
 
 const checks = [
   { name: "boot", fn: async () => {
+      const ok = await window.__sb.waitPreflight();
+      if (!ok) throw new Error("asset pre-flight failed — VM not booted (see red banner)");
       const h = await bootSandbox({ onSerialText: (chunk) => window.__sb.appendSerial(chunk) });
       if (h && h.error) throw new Error(h.error);
       window.__bootSeconds = ((h.bootTimeMs || 0) / 1000).toFixed(1);

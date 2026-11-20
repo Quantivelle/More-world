@@ -57,15 +57,22 @@ const assert = require("node:assert/strict");
       if ((m = /^mkdir -p '(.+)'$/.exec(line))) { this.dirs.add(m[1]); this.lastExit = 0; return; }
       if (line === "uname -a") { this._feed("Linux buildroot 6.8.0 #1 SMP i686 GNU/Linux\n"); this.lastExit = 0; return; }
       if (line === ": > '/workspace/empty.txt'") { this.files.set("/workspace/empty.txt", ""); this.lastExit = 0; return; }
-      if ((m = /^echo ([A-Za-z0-9+/=]*) \| base64 -d (>|>>) '(.+)'$/.exec(line))) {
-        const buf = Buffer.from(m[1], "base64");
+      if ((m = /^printf '%b' '((?:\\[0-7]{3})*)' (>|>>) '(.+)'$/.exec(line))) {
+        const octs = m[1].match(/\\[0-7]{3}/g) || [];
+        const buf = Buffer.from(octs.map((o) => parseInt(o.slice(1), 8)));
         const prev = m[2] === ">>" ? (this.files.get(m[3]) || "") : "";
         this.files.set(m[3], prev + buf.toString("binary"));
         this.lastExit = 0; return;
       }
-      if ((m = /^base64 '(.+)'$/.exec(line))) {
-        if (this.files.has(m[1])) { this._feed(Buffer.from(this.files.get(m[1]), "binary").toString("base64") + "\n"); this.lastExit = 0; }
-        else { this._feed(m[1] + ": not found\n"); this.lastExit = 1; }
+      if ((m = /^od -An -v -tx1 '(.+)'$/.exec(line))) {
+        if (this.files.has(m[1])) {
+          const buf = Buffer.from(this.files.get(m[1]), "binary");
+          let out = "";
+          for (let i = 0; i < buf.length; i += 16) {
+            out += Array.from(buf.slice(i, i + 16)).map((b) => b.toString(16).padStart(2, "0")).join(" ") + "\n";
+          }
+          this._feed(out + "\n"); this.lastExit = 0;
+        } else { this._feed("od: " + m[1] + ": No such file or directory\n"); this.lastExit = 1; }
         return;
       }
       if ((m = /^ls -la '(.+)'$/.exec(line))) {
