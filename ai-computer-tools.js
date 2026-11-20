@@ -51,6 +51,8 @@
           if (timer !== undefined) clearTimer(timer);
         }
         if (!handle || handle.error) throw new Error(handle && handle.error || "Pyodide boot failed");
+        // sandbox.js already starts its background preload (micropip + openpyxl) during boot;
+        // do not launch a duplicate install concurrently with that preload.
         target.aiComputer = { ...(target.aiComputer || {}), handle, ready: true, schema, error: "" };
         return handle;
       })().catch((error) => {
@@ -125,8 +127,8 @@
       }
       if (name === "download") {
         const path = String(args.path || "");
-        const filename = path.split(/[\\/]/).pop() || "file";
-        if (context.onDownload) context.onDownload(filename);
+        const filename = result.filename || path.split(/[\\/]/).pop() || "file";
+        if (context.onDownload) context.onDownload(filename, result);
       }
       return { role: "tool", tool_call_id: id, content: asToolContent(result), result, name };
     } catch (error) {
@@ -151,9 +153,9 @@
         failures.push({ name, error: reason });
         if (context.onFailure) context.onFailure(reason, name);
       },
-      onDownload(filename) {
-        downloads.push(filename);
-        if (context.onDownload) context.onDownload(filename);
+      onDownload(filename, result) {
+        downloads.push({ filename, size: result && result.size, path: result && result.path });
+        if (context.onDownload) context.onDownload(filename, result);
       }
     };
     for (const call of calls) {
