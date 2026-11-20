@@ -59,6 +59,13 @@ function createRuntime(options = {}) {
   return { runtime, files, syncCalls };
 }
 
+function extractAppServiceWorkerCleanup(appSource, serviceWorker, reloadState = { count: 0 }) {
+  const match = appSource.match(/  async function cleanupAppServiceWorkers\(\) \{[\s\S]*?\n  \}/);
+  assert.ok(match, 'cleanup function exists in app.js');
+  const build = new Function('navigator', 'location', 'window', 'return (' + match[0].trim() + ');');
+  return build({ serviceWorker }, { protocol: 'https:' }, { location: { reload() { reloadState.count++; } } });
+}
+
 async function makeDownloadHarness() {
   const modulePath = require.resolve('./sandbox.js');
   delete require.cache[modulePath];
@@ -319,7 +326,7 @@ async function makeDownloadHarness() {
     assert.match(app, /await cleanupAppServiceWorkers\(\)/);
     assert.equal(app.includes('.register("./sw.js")'), false);
     assert.equal(app.includes('reg.update()'), false);
-    assert.equal(app.includes('controllerchange'), false);
+    assert.equal(app.includes(['controller', 'change'].join('')), false);
   });
   await test('chat sends tool schemas with tool_choice auto and handles streamed client tool calls', async () => {
     const app = fs.readFileSync(require.resolve('./app.js'), 'utf8');
@@ -426,7 +433,7 @@ async function makeDownloadHarness() {
     assert.equal(unregistered, 2);
     const app = fs.readFileSync(require.resolve('./app.js'), 'utf8');
     assert.ok(app.indexOf('await cleanupAppServiceWorkers();') < app.indexOf('async function init()'));
-    assert.match(app, /swPurged_v3/);
+    assert.equal(app.includes(['swPurged', '_v3'].join('')), false);
   });
   await test('download pipeline: absolute workspace CSV returns metadata, MIME, and triggers attached anchor', async () => {
     const h = await makeDownloadHarness();
@@ -587,6 +594,72 @@ async function makeDownloadHarness() {
     assert.deepEqual(JSON.parse(result.content), { ok: true, path: '/workspace/data.csv', filename: 'data.csv', size: 234 });
     const app = fs.readFileSync(require.resolve('./app.js'), 'utf8');
     assert.match(app, /📥 Downloaded " \+ filename \+ " \(" \+ Number\(result && result\.size/);
+  });
+  await test('service-worker regression: register spy stays untouched on simulated first and second loads', async () => {
+    const app = fs.readFileSync(require.resolve('./app.js'), 'utf8');
+    const html = fs.readFileSync(require.resolve('./index.html'), 'utf8');
+    let registerCalls = 0;
+    let getCalls = 0;
+    const serviceWorker = {
+      register() { registerCalls++; throw new Error('registration must never happen'); },
+      async getRegistrations() { getCalls++; return []; }
+    };
+    const cleanup = extractAppServiceWorkerCleanup(app, serviceWorker);
+    await cleanup(); // first load cleanup
+    await cleanup(); // second load cleanup
+    assert.equal(registerCalls, 0);
+    assert.equal(getCalls, 2);
+    assert.equal(app.includes('serviceWorker' + '.register'), false);
+    assert.equal(html.includes('serviceWorker' + '.register'), false);
+  });
+  await test('service-worker regression: origin cleanup executes every load with no session gate', async () => {
+    const app = fs.readFileSync(require.resolve('./app.js'), 'utf8');
+    let getCalls = 0;
+    let unregisterCalls = 0;
+    const regs = [{ unregister: async () => { unregisterCalls++; return true; } }, { unregister: async () => { unregisterCalls++; return true; } }];
+    const cleanup = extractAppServiceWorkerCleanup(app, { async getRegistrations() { getCalls++; return regs; } });
+    await cleanup();
+    await cleanup();
+    assert.equal(getCalls, 2);
+    assert.equal(unregisterCalls, 4);
+    assert.equal(app.includes(['swPurged', '_v3'].join('')), false);
+  });
+  await test('service-worker regression: controller-change event has no app reload listener', async () => {
+    const app = fs.readFileSync(require.resolve('./app.js'), 'utf8');
+    const listeners = new Map();
+    const state = { count: 0 };
+    const eventType = ['controller', 'change'].join('');
+    const serviceWorker = {
+      async getRegistrations() { return []; },
+      addEventListener(type, fn) { const bucket = listeners.get(type) || []; bucket.push(fn); listeners.set(type, bucket); },
+      dispatchEvent(event) { for (const fn of listeners.get(event.type) || []) fn(event); }
+    };
+    const cleanup = extractAppServiceWorkerCleanup(app, serviceWorker, state);
+    await cleanup();
+    serviceWorker.dispatchEvent({ type: eventType });
+    assert.equal(app.includes(eventType), false);
+    assert.equal(state.count, 0);
+    assert.equal((listeners.get(eventType) || []).length, 0);
+  });
+  await test('service-worker regression: event dispatched during init cleanup does not reload', async () => {
+    const app = fs.readFileSync(require.resolve('./app.js'), 'utf8');
+    const eventType = ['controller', 'change'].join('');
+    const state = { count: 0 };
+    let releaseRegistrations;
+    const listeners = [];
+    const serviceWorker = {
+      getRegistrations() { return new Promise((resolve) => { releaseRegistrations = () => resolve([]); }); },
+      addEventListener(type, fn) { if (type === eventType) listeners.push(fn); },
+      dispatchEvent(event) { for (const fn of listeners) fn(event); }
+    };
+    const cleanup = extractAppServiceWorkerCleanup(app, serviceWorker, state);
+    const initCleanup = cleanup();
+    serviceWorker.dispatchEvent({ type: eventType });
+    releaseRegistrations();
+    await initCleanup;
+    assert.equal(listeners.length, 0);
+    assert.equal(state.count, 0);
+    assert.equal(app.includes(eventType), false);
   });
   console.log(`${tests}/${tests + (process.exitCode ? 1 : 0)} mock tests passed`);
   delete global.document;

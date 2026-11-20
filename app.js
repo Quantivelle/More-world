@@ -9937,25 +9937,13 @@ Rules: only save personal, durable facts about the user — never secrets, crede
 
   async function cleanupAppServiceWorkers() {
     if (!("serviceWorker" in navigator) || location.protocol === "file:") return;
+    // No service worker is used by this online-only app. Unregister every residual
+    // origin registration on every load so even legacy workers cannot return later.
     try {
       const registrations = await navigator.serviceWorker.getRegistrations();
-      await window.AIComputerTools.unregisterMatchingServiceWorkers(registrations, (registration) =>
-        [registration.active, registration.installing, registration.waiting].filter(Boolean).some((worker) => {
-          try {
-            const path = new URL(worker.scriptURL).pathname;
-            return path.endsWith("sw.js") || path.endsWith("coi-serviceworker.js");
-          } catch { return false; }
-        })
-      );
-    } catch {}
-
-    // One-time origin-wide purge for stale registrations left by prior builds.
-    try {
-      if (!sessionStorage.getItem("swPurged_v3")) {
-        sessionStorage.setItem("swPurged_v3", "1");
-        const registrations = await navigator.serviceWorker.getRegistrations();
-        await Promise.all(registrations.map((registration) => registration.unregister().catch(() => {})));
-      }
+      await Promise.all(registrations.map((registration) =>
+        Promise.resolve().then(() => registration.unregister()).catch(() => false)
+      ));
     } catch {}
   }
 
