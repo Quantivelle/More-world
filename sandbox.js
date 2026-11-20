@@ -13,7 +13,8 @@
   const SCRIPT_URL = CDN_BASE + "pyodide.js";
   const BOOT_TIMEOUT_MS = 60000;
   const RUN_TIMEOUT_MS = 30000;
-  const PRELOAD = ["numpy", "pandas", "openpyxl", "Pillow", "micropip"];
+  const BUILTIN_PRELOAD = ["numpy", "pandas", "micropip", "Pillow"];
+  const OPTIONAL_PRELOAD = ["openpyxl"];
   let pyodide = null;
   let bootPromise = null;
   let persistenceAvailable = false;
@@ -69,24 +70,58 @@
   }
 
   function backgroundPreload(runtime) {
-    preloadPromise = Promise.resolve().then(() => runtime.loadPackage(PRELOAD)).then(() => {
-      micropipReady = true;
-      console.info("[AI Computer] Preloaded successfully:", PRELOAD.join(", "));
-      return { loaded: PRELOAD.slice(), failed: [] };
-    }).catch((error) => {
-      const loadedNames = Object.keys(runtime.loadedPackages || {});
-      const normalize = (name) => String(name).toLowerCase().replace(/[-_.]/g, "");
-      const loaded = PRELOAD.filter((name) => loadedNames.some((loadedName) => normalize(loadedName) === normalize(name)));
-      const failed = PRELOAD.filter((name) => !loaded.includes(name));
+    preloadPromise = Promise.resolve().then(async () => {
+      const loaded = [];
+      const failed = [];
+      try {
+        await runtime.loadPackage(BUILTIN_PRELOAD);
+        loaded.push(...BUILTIN_PRELOAD);
+        micropipReady = true;
+      } catch (batchError) {
+        console.warn("[AI Computer] Built-in package batch failed; retrying packages individually:", batchError && batchError.message ? batchError.message : batchError);
+        for (const pkg of BUILTIN_PRELOAD) {
+          try {
+            await runtime.loadPackage(pkg);
+            loaded.push(pkg);
+            if (pkg === "micropip") micropipReady = true;
+          } catch (error) {
+            failed.push(pkg);
+            console.warn("[AI Computer] built-in pkg failed:", pkg, error && error.message ? error.message : error);
+          }
+        }
+      }
+      if (micropipReady) {
+        let mp;
+        try {
+          mp = runtime.pyimport("micropip");
+          for (const pkg of OPTIONAL_PRELOAD) {
+            try {
+              await mp.install(pkg);
+              loaded.push(pkg);
+            } catch (error) {
+              failed.push(pkg);
+              console.warn("[AI Computer] optional pkg failed:", pkg, error && error.message ? error.message : error);
+            }
+          }
+        } catch (error) {
+          failed.push(...OPTIONAL_PRELOAD.filter((pkg) => !failed.includes(pkg)));
+          console.warn("[AI Computer] optional package installer failed:", error && error.message ? error.message : error);
+        } finally {
+          if (mp && typeof mp.destroy === "function") mp.destroy();
+        }
+      } else {
+        failed.push(...OPTIONAL_PRELOAD);
+        console.warn("[AI Computer] openpyxl skipped because micropip did not load.");
+      }
       console.info("[AI Computer] Preloaded successfully:", loaded.length ? loaded.join(", ") : "none");
-      console.warn("[AI Computer] Preload failed:", failed.length ? failed.join(", ") : "none", error && error.message ? error.message : error);
-      return { loaded, failed, error: error && error.message ? error.message : String(error) };
-    });
+      console.info("[AI Computer] Preload failed:", failed.length ? failed.join(", ") : "none");
+      return { loaded, failed };
+    }).catch((error) => ({ loaded: [], failed: [...BUILTIN_PRELOAD, ...OPTIONAL_PRELOAD], error: error && error.message ? error.message : String(error) }));
     api.preloadPromise = preloadPromise;
   }
 
   async function bootSandbox() {
-    if (pyodide) return { ok: true, pyodide };
+    if (pyodide) return { ok: true, pyodide, run_python, read_file, write_file, list_dir, delete_file, download, install_package, list_packages };
     if (bootPromise) return bootPromise;
     bootPromise = timeout((async () => {
       const loadPyodide = await loadRuntimeScript();
@@ -106,7 +141,7 @@
         console.warn("[AI Computer] IndexedDB persistence unavailable; continuing without persistence:", error && error.message ? error.message : error);
       }
       backgroundPreload(runtime);
-      return { ok: true, pyodide: runtime };
+      return { ok: true, pyodide: runtime, run_python, read_file, write_file, list_dir, delete_file, download, install_package, list_packages };
     })(), BOOT_TIMEOUT_MS, "Pyodide boot").catch((error) => {
       bootPromise = null;
       pyodide = null;
@@ -241,6 +276,6 @@
     runPython: run_python, readFile: read_file, writeFile: write_file,
     listDir: list_dir, deleteFile: delete_file, download, installPackage: install_package, listPackages: list_packages
   };
-  api.constants = { CDN_BASE, SCRIPT_URL, BOOT_TIMEOUT_MS, RUN_TIMEOUT_MS, PRELOAD };
+  api.constants = { CDN_BASE, SCRIPT_URL, BOOT_TIMEOUT_MS, RUN_TIMEOUT_MS, BUILTIN_PRELOAD, OPTIONAL_PRELOAD };
   return api;
 });

@@ -1,12 +1,17 @@
 /* OpenChat service worker.
    Network-first for the app shell so a new build is picked up immediately;
    cache is only a fallback for offline use. Bump CACHE when the shell changes. */
-const CACHE = "openchat-v46";
+const CACHE = "openchat-v47";
 const ASSETS = [
   "./",
   "./index.html",
   "./style.css",
   "./app.js",
+  "./sandbox.js",
+  "./toolSchema.js",
+  "./ai-computer-tools.js",
+  "./sanity_ai_system.html",
+  "./sanity_final.html",
   "./manifest.webmanifest",
   "./icon.svg",
   "./docx.js",
