@@ -18,9 +18,13 @@
    {error: string}.
    ============================================================ */
 
-export const V86_CDN = "https://cdn.jsdelivr.net/npm/v86@0.5.473+g315b2b0/build/libv86.mjs";
-const WASM_URL = "https://cdn.jsdelivr.net/npm/v86@0.5.473+g315b2b0/build/v86.wasm";
-const BIOS_BASE = "https://cdn.jsdelivr.net/gh/copy/v86@315b2b0b758703ef0e6cc7b4088d6068f83f3c20/bios";
+/* Self-hosted in the repo (assets/) — no runtime dependency on jsDelivr or i.copy.sh
+   for the emulator, WASM or BIOS. Vendored from v86@0.5.473+g315b2b0 (build/) and the
+   pinned copy/v86 commit 315b2b0 (bios/). */
+const CDN_BASE = "./assets";
+export const V86_CDN = CDN_BASE + "/libv86.mjs";
+const WASM_URL = CDN_BASE + "/v86.wasm";
+const BIOS_BASE = CDN_BASE + "/bios";
 /* the official hosted guest kernel used by the v86 serial example and CI */
 const KERNEL_URL = "https://i.copy.sh/buildroot-bzimage68.bin";
 const KERNEL_CMDLINE = "tsc=reliable mitigations=off random.trust_cpu=on";
@@ -28,7 +32,7 @@ const KERNEL_CMDLINE = "tsc=reliable mitigations=off random.trust_cpu=on";
 const MARKER_START = "__SBXSTART";
 const MARKER_END = "__SBXEND";
 const PROMPT = "~% ";
-const BOOT_TIMEOUT_MS = 120000;
+const BOOT_TIMEOUT_MS = 240000;
 const EXEC_TIMEOUT_MS = 30000;
 const SOFT_CAP = 1024 * 1024;      /* trim buffer down to this after exec */
 const HARD_CAP = 8 * 1024 * 1024;  /* emergency: never grow unbounded */
@@ -43,6 +47,7 @@ let pendingBoot = null;   /* {resolve, reject, timer} */
 let currentExec = null;   /* {id, command, startTs, timer, resolve} */
 let queue = Promise.resolve();
 let execId = 0;
+let serialTap = null; /* optional opts.onSerialText(chunk: string) hook */
 
 const now = () => (globalThis.performance && performance.now ? performance.now() : Date.now());
 
@@ -107,6 +112,7 @@ function onSerialByte(b) {
   const ch = String.fromCharCode(b);
   if (ch === "\r") return; /* normalize CRLF -> LF */
   buffer += ch;
+  if (serialTap) { try { serialTap(ch); } catch (e) { /* never let the tap break the VM */ } }
 
   if (pendingBoot && buffer.endsWith(PROMPT)) {
     const pb = pendingBoot;
@@ -131,6 +137,7 @@ export async function bootSandbox(opts = {}) {
   if (booted && bootedHandle) return bootedHandle;
   emulator = null; booted = false; buffer = ""; currentExec = null;
   const t0 = now();
+  serialTap = typeof opts.onSerialText === "function" ? opts.onSerialText : null;
   const timeoutMs = Number(opts.bootTimeoutMs) > 0 ? Number(opts.bootTimeoutMs) : BOOT_TIMEOUT_MS;
 
   try {
@@ -179,7 +186,7 @@ export async function bootSandbox(opts = {}) {
   } catch (err) {
     const msg = err && err.message ? err.message : String(err);
     try { if (emulator && emulator.destroy) emulator.destroy(); } catch (e) {}
-    emulator = null; booted = false; pendingBoot = null;
+    emulator = null; booted = false; pendingBoot = null; serialTap = null;
     return { error: "bootSandbox failed: " + msg };
   }
 }
@@ -318,5 +325,5 @@ export async function downloadFile(path) {
 /* test-only hook: drop all module state (used by test-sandbox-mock.cjs) */
 export function __resetSandboxForTests() {
   emulator = null; booted = false; bootedHandle = null; bootTimeMs = 0;
-  buffer = ""; pendingBoot = null; currentExec = null; queue = Promise.resolve(); execId = 0;
+  buffer = ""; pendingBoot = null; currentExec = null; queue = Promise.resolve(); execId = 0; serialTap = null;
 }
