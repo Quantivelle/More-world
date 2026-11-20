@@ -20,6 +20,7 @@
 </style>
 </head>
 <body>
+<div id="banner" style="position:sticky;top:0;z-index:9999;padding:32px 16px;font:bold 32px/1.3 system-ui,sans-serif;text-align:center;color:#fff;background:#666;border-radius:0 0 12px 12px">TESTING…</div>
 <h1>Portabox Sandbox Boot Check</h1>
 <p class="note">Runs on page load — no button. Boot API: <code>Sandbox.create({...})</code> then <code>sandbox.runCommand("uname", ["-a"])</code>. Import: <code>portabox/+esm</code> from jsDelivr. Containers: <code>anentrypoint.github.io/portabox/containers/</code>. This page tests boot only — it does not download, upload, or touch the filesystem beyond what <code>Sandbox.create</code> does internally.</p>
 <pre id="log"></pre>
@@ -42,6 +43,22 @@
   window.__verdict = function (text) {
     if (verdictPrinted) return;
     verdictPrinted = true;
+    /* human-readable verdict banner — set BEFORE the verdict line prints */
+    try {
+      var banner = document.getElementById("banner");
+      if (banner) {
+        if (text.indexOf("PASS:") === 0) {
+          banner.style.background = "#1e8e3e";
+          banner.textContent = "✅ PASS — sandbox booted";
+        } else if (text.indexOf("FAIL_COI:") === 0) {
+          banner.style.background = "#d93025";
+          banner.textContent = "❌ COI PROBLEM — service worker not active";
+        } else {
+          banner.style.background = "#f29900";
+          banner.textContent = "⚠️ OTHER ERROR — see log below";
+        }
+      }
+    } catch (e) {}
     try { clearTimeout(window.__watchdog); } catch (e) {}
     window.__log("");
     window.__log(text);
