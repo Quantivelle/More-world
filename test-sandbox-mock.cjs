@@ -737,7 +737,10 @@ async function makeDownloadHarness() {
     const server = fs.readFileSync(require.resolve('./server.js'), 'utf8');
     for (const asset of ['toolSchema.js', 'ai-computer-tools.js']) assert.ok(fs.existsSync(require.resolve('./' + asset)));
     assert.match(html, /src="toolSchema\.js" defer/);
-    assert.match(html, /src="ai-computer-tools\.js" defer/);
+    const inlineHelper = html.match(/<script id="aiComputerToolsInline">([\s\S]*?)<\/script>/);
+    assert.ok(inlineHelper);
+    assert.equal(inlineHelper[1].trim(), fs.readFileSync(require.resolve('./ai-computer-tools.js'), 'utf8').trim());
+    assert.doesNotMatch(html, /src="ai-computer-tools\.js"/);
     assert.match(server, /"toolschema\.js"/);
     assert.match(server, /"ai-computer-tools\.js"/);
   });
