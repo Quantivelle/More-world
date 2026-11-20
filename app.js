@@ -5,7 +5,7 @@
    ============================================================ */
 (async () => {
   "use strict";
-  await cleanupAppServiceWorkers();
+  void cleanupAppServiceWorkers();
 
   /* ---------------------------------------------------------
      0. helpers
@@ -1915,6 +1915,8 @@
     const smallTalkOnly = isSmallTalkRequest(requestText);
     const explicitWebRequest = explicitlyRequestsWeb(requestText);
     const fileOutputFormat = requestedFileOutputFormat(requestText);
+    const wantsWorkspaceFile = /\b(?:create|make|write|generate|save|download)\b/i.test(requestText) &&
+      (/\b(?:file|csv|json|text|spreadsheet|image|chart|workbook|dataset)\b/i.test(requestText) || /\.(?:txt|csv|json|md|png|jpg|xlsx|zip)\b/i.test(requestText));
     const wantsPdfOutput = fileOutputFormat === "pdf";
     const wantsPptxOutput = /^(?:pptx|powerpoint|presentation|slide deck|slides)$/.test(fileOutputFormat);
     const wantsWordOutput = /^(?:docx|word document|word file|invoice|receipt)$/.test(fileOutputFormat);
@@ -1956,7 +1958,7 @@
     if (wantsArtifact) parts.push(ARTIFACT_TOOL_DOC);
     if (docNote && wantsWordOutput) parts.push(documentToolDoc());
     if (wantsPdfOutput) parts.push(pdfToolDoc());
-    if (hasUploadedNonImage || /\b(?:calculate|compute|run python|analyze data|chart|plot|statistics)\b/i.test(requestText)) parts.push(SANDBOX_TOOL_DOC);
+    if (hasUploadedNonImage || (wantsWorkspaceFile && !wantsPdfOutput && !wantsPptxOutput && !wantsWordOutput) || /\b(?:calculate|compute|run python|analyze data|chart|plot|statistics)\b/i.test(requestText)) parts.push(SANDBOX_TOOL_DOC);
     if (docNote) parts.push(docNote);
     if (taskNote) {
       parts.push(
@@ -1985,8 +1987,6 @@
     let content = (text ?? $("#input").value).trim();
     if (!content && !pending.length) return;
     if (!content && pending.length) content = "Please analyze the attached file(s).";
-    // Warm the optional Python sandbox in the background; normal chat never waits for it.
-    void ensureAiComputer().catch(() => {});
     sendPreparing = true;
     const chat = ensureChat();
     if (streams.has(chat.id)) {
@@ -2530,7 +2530,7 @@ Never explain. Output only the JSON.`;
           body: JSON.stringify({
             model,
             messages: msgs,
-            tools: window.aiComputer && window.aiComputer.ready && Array.isArray(window.aiComputer.schema) ? window.aiComputer.schema : [],
+            tools: window.aiComputer && Array.isArray(window.aiComputer.schema) ? window.aiComputer.schema : [],
             tool_choice: "auto",
             temperature: 0.7,
             // long documents need room to breathe; models that cap lower
@@ -2856,6 +2856,7 @@ Never explain. Output only the JSON.`;
             tool_results: clientToolResponse.tool_results || [],
             content: clientToolResponse.content || null,
           }, msgs, {
+            aiComputer: window.aiComputer,
             ready: !!(window.aiComputer && window.aiComputer.ready),
             computer: window.aiComputer && window.aiComputer.handle,
             onStatus: (text) => setStatusFor(chat, "sandboxrunning", text, assistant),
@@ -4877,7 +4878,14 @@ Numpy, pandas, Pillow, and micropip are preloaded; openpyxl is installed separat
 - Save requested analysis artifacts at the VFS root. Save charts to /chart.png so the app can attach them to the reply.
 
 === OUTPUT ===
-The AI Computer is general-purpose for Python computation, data processing, and workspace file generation/manipulation. Save outputs under /workspace and call download when the user should receive a file. Do not use it to generate native Word documents or PowerPoint presentations; the app has dedicated tools for those. For ordinary conversation that does not benefit from Python or workspace files, answer normally without calling a computer tool.`;
+The AI Computer is general-purpose for Python computation, data processing, and workspace file generation/manipulation. Save outputs under /workspace and call download when the user should receive a file. Do not use it to generate native Word documents or PowerPoint presentations; the app has dedicated tools for those. For ordinary conversation that does not benefit from Python or workspace files, answer normally without calling a computer tool.
+
+## File Creation Rule
+When the user asks you to create any file (text, CSV, JSON, image, spreadsheet, etc.):
+1. Write the file to /workspace via run_python.
+2. IMMEDIATELY call download() with that path. Do not narrate, do not ask, do not wait.
+3. In your final reply, say "Downloaded <filename> (<size> bytes)."
+Never say "the file exists in the sandbox" — that means you forgot step 2.`;
 
   const TOOL_CALL_FORMATTING_RULES = `## Tool Call Formatting Rules
 
@@ -10037,28 +10045,83 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     });
   }
 
-  window.aiComputer = { handle: null, ready: false, error: "", toolErrors: [], lastToolSummary: "", schema: [] };
+  window.aiComputer = { handle: null, ready: false, error: "", toolErrors: [], lastToolSummary: "", schema: window.SANDBOX_TOOL_SCHEMA || window.aiComputerToolSchema || [], status: "idle", progress: 0, message: "" };
   window.aiComputerTools = window.AIComputerTools || null;
 
   let _aiBootPromise = null;
+  let _aiBannerTimer = null;
+  function renderAiBootBanner() {
+    const banner = $("#aiBootBanner");
+    if (!banner) return;
+    const state = window.aiComputer || {};
+    const status = state.status || "idle";
+    banner.dataset.state = status;
+    banner.replaceChildren();
+    banner.hidden = status === "idle";
+    if (status === "idle") return;
+    let label = "";
+    if (status === "loading-packages") label = "🟡 Loading packages… " + (Number(state.progress) || 0) + "%";
+    else if (status === "ready") label = "🟢 AI Computer ready";
+    else if (status === "failed") label = "🔴 AI Computer failed: " + String(state.error || state.message || "unknown error");
+    else label = "🟡 Starting AI Computer… " + (Number(state.progress) || 10) + "%";
+    const text = document.createElement("span");
+    text.textContent = label;
+    banner.appendChild(text);
+    if (status === "loading-runtime" || status === "loading-packages") {
+      const track = document.createElement("span");
+      track.className = "ai-boot-progress";
+      const fill = document.createElement("i");
+      fill.style.width = Math.max(0, Math.min(100, Number(state.progress) || 0)) + "%";
+      track.appendChild(fill);
+      banner.appendChild(track);
+    }
+    if (status === "failed") {
+      const retry = document.createElement("button");
+      retry.type = "button";
+      retry.textContent = "Retry";
+      retry.addEventListener("click", () => ensureAiComputer().catch(() => {}));
+      banner.appendChild(retry);
+    }
+    if (_aiBannerTimer) clearTimeout(_aiBannerTimer);
+    _aiBannerTimer = null;
+    if (status === "ready" && window.AIComputerTools && window.AIComputerTools.scheduleReadyBannerHide) {
+      _aiBannerTimer = window.AIComputerTools.scheduleReadyBannerHide(banner);
+    }
+  }
+
   async function ensureAiComputer() {
     if (_aiBootPromise) return _aiBootPromise;
+    window.aiComputer.status = "loading-runtime";
+    window.aiComputer.progress = 10;
+    window.aiComputer.message = "Starting AI Computer…";
+    window.aiComputer.error = "";
+    window.aiComputer.ready = false;
+    renderAiBootBanner();
     if (!window.AIComputerTools || typeof window.AIComputerTools.createEnsureAiComputer !== "function") {
       const error = new Error("AI Computer helper failed to load; ordinary chat remains available.");
+      window.aiComputer.status = "failed";
       window.aiComputer.error = error.message;
+      renderAiBootBanner();
       toast(error.message);
       throw error;
     }
     const ensure = window.AIComputerTools.createEnsureAiComputer({
       target: window,
       loadModules: () => Promise.all([import("./sandbox.js"), import("./toolSchema.js")]),
-      timeoutMs: 120000,
+      timeoutMs: 240000,
+      onProgress: () => renderAiBootBanner(),
     });
-    _aiBootPromise = ensure().catch((error) => {
+    _aiBootPromise = ensure().then((handle) => {
+      try { sessionStorage.setItem("aiBootedThisSession", "1"); } catch {}
+      return handle;
+    }).catch((error) => {
       _aiBootPromise = null;
       const message = error && error.message ? error.message : String(error);
       window.aiComputer.error = message;
       window.aiComputer.ready = false;
+      window.aiComputer.status = "failed";
+      window.aiComputer.message = message;
+      renderAiBootBanner();
       toast("AI Computer unavailable: " + message + ". Chat still works.");
       throw error;
     });
@@ -10084,6 +10147,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     applySettings();
     wire();
     renderAll();
+    ensureAiComputer().catch(() => {});
     updateMemUI();
     // rebuild the artifact list from every chat (code blocks become artifacts)
     for (const c of S.chats) syncArtifacts(c);
