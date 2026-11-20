@@ -26,10 +26,8 @@ Related docs: `TOOL-INSTRUCTIONS.md` (prompt docs), `RESPONSE-PARSER.md`
 | `webdecide.js` | When-to-search decision policy (ported from the Claude app, stricter). |
 | `webstate.js` | Tool-approval state (allow once/always/per-chat/per-site/deny) + over/under-trigger tuning signals. |
 | `sandbox-worker.js` | Module worker hosting Pyodide + QuickJS and document/data analysis libraries. Request-ID upload messages stream selected `File` objects in chunks into `/uploads/`, report progress every 5 MiB, verify byte counts and PDF signatures, and remove source uploads after each Python run; malformed PDFs fail early with an actionable error. Generated root-level outputs are transferred and cleaned after capture. |
-| `sanity_wasm_sandbox.html` | Manual browser QA page for worker initialization, Python execution, file transfer, and sandbox checks. |
 | Analyzer upload path (`app.js` + `sandbox-worker.js`) | Attachment UI keeps `File` references (avoids eager reads above 25 MiB), displays filename/size chips in the user chat bubble, and includes an attachment manifest in the user content sent to the model; attachment-only sends are supported. Before Python execution the main thread streams every selected file to `/uploads/`. Progress is surfaced in the sandbox status, large analyses get bounded extended timeouts, and VFS uploads are cleaned after execution. `test-sandbox-analyzer.cjs` covers prompt routing, upload iteration/progress, chunk writes, duplicate names, and cleanup. |
-| `coi-serviceworker.js` | Self-hosted COI service worker at the repository root; required for the cross-origin-isolated runtime features used by the sandbox. |
-| `sw.js` | Network-first service worker; app-shell + CDN precache; cache `openchat-v44`. |
+| `sw.js` | Network-first service worker; app-shell + CDN precache; cache `openchat-v49`. |
 | `tools/build-templates.js` | Regenerates every `.docx` + `catalog.json` from code (zero-dep OOXML zip). |
 | `tools/generate_pdf_templates.js` | Generates PDF reference renders + `pdf_catalog.json` (pdfkit/pdf-lib). |
 | `tools/verify-templates.js` | Fills every template with fixture data, asserts tags replaced. |
@@ -77,8 +75,8 @@ output never leaks into the bubble.
 
 ### 2c. Python Micro-OS sandbox
 
-- **Runtime files:** `sandbox-worker.js` is the module worker that initializes Pyodide/QuickJS and executes Python away from the UI thread. `sanity_wasm_sandbox.html` is the manual sandbox QA page. Both live at the repository root.
-- **COI requirement:** `coi-serviceworker.js` must remain self-hosted at the repository root and be served by the app; the runtime relies on cross-origin isolation.
+- **Runtime files:** `sandbox.js` initializes Pyodide lazily in the browser when the first user message is sent; Python execution remains optional and failures do not block ordinary chat.
+- **Service-worker cleanup:** the app purges stale registrations early during startup, including legacy COI registrations; the deleted COI worker is not registered or served.
 - **Installed Python libraries:** `python-pptx` (import as `pptx`), `python-docx` (`docx`), `pandas`, `matplotlib`, `reportlab`, `fpdf2` (import as `fpdf`), and `openpyxl`. The prompt publishes the supported import allow-list.
 - **Files and VFS cleanup:** after a successful run, supported root-level outputs (`.pptx`, `.docx`, `.pdf`, `.xlsx`, `.png`, `.csv`) are copied from Pyodide's VFS to the message's in-memory file card, then unlinked from the VFS—including outputs beyond transfer caps—so they are not offered again on the next run. Binary message attachments are deliberately not serialized into localStorage and do not survive a page reload.
 - **Timeout policy:** first code execution gets 45 seconds; later executions get 10 seconds. First-time runtime/dependency initialization has a separate 180-second startup allowance and displays a loading state.

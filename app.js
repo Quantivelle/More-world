@@ -1,9 +1,38 @@
+/* Reload diagnostics: preserve the previous unload stack for one navigation. */
+try {
+  window.addEventListener("beforeunload", () => {
+    try {
+      sessionStorage.setItem("lastUnloadAt", String(Date.now()));
+      sessionStorage.setItem("lastUnloadStack", new Error().stack || "");
+    } catch {}
+  });
+  const previousUnloadAt = sessionStorage.getItem("lastUnloadAt");
+  if (previousUnloadAt) {
+    const dt = Date.now() - Number(previousUnloadAt);
+    if (dt < 5000) {
+      const stack = sessionStorage.getItem("lastUnloadStack") || "";
+      console.warn("[reload-detector] page reloaded within " + dt + "ms. Stack:", stack);
+      document.addEventListener("DOMContentLoaded", () => {
+        const el = document.createElement("div");
+        el.style.cssText = "position:fixed;top:0;left:0;right:0;background:#d93025;color:#fff;padding:12px;font:bold 16px sans-serif;z-index:99999";
+        el.textContent = "⚠️ Auto-reload detected (" + dt + "ms). This is a bug. Do not close the tab — open DevTools console and paste the stack.";
+        document.body.appendChild(el);
+      }, { once: true });
+    }
+    sessionStorage.removeItem("lastUnloadAt");
+    sessionStorage.removeItem("lastUnloadStack");
+  }
+} catch (error) {
+  console.warn("[reload-detector] instrumentation unavailable:", error && error.message ? error.message : error);
+}
+
 /* ============================================================
    OpenChat — client. No frameworks, no dependencies.
    Talks to ./api/* (see server.js). The model key lives server-side.
    ============================================================ */
-(() => {
+(async () => {
   "use strict";
+  await cleanupAppServiceWorkers();
 
   /* ---------------------------------------------------------
      0. helpers
@@ -1886,6 +1915,8 @@
     let content = (text ?? $("#input").value).trim();
     if (!content && !pending.length) return;
     if (!content && pending.length) content = "Please analyze the attached file(s).";
+    // Warm the optional Python sandbox in the background; normal chat never waits for it.
+    void ensureAiComputer().catch(() => {});
     sendPreparing = true;
     const chat = ensureChat();
     if (streams.has(chat.id)) {
@@ -2426,7 +2457,7 @@ Never explain. Output only the JSON.`;
           body: JSON.stringify({
             model,
             messages: msgs,
-            tools: window.aiComputer && Array.isArray(window.aiComputer.schema) ? window.aiComputer.schema : [],
+            tools: window.aiComputer && window.aiComputer.ready && Array.isArray(window.aiComputer.schema) ? window.aiComputer.schema : [],
             tool_choice: "auto",
             temperature: 0.7,
             // long documents need room to breathe; models that cap lower
@@ -9880,58 +9911,54 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     });
   }
 
-  window.aiComputer = { handle: null, ready: false, error: "", toolErrors: [], lastToolSummary: "", schema: window.SANDBOX_TOOL_SCHEMA || window.aiComputerToolSchema || [] };
+  window.aiComputer = { handle: null, ready: false, error: "", toolErrors: [], lastToolSummary: "", schema: [] };
+  window.aiComputerTools = window.AIComputerTools || null;
 
-  async function startAIComputer() {
-    try {
-      await Promise.all([import("./sandbox.js"), import("./toolSchema.js"), import("./ai-computer-tools.js")]);
-      const schema = window.SANDBOX_TOOL_SCHEMA || window.aiComputerToolSchema || [];
-      window.aiComputer.schema = schema;
-      window.aiComputerTools = window.AIComputerTools;
-      const handle = await window.aiComputerSandbox.bootSandbox();
-      if (!handle || handle.error) throw new Error(handle && handle.error || "Pyodide boot failed");
-      window.aiComputer.handle = handle;
-      window.aiComputer.ready = true;
-      window.aiComputer.error = "";
-      console.log("AI Computer ready");
-    } catch (error) {
-      window.aiComputer.handle = null;
+  let _aiBootPromise = null;
+  async function ensureAiComputer() {
+    if (_aiBootPromise) return _aiBootPromise;
+    const ensure = window.AIComputerTools.createEnsureAiComputer({
+      target: window,
+      loadModules: () => Promise.all([import("./sandbox.js"), import("./toolSchema.js")]),
+      timeoutMs: 120000,
+    });
+    _aiBootPromise = ensure().catch((error) => {
+      _aiBootPromise = null;
+      const message = error && error.message ? error.message : String(error);
+      window.aiComputer.error = message;
       window.aiComputer.ready = false;
-      window.aiComputer.error = error && error.message ? error.message : String(error);
-      console.error("AI Computer boot failed:", window.aiComputer.error);
-    }
+      toast("AI Computer unavailable: " + message + ". Chat still works.");
+      throw error;
+    });
+    return _aiBootPromise;
   }
+  window.ensureAiComputer = ensureAiComputer;
 
   async function cleanupAppServiceWorkers() {
     if (!("serviceWorker" in navigator) || location.protocol === "file:") return;
     try {
       const registrations = await navigator.serviceWorker.getRegistrations();
-      const appRoot = new URL("./", location.href);
-      const ownWorkerPaths = new Set([
-        new URL("./sw.js", location.href).pathname,
-        new URL("./coi-serviceworker.js", location.href).pathname,
-      ]);
-      await Promise.all(registrations.filter((registration) => {
-        if (registration.scope !== appRoot.href) return false;
-        return [registration.installing, registration.waiting, registration.active]
-          .filter(Boolean)
-          .some((worker) => {
-            try {
-              const workerUrl = new URL(worker.scriptURL);
-              return workerUrl.origin === location.origin && ownWorkerPaths.has(workerUrl.pathname);
-            } catch { return false; }
-          });
-      }).map((registration) => registration.unregister().catch(() => false)));
-      // This app intentionally runs without a service worker: disabling its
-      // registration avoids background update activations and stale PWA shells.
-    } catch (error) {
-      console.warn("[service worker] cleanup skipped:", error && error.message ? error.message : error);
-    }
+      await window.AIComputerTools.unregisterMatchingServiceWorkers(registrations, (registration) =>
+        [registration.active, registration.installing, registration.waiting].filter(Boolean).some((worker) => {
+          try {
+            const path = new URL(worker.scriptURL).pathname;
+            return path.endsWith("sw.js") || path.endsWith("coi-serviceworker.js");
+          } catch { return false; }
+        })
+      );
+    } catch {}
+
+    // One-time origin-wide purge for stale registrations left by prior builds.
+    try {
+      if (!sessionStorage.getItem("swPurged_v3")) {
+        sessionStorage.setItem("swPurged_v3", "1");
+        const registrations = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(registrations.map((registration) => registration.unregister().catch(() => {})));
+      }
+    } catch {}
   }
 
   async function init() {
-    void cleanupAppServiceWorkers();
-    void startAIComputer();
     load();
     memLoad();
     applySettings();

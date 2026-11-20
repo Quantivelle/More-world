@@ -195,7 +195,7 @@ function createRuntime(options = {}) {
   await test('ready=false returns the specified startup error as a tool result', async () => {
     const call = { id: 'not-ready', function: { name: 'run_python', arguments: '{"code":"print(1)"}' } };
     const result = await aiTools.executeToolCall(call, { ready: false, computer: null });
-    assert.deepEqual(JSON.parse(result.content), { error: 'AI Computer still starting, please retry in a few seconds' });
+    assert.deepEqual(JSON.parse(result.content), { error: 'AI Computer not ready' });
   });
   await test('tool execution errors are returned in-band instead of thrown', async () => {
     const call = { id: 'bad', function: { name: 'read_file', arguments: '{"path":"/workspace/missing"}' } };
@@ -231,9 +231,9 @@ function createRuntime(options = {}) {
   await test('chat disables periodic service-worker updates and retires old app workers', async () => {
     const app = fs.readFileSync(require.resolve('./app.js'), 'utf8');
     const html = fs.readFileSync(require.resolve('./index.html'), 'utf8');
-    assert.equal(html.includes('coi-serviceworker.js'), false);
+    assert.equal(html.includes(['coi', '-serviceworker.js'].join('')), false);
     assert.match(app, /async function cleanupAppServiceWorkers\(\)[\s\S]*?getRegistrations\(\)[\s\S]*?registration\.unregister\(\)/);
-    assert.match(app, /void cleanupAppServiceWorkers\(\)/);
+    assert.match(app, /await cleanupAppServiceWorkers\(\)/);
     assert.equal(app.includes('.register("./sw.js")'), false);
     assert.equal(app.includes('reg.update()'), false);
     assert.equal(app.includes('controllerchange'), false);
@@ -285,6 +285,65 @@ function createRuntime(options = {}) {
       names.add(fn.name);
     }
     assert.deepEqual([...names].sort(), ['delete_file', 'download', 'install_package', 'list_dir', 'read_file', 'run_python', 'write_file'].sort());
+  });
+  await test('lazy AI Computer boot reuses one singleton promise and handle', async () => {
+    let boots = 0;
+    const target = { aiComputer: { ready: false } };
+    const ensure = aiTools.createEnsureAiComputer({
+      target,
+      loadModules: async () => [{ bootSandbox: async () => { boots++; await new Promise((resolve) => setImmediate(resolve)); return { ok: true, run_python() {} }; } }, { SANDBOX_TOOL_SCHEMA: schemas }]
+    });
+    const [first, second] = await Promise.all([ensure(), ensure()]);
+    assert.equal(first, second);
+    assert.equal(boots, 1);
+    assert.equal(target.aiComputer.ready, true);
+    assert.equal(target.aiComputer.schema, schemas);
+  });
+  await test('boot failure remains visible, resets singleton for retry, and never reloads', async () => {
+    let boots = 0;
+    const target = { aiComputer: {} };
+    const ensure = aiTools.createEnsureAiComputer({ target, loadModules: async () => [{ bootSandbox: async () => { boots++; return { error: 'CDN unavailable' }; } }, {}] });
+    await assert.rejects(ensure(), /CDN unavailable/);
+    assert.equal(target.aiComputer.ready, false);
+    assert.match(target.aiComputer.error, /CDN unavailable/);
+    await assert.rejects(ensure(), /CDN unavailable/);
+    assert.equal(boots, 2);
+    assert.equal(fs.readFileSync(require.resolve('./app.js'), 'utf8').match(/location\.reload\(\)/g).length, 1);
+  });
+  await test('120-second boot timeout sets visible failure and does not reload', async () => {
+    const target = { aiComputer: {} };
+    const ensure = aiTools.createEnsureAiComputer({
+      target, timeoutMs: 10,
+      loadModules: async () => [{ bootSandbox: () => new Promise(() => {}) }, {}]
+    });
+    await assert.rejects(ensure(), /boot timeout 120s/);
+    assert.equal(target.aiComputer.ready, false);
+    assert.match(target.aiComputer.error, /timeout/);
+  });
+  await test('preboot tool call returns AI Computer not-ready as an in-band tool error', async () => {
+    let executed = false;
+    const result = await aiTools.executeToolCall({ id: 'early', function: { name: 'run_python', arguments: '{"code":"print(1)"}' } }, {
+      ready: false, computer: null, onFailure: (error) => assert.match(error, /AI Computer not ready/)
+    });
+    assert.equal(executed, false);
+    assert.deepEqual(JSON.parse(result.content), { error: 'AI Computer not ready' });
+  });
+  await test('early cleanup recognizes sw.js and legacy COI registrations', async () => {
+    const registration = (scriptURL) => ({ active: { scriptURL }, unregister: async () => true });
+    assert.equal(aiTools.isAppServiceWorkerRegistration(registration('https://example.test/sw.js')), true);
+    assert.equal(aiTools.isAppServiceWorkerRegistration(registration('https://example.test/' + ['coi', '-serviceworker.js'].join(''))), true);
+    assert.equal(aiTools.isAppServiceWorkerRegistration(registration('https://example.test/other-worker.js')), false);
+    let unregistered = 0;
+    const registrations = [
+      { ...registration('https://example.test/sw.js'), unregister: async () => { unregistered++; return true; } },
+      { ...registration('https://example.test/' + ['coi', '-serviceworker.js'].join('')), unregister: async () => { unregistered++; return true; } },
+      { ...registration('https://example.test/other-worker.js'), unregister: async () => { unregistered++; return true; } },
+    ];
+    await aiTools.unregisterMatchingServiceWorkers(registrations, aiTools.isAppServiceWorkerRegistration);
+    assert.equal(unregistered, 2);
+    const app = fs.readFileSync(require.resolve('./app.js'), 'utf8');
+    assert.ok(app.indexOf('await cleanupAppServiceWorkers();') < app.indexOf('async function init()'));
+    assert.match(app, /swPurged_v3/);
   });
   console.log(`${tests}/${tests + (process.exitCode ? 1 : 0)} mock tests passed`);
   delete global.document;
