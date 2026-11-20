@@ -1,31 +1,4 @@
-/* Reload diagnostics: preserve the previous unload stack for one navigation. */
-try {
-  window.addEventListener("beforeunload", () => {
-    try {
-      sessionStorage.setItem("lastUnloadAt", String(Date.now()));
-      sessionStorage.setItem("lastUnloadStack", new Error().stack || "");
-    } catch {}
-  });
-  const previousUnloadAt = sessionStorage.getItem("lastUnloadAt");
-  if (previousUnloadAt) {
-    const dt = Date.now() - Number(previousUnloadAt);
-    if (dt < 5000) {
-      const stack = sessionStorage.getItem("lastUnloadStack") || "";
-      console.warn("[reload-detector] page reloaded within " + dt + "ms. Stack:", stack);
-      document.addEventListener("DOMContentLoaded", () => {
-        const el = document.createElement("div");
-        el.style.cssText = "position:fixed;top:0;left:0;right:0;background:#d93025;color:#fff;padding:12px;font:bold 16px sans-serif;z-index:99999";
-        el.textContent = "⚠️ Auto-reload detected (" + dt + "ms). This is a bug. Do not close the tab — open DevTools console and paste the stack.";
-        document.body.appendChild(el);
-      }, { once: true });
-    }
-    sessionStorage.removeItem("lastUnloadAt");
-    sessionStorage.removeItem("lastUnloadStack");
-  }
-} catch (error) {
-  console.warn("[reload-detector] instrumentation unavailable:", error && error.message ? error.message : error);
-}
-
+/* No beforeunload reload banner: it cannot distinguish a user refresh from an automatic reload. */
 /* ============================================================
    OpenChat — client. No frameworks, no dependencies.
    Talks to ./api/* (see server.js). The model key lives server-side.
@@ -1613,6 +1586,48 @@ try {
     node.replaceWith(fresh);
   }
 
+  function userAskedToSeeCode(text) {
+    const api = window.AIComputerTools;
+    return api && typeof api.userExplicitlyRequestsCode === "function"
+      ? api.userExplicitlyRequestsCode(text)
+      : /\b(?:show me the code|show code|how did you do|what code)\b/i.test(String(text || ""));
+  }
+
+  function preprocessToolTextForDisplay(text, toolCalls, lastUserText) {
+    const api = window.AIComputerTools;
+    if (api && typeof api.preprocessToolAssistantText === "function") {
+      return api.preprocessToolAssistantText(text, toolCalls, lastUserText);
+    }
+    const original = String(text == null ? "" : text);
+    if (!Array.isArray(toolCalls) || !toolCalls.length || userAskedToSeeCode(lastUserText)) return original;
+    let visible = original.replace(/```(?:python|py)?[\s\S]*?```/gi, "");
+    if (visible !== original) visible = visible.replace(/(?:Here is the code:|Here's the code:|I will run:|Running the following:)/gi, "");
+    return visible.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+  }
+
+  function formatToolStatusForDisplay(item) {
+    const api = window.AIComputerTools;
+    if (api && typeof api.formatToolResultStatus === "function") return api.formatToolResultStatus(item);
+    const name = String(item && item.name || "tool");
+    let result = item && item.result;
+    if (result == null && item && typeof item.content === "string") {
+      try { result = JSON.parse(item.content); } catch { result = { output: item.content }; }
+    }
+    result = result && typeof result === "object" ? result : { output: String(result || "") };
+    const error = String(item && item.error || result.error || "");
+    const stdout = String(result.stdout || "");
+    const duration = Number(item && item.durationMs) > 0 ? (Number(item.durationMs) / 1000).toFixed(1) + "s · " : "";
+    const summary = typeof result.stdout === "string" ? "stdout " + stdout.length + " chars" :
+      Number(result.size) > 0 ? Number(result.size) + " bytes" : result.ok ? "completed" : "result";
+    const raw = [];
+    if (item && item.code) raw.push("code:\n" + item.code);
+    if (stdout) raw.push("stdout:\n" + stdout);
+    if (result.stderr) raw.push("stderr:\n" + String(result.stderr));
+    if (error && !result.stderr) raw.push("error:\n" + error);
+    if (!raw.length) raw.push(JSON.stringify(result, null, 2));
+    return { line: error ? "🔴 " + name + " · " + error.slice(0, 120) : "🟢 " + name + " · " + duration + summary, rawOutput: raw.join("\n\n"), success: !error };
+  }
+
   function lastUserTextBefore(m) {
     if (m && typeof m.toolRequestText === "string") return m.toolRequestText;
     const chat = activeChat();
@@ -1636,7 +1651,7 @@ try {
   }
 
   function toolResultRowHtml(item) {
-    const view = window.AIComputerTools.formatToolResultStatus(item);
+    const view = formatToolStatusForDisplay(item);
     const state = view.success ? "success" : "error";
     return `<div class="tool-result-row" data-result="${state}"><span class="tool-result-summary">${esc(view.line)}</span><details><summary>Raw output</summary><pre>${esc(view.rawOutput)}</pre></details></div>`;
   }
@@ -1700,9 +1715,9 @@ try {
       const lastUserText = lastUserTextBefore(m);
       const toolCalls = m.toolCallsForDisplay || m.tool_calls || null;
       const isToolTurn = Array.isArray(toolCalls) && toolCalls.length > 0;
-      const requestedCode = window.AIComputerTools.userExplicitlyRequestsCode(lastUserText);
+      const requestedCode = userAskedToSeeCode(lastUserText);
       const visibleText = m.role === "assistant" && isToolTurn
-        ? window.AIComputerTools.preprocessToolAssistantText(m.content, toolCalls, lastUserText)
+        ? preprocessToolTextForDisplay(m.content, toolCalls, lastUserText)
         : m.content;
       body.innerHTML = md(visibleText, { showPython: requestedCode || !isToolTurn });
     }
@@ -2821,9 +2836,20 @@ Never explain. Output only the JSON.`;
             break;
           }
           sandboxToolRounds++;
-          if (!window.AIComputerTools) await import("./ai-computer-tools.js");
           const calls = Array.isArray(clientToolResponse.tool_calls) ? clientToolResponse.tool_calls : [];
           const fullCalls = Array.isArray(clientToolResponse.assistant_tool_calls) ? clientToolResponse.assistant_tool_calls : calls;
+          if (!window.AIComputerTools) {
+            try { await import("./ai-computer-tools.js"); }
+            catch (loadError) {
+              const reason = loadError && loadError.message ? loadError.message : String(loadError);
+              const warning = "Sandbox tools couldn't load (" + reason + "). Ordinary chat is still available.";
+              assistant.toolCallsForDisplay = calls;
+              acc = warning;
+              assistant.content = acc;
+              setStatusFor(chat, "error", warning, assistant);
+              break;
+            }
+          }
           const roundResult = await window.AIComputerTools.handleToolResponse({
             tool_calls: calls,
             assistant_tool_calls: fullCalls,
@@ -2880,7 +2906,7 @@ Never explain. Output only the JSON.`;
           chat.msgs.splice(at < 0 ? chat.msgs.length : at, 0, ...persisted);
           save();
           const latestToolStatus = statusItems.length
-            ? window.AIComputerTools.formatToolResultStatus(statusItems[statusItems.length - 1]).line
+            ? formatToolStatusForDisplay(statusItems[statusItems.length - 1]).line
             : "AI Computer returned " + (roundResult.toolMessages || []).length + " tool result(s).";
           setStatusFor(chat, "sandboxrunning", latestToolStatus, assistant);
           continue;
@@ -3345,9 +3371,9 @@ Never explain. Output only the JSON.`;
         const finalToolCalls = assistant.toolCallsForDisplay || assistant.tool_calls || null;
         const isToolTurn = Array.isArray(finalToolCalls) && finalToolCalls.length > 0;
         const visibleFinal = isToolTurn
-          ? window.AIComputerTools.preprocessToolAssistantText(acc, finalToolCalls, requestText)
+          ? preprocessToolTextForDisplay(acc, finalToolCalls, requestText)
           : acc;
-        const requestedCode = window.AIComputerTools.userExplicitlyRequestsCode(requestText);
+        const requestedCode = userAskedToSeeCode(requestText);
         lb.innerHTML = failed ? `<p class="tok-err">${esc(visibleFinal)}</p>` : md(visibleFinal, { showPython: requestedCode || !isToolTurn });
         // the turn is final: the real card replaces the skeleton, and a
         // failed or interrupted build just clears the skeleton away
@@ -10017,6 +10043,12 @@ Rules: only save personal, durable facts about the user — never secrets, crede
   let _aiBootPromise = null;
   async function ensureAiComputer() {
     if (_aiBootPromise) return _aiBootPromise;
+    if (!window.AIComputerTools || typeof window.AIComputerTools.createEnsureAiComputer !== "function") {
+      const error = new Error("AI Computer helper failed to load; ordinary chat remains available.");
+      window.aiComputer.error = error.message;
+      toast(error.message);
+      throw error;
+    }
     const ensure = window.AIComputerTools.createEnsureAiComputer({
       target: window,
       loadModules: () => Promise.all([import("./sandbox.js"), import("./toolSchema.js")]),
