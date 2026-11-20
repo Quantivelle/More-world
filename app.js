@@ -10097,21 +10097,26 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     window.aiComputer.error = "";
     window.aiComputer.ready = false;
     renderAiBootBanner();
-    if (!window.AIComputerTools || typeof window.AIComputerTools.createEnsureAiComputer !== "function") {
-      const error = new Error("AI Computer helper failed to load; ordinary chat remains available.");
-      window.aiComputer.status = "failed";
-      window.aiComputer.error = error.message;
-      renderAiBootBanner();
-      toast(error.message);
-      throw error;
-    }
-    const ensure = window.AIComputerTools.createEnsureAiComputer({
-      target: window,
-      loadModules: () => Promise.all([import("./sandbox.js"), import("./toolSchema.js")]),
-      timeoutMs: 240000,
-      onProgress: () => renderAiBootBanner(),
-    });
-    _aiBootPromise = ensure().then((handle) => {
+    _aiBootPromise = (async () => {
+      let tools = window.AIComputerTools || window.aiComputerTools;
+      if (!tools || typeof tools.createEnsureAiComputer !== "function") {
+        // The classic deferred script can fail transiently or under a nested URL.
+        // Retry through a module import from app.js before declaring boot failed.
+        await import("./ai-computer-tools.js");
+        tools = window.AIComputerTools || window.aiComputerTools;
+        if (tools) window.aiComputerTools = tools;
+      }
+      if (!tools || typeof tools.createEnsureAiComputer !== "function") {
+        throw new Error("AI Computer helper script loaded without its boot API.");
+      }
+      const ensure = tools.createEnsureAiComputer({
+        target: window,
+        loadModules: () => Promise.all([import("./sandbox.js"), import("./toolSchema.js")]),
+        timeoutMs: 240000,
+        onProgress: () => renderAiBootBanner(),
+      });
+      return ensure();
+    })().then((handle) => {
       try { sessionStorage.setItem("aiBootedThisSession", "1"); } catch {}
       return handle;
     }).catch((error) => {

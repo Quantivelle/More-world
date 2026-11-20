@@ -728,7 +728,8 @@ async function makeDownloadHarness() {
     assert.equal(preprocess('Here is the code:\n```python\nprint(1)\n```', calls, 'compute'), '');
     assert.equal(preprocess('42 is the answer.\n```python\nprint(42)\n```', calls, 'compute'), '42 is the answer.');
     assert.equal(userAsked('show me the code'), true);
-    assert.match(app, /if \(!window\.AIComputerTools \|\| typeof window\.AIComputerTools\.createEnsureAiComputer/);
+    assert.match(app, /await import\("\.\/ai-computer-tools\.js"\)[\s\S]*tools\.createEnsureAiComputer/);
+    assert.match(app, /ensureAiComputer\(\)\.catch\(\(\) => \{\}\)/);
   });
   await test('reported 404s: helper scripts are present and allowlisted by the current server', async () => {
     const html = fs.readFileSync(require.resolve('./index.html'), 'utf8');
