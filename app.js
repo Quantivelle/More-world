@@ -2781,9 +2781,10 @@ Never explain. Output only the JSON.`;
               window.aiComputer.toolErrors.push({ name, error });
               setStatusFor(chat, "error", warning, assistant);
             },
-            onDownload: (filename) => {
-              downloadedToolLines.push("📥 downloaded " + filename);
-              setStatusFor(chat, "sandboxrunning", "📥 downloaded " + filename, assistant);
+            onDownload: (filename, result) => {
+              const line = "📥 Downloaded " + filename + " (" + Number(result && result.size || 0) + " bytes)";
+              downloadedToolLines.push(line);
+              setStatusFor(chat, "sandboxrunning", line, assistant);
             },
           });
           if (roundResult.maxReached) {

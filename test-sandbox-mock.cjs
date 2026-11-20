@@ -15,7 +15,7 @@ function mockFs(options = {}) {
   const fs = {
     filesystems: { IDBFS: {} },
     mkdir(path) { if (dirs.has(path)) throw new Error('EEXIST'); dirs.add(path); },
-    analyzePath(path) { return { exists: dirs.has(path) }; },
+    analyzePath(path) { return { exists: dirs.has(path) || files.has(path) }; },
     mkdirTree(path) { let current = ''; for (const part of path.split('/').filter(Boolean)) { current += '/' + part; dirs.add(current); } },
     mount(_filesystem, _options, path) { if (options.mountError) throw options.mountError; dirs.add(path); },
     syncfs(populate, callback) { syncCalls.push(populate); setImmediate(() => callback(options.syncError || null)); },
@@ -57,6 +57,88 @@ function createRuntime(options = {}) {
     runPython() { return '1.2.3'; }
   };
   return { runtime, files, syncCalls };
+}
+
+async function makeDownloadHarness() {
+  const modulePath = require.resolve('./sandbox.js');
+  delete require.cache[modulePath];
+  const localSandbox = require('./sandbox.js');
+  const files = new Map();
+  const dirs = new Set(['/workspace']);
+  const mock = { clicked: [], appended: [], removed: [], revoked: [], blobs: [], anchors: [], urlCounter: 0 };
+  const originalGlobals = { loadPyodide: global.loadPyodide, Blob: global.Blob, URL: global.URL, document: global.document };
+  const fs = {
+    filesystems: { IDBFS: {} },
+    mkdir(path) { if (dirs.has(path)) throw new Error('EEXIST'); dirs.add(path); },
+    analyzePath(path) { return { exists: dirs.has(path) || files.has(path) }; },
+    mkdirTree(path) { let current = ''; for (const part of path.split('/').filter(Boolean)) { current += '/' + part; dirs.add(current); } },
+    mount(_type, _options, path) { dirs.add(path); },
+    syncfs(_populate, callback) { setImmediate(() => callback(null)); },
+    writeFile(path, value, options) {
+      files.set(path, options && options.encoding === 'utf8' ? Buffer.from(String(value)) : Buffer.from(value));
+    },
+    readFile(path, options) {
+      if (!files.has(path)) throw new Error('ENOENT: ' + path);
+      const bytes = files.get(path);
+      return options && options.encoding === 'utf8' ? bytes.toString('utf8') : new Uint8Array(bytes);
+    },
+    readdir(path) {
+      if (!dirs.has(path)) throw new Error('ENOENT: ' + path);
+      const prefix = path.replace(/\/$/, '') + '/';
+      const names = new Set(['.', '..']);
+      for (const candidate of [...dirs, ...files.keys()]) if (candidate.startsWith(prefix)) {
+        const rest = candidate.slice(prefix.length);
+        if (rest) names.add(rest.split('/')[0]);
+      }
+      return [...names];
+    },
+    unlink(path) { if (!files.delete(path)) throw new Error('ENOENT: ' + path); }
+  };
+  const runtime = {
+    FS: fs, loadedPackages: {},
+    loadPackage: async () => {},
+    pyimport: () => ({ install: async () => {}, destroy() {} }),
+    runPython: () => '1.0.0',
+    runPythonAsync: async (program) => {
+      if (program.includes("open('x.csv'")) {
+        const target = program.includes("os.chdir('/workspace')") ? '/workspace/x.csv' : '/home/pyodide/x.csv';
+        files.set(target, Buffer.from('a,b'));
+      }
+      return { toJs: () => ['', '', null], destroy() {} };
+    }
+  };
+  global.loadPyodide = async () => runtime;
+  global.Blob = class {
+    constructor(parts, options = {}) {
+      this.parts = parts;
+      this.type = options.type || '';
+      this.size = parts.reduce((total, part) => total + part.length, 0);
+      mock.blobs.push(this);
+    }
+  };
+  global.URL = {
+    createObjectURL(blob) { const url = 'blob:mock-' + (++mock.urlCounter); mock.urlByBlob = mock.urlByBlob || new Map(); mock.urlByBlob.set(url, blob); return url; },
+    revokeObjectURL(url) { mock.revoked.push(url); }
+  };
+  global.document = {
+    createElement(tag) {
+      const anchor = { tag, style: {}, href: '', download: '', click() { mock.clicked.push(tag); } };
+      mock.anchors.push(anchor);
+      return anchor;
+    },
+    body: { appendChild(anchor) { mock.appended.push(anchor); }, removeChild(anchor) { mock.removed.push(anchor); } }
+  };
+  const boot = await localSandbox.bootSandbox();
+  assert.equal(boot.ok, true);
+  return {
+    sandbox: localSandbox, files, mock, runtime,
+    restore() {
+      for (const [key, value] of Object.entries(originalGlobals)) {
+        if (value === undefined) delete global[key]; else global[key] = value;
+      }
+    },
+    async flushDownloadCleanup() { await new Promise((resolve) => setTimeout(resolve, 120)); }
+  };
 }
 
 (async () => {
@@ -133,10 +215,11 @@ function createRuntime(options = {}) {
     let clicked = false;
     global.document = {
       body: { appendChild() {} },
-      createElement: () => ({ click() { clicked = true; }, remove() {}, set href(value) { this._href = value; }, set download(value) { this._download = value; } })
+      createElement: () => ({ style: {}, click() { clicked = true; }, remove() {}, set href(value) { this._href = value; }, set download(value) { this._download = value; } })
     };
     const result = await sandbox.download('/workspace/nested/a.txt');
-    assert.deepEqual(result, { ok: true });
+    assert.equal(result.ok, true);
+    assert.equal(result.filename, 'a.txt');
     assert.equal(clicked, true);
     delete global.document;
   });
@@ -344,6 +427,166 @@ function createRuntime(options = {}) {
     const app = fs.readFileSync(require.resolve('./app.js'), 'utf8');
     assert.ok(app.indexOf('await cleanupAppServiceWorkers();') < app.indexOf('async function init()'));
     assert.match(app, /swPurged_v3/);
+  });
+  await test('download pipeline: absolute workspace CSV returns metadata, MIME, and triggers attached anchor', async () => {
+    const h = await makeDownloadHarness();
+    try {
+      await h.sandbox.write_file('/workspace/a.csv', 'a,b\n1,2');
+      const result = await h.sandbox.download('/workspace/a.csv');
+      assert.deepEqual(result, { ok: true, path: '/workspace/a.csv', filename: 'a.csv', size: 7 });
+      assert.equal(h.mock.blobs.at(-1).type, 'text/csv;charset=utf-8');
+      assert.deepEqual(h.mock.clicked, ['a']);
+      assert.equal(h.mock.appended.length, 1);
+      await h.flushDownloadCleanup();
+      assert.equal(h.mock.removed.length, 1);
+      assert.deepEqual(h.mock.revoked, ['blob:mock-1']);
+    } finally { h.restore(); }
+  });
+  await test('download pipeline: relative path resolves inside /workspace', async () => {
+    const h = await makeDownloadHarness();
+    try {
+      await h.sandbox.write_file('/workspace/a.csv', 'x');
+      const result = await h.sandbox.download('a.csv');
+      assert.equal(result.path, '/workspace/a.csv');
+      assert.equal(result.filename, 'a.csv');
+      await h.flushDownloadCleanup();
+    } finally { h.restore(); }
+  });
+  await test('download pipeline: missing path returns tried paths and inventory without clicking', async () => {
+    const h = await makeDownloadHarness();
+    try {
+      const result = await h.sandbox.download('/workspace/missing.csv');
+      assert.match(result.error, /File not found at \/workspace\/missing\.csv/);
+      assert.deepEqual(result.triedPaths, ['/workspace/missing.csv']);
+      assert.match(result.error, /Files in \/workspace: \[\]/);
+      assert.equal(h.mock.clicked.length, 0);
+    } finally { h.restore(); }
+  });
+  await test('download pipeline: outside absolute path falls back to workspace basename', async () => {
+    const h = await makeDownloadHarness();
+    try {
+      await h.sandbox.write_file('/workspace/a.txt', 'fallback');
+      const result = await h.sandbox.download('/wrong/path/a.txt');
+      assert.equal(result.path, '/workspace/a.txt');
+      assert.equal(result.filename, 'a.txt');
+      await h.flushDownloadCleanup();
+    } finally { h.restore(); }
+  });
+  await test('download pipeline: MIME mapping covers text, office, image, archive, unknown, and extensionless files', async () => {
+    const h = await makeDownloadHarness();
+    try {
+      const pairs = [
+        ['one.csv', 'text/csv;charset=utf-8'], ['two.txt', 'text/plain;charset=utf-8'],
+        ['three.json', 'application/json;charset=utf-8'], ['four.md', 'text/markdown;charset=utf-8'],
+        ['five.html', 'text/html;charset=utf-8'], ['six.pdf', 'application/pdf'],
+        ['seven.png', 'image/png'], ['eight.jpg', 'image/jpeg'], ['nine.jpeg', 'image/jpeg'],
+        ['ten.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
+        ['eleven.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
+        ['twelve.pptx', 'application/vnd.openxmlformats-officedocument.presentationml.presentation'],
+        ['thirteen.zip', 'application/zip'], ['fourteen.unknown', 'application/octet-stream'],
+        ['noextension', 'application/octet-stream']
+      ];
+      for (const [name, mime] of pairs) {
+        await h.sandbox.write_file('/workspace/' + name, 'x');
+        const result = await h.sandbox.download('/workspace/' + name);
+        assert.equal(result.ok, true, name);
+        assert.equal(h.mock.blobs.at(-1).type, mime, name);
+      }
+      await h.flushDownloadCleanup();
+    } finally { h.restore(); }
+  });
+  await test('download pipeline: filename with spaces and non-ASCII is preserved exactly', async () => {
+    const h = await makeDownloadHarness();
+    try {
+      const filename = 'my résumé final.csv';
+      await h.sandbox.write_file('/workspace/' + filename, 'a,b');
+      const result = await h.sandbox.download('/workspace/' + filename);
+      assert.equal(result.filename, filename);
+      assert.equal(h.mock.anchors.at(-1).download, filename);
+      await h.flushDownloadCleanup();
+    } finally { h.restore(); }
+  });
+  await test('download pipeline: run_python relative writes land in /workspace after CWD setup', async () => {
+    const h = await makeDownloadHarness();
+    try {
+      await h.sandbox.run_python("open('x.csv','w').write('a,b')");
+      assert.ok((await h.sandbox.list_dir('/workspace')).entries.includes('x.csv'));
+      assert.ok(h.files.has('/workspace/x.csv'));
+    } finally { h.restore(); }
+  });
+  await test('download pipeline: binary bytes are preserved in Blob input', async () => {
+    const h = await makeDownloadHarness();
+    try {
+      h.runtime.FS.writeFile('/workspace/raw.bin', new Uint8Array([0, 255, 10, 1]));
+      const result = await h.sandbox.download('/workspace/raw.bin');
+      assert.equal(result.size, 4);
+      assert.deepEqual(Array.from(h.mock.blobs.at(-1).parts[0]), [0, 255, 10, 1]);
+      await h.flushDownloadCleanup();
+    } finally { h.restore(); }
+  });
+  await test('download pipeline: delayed cleanup removes anchor and revokes object URL', async () => {
+    const h = await makeDownloadHarness();
+    try {
+      await h.sandbox.write_file('/workspace/cleanup.txt', 'cleanup');
+      await h.sandbox.download('/workspace/cleanup.txt');
+      assert.equal(h.mock.removed.length, 0);
+      await h.flushDownloadCleanup();
+      assert.equal(h.mock.removed.length, 1);
+      assert.deepEqual(h.mock.revoked, ['blob:mock-1']);
+    } finally { h.restore(); }
+  });
+  await test('download pipeline: existing absolute path is used before workspace fallback', async () => {
+    const h = await makeDownloadHarness();
+    try {
+      h.runtime.FS.writeFile('/elsewhere/data.txt', 'absolute');
+      const result = await h.sandbox.download('/elsewhere/data.txt');
+      assert.equal(result.path, '/elsewhere/data.txt');
+      await h.flushDownloadCleanup();
+    } finally { h.restore(); }
+  });
+  await test('download pipeline: URL construction failure is returned in-band with tried paths', async () => {
+    const h = await makeDownloadHarness();
+    try {
+      await h.sandbox.write_file('/workspace/fail.csv', 'x');
+      global.URL.createObjectURL = () => { throw new Error('mock URL failure'); };
+      const result = await h.sandbox.download('/workspace/fail.csv');
+      assert.match(result.error, /mock URL failure/);
+      assert.deepEqual(result.triedPaths, ['/workspace/fail.csv']);
+      assert.equal(h.mock.clicked.length, 0);
+    } finally { h.restore(); }
+  });
+  await test('download pipeline: uppercase extension maps case-insensitively', async () => {
+    const h = await makeDownloadHarness();
+    try {
+      await h.sandbox.write_file('/workspace/REPORT.CSV', 'x');
+      const result = await h.sandbox.download('/workspace/REPORT.CSV');
+      assert.equal(result.filename, 'REPORT.CSV');
+      assert.equal(h.mock.blobs.at(-1).type, 'text/csv;charset=utf-8');
+      await h.flushDownloadCleanup();
+    } finally { h.restore(); }
+  });
+  await test('download pipeline: relative nested paths retain directories while returning basename', async () => {
+    const h = await makeDownloadHarness();
+    try {
+      await h.sandbox.write_file('/workspace/nested/inner.csv', 'x');
+      const result = await h.sandbox.download('nested/inner.csv');
+      assert.equal(result.path, '/workspace/nested/inner.csv');
+      assert.equal(result.filename, 'inner.csv');
+      await h.flushDownloadCleanup();
+    } finally { h.restore(); }
+  });
+  await test('download pipeline: tool callback receives filename and byte metadata for chat confirmation', async () => {
+    let observed;
+    const call = { id: 'download-meta', function: { name: 'download', arguments: '{"path":"/workspace/data.csv"}' } };
+    const result = await aiTools.executeToolCall(call, {
+      ready: true,
+      computer: { download: async () => ({ ok: true, path: '/workspace/data.csv', filename: 'data.csv', size: 234 }) },
+      onDownload: (filename, metadata) => { observed = { filename, size: metadata.size, path: metadata.path }; }
+    });
+    assert.deepEqual(observed, { filename: 'data.csv', size: 234, path: '/workspace/data.csv' });
+    assert.deepEqual(JSON.parse(result.content), { ok: true, path: '/workspace/data.csv', filename: 'data.csv', size: 234 });
+    const app = fs.readFileSync(require.resolve('./app.js'), 'utf8');
+    assert.match(app, /📥 Downloaded " \+ filename \+ " \(" \+ Number\(result && result\.size/);
   });
   console.log(`${tests}/${tests + (process.exitCode ? 1 : 0)} mock tests passed`);
   delete global.document;

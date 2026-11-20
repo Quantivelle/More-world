@@ -155,6 +155,11 @@
       if (!pyodide) return { error: "Sandbox is not booted" };
       const source = JSON.stringify(String(code == null ? "" : code));
       const program = [
+        "import os",
+        "try:",
+        "    os.chdir('/workspace')",
+        "except Exception:",
+        "    pass",
         "import sys, io, traceback",
         "_ai_out = io.StringIO()",
         "_ai_err = io.StringIO()",
@@ -215,22 +220,96 @@
   }
 
   async function download(path) {
+    const triedPaths = [];
+    let objectUrl = "";
+    let anchor = null;
+    let appended = false;
     try {
-      if (!pyodide) return { error: "Sandbox is not booted" };
-      if (typeof document === "undefined" || typeof URL === "undefined") throw new Error("Browser download is unavailable");
-      const filePath = ensureWorkspacePath(path);
-      const data = pyodide.FS.readFile(filePath);
-      const blob = new Blob([data]);
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = filePath.split("/").pop() || "download";
-      document.body.appendChild(anchor);
+      if (!pyodide) return { error: "Sandbox is not booted", triedPaths };
+      if (typeof document === "undefined" || typeof URL === "undefined" || typeof Blob === "undefined") {
+        throw new Error("Browser download is unavailable");
+      }
+      const downloadDocument = document;
+      const downloadUrlApi = URL;
+      const rawPath = String(path == null ? "" : path).replace(/\\/g, "/");
+      if (!rawPath) throw new Error("A file path is required");
+      if (rawPath.split("/").includes("..")) throw new Error("Path traversal is not allowed");
+      const pathParts = rawPath.split("/").filter((part) => part && part !== ".");
+      const normalizedPath = (rawPath.startsWith("/") ? "/" : "") + pathParts.join("/");
+      const candidates = normalizedPath.startsWith("/")
+        ? [normalizedPath]
+        : ["/workspace/" + normalizedPath];
+      if (normalizedPath.startsWith("/") && normalizedPath !== "/workspace" && !normalizedPath.startsWith("/workspace/")) {
+        const basename = normalizedPath.split("/").filter(Boolean).pop() || "";
+        if (basename) candidates.push("/workspace/" + basename);
+      }
+
+      let resolvedPath = "";
+      let bytes = null;
+      let lastReadError = null;
+      for (const candidate of [...new Set(candidates)]) {
+        triedPaths.push(candidate);
+        try {
+          if (pyodide.FS.analyzePath && !pyodide.FS.analyzePath(candidate).exists) continue;
+          bytes = pyodide.FS.readFile(candidate);
+          resolvedPath = candidate;
+          break;
+        } catch (error) { lastReadError = error; }
+      }
+      if (!resolvedPath) {
+        const fallbackPath = triedPaths[triedPaths.length - 1] || normalizedPath;
+        let entries = [];
+        try {
+          const listing = await list_dir("/workspace");
+          if (Array.isArray(listing.entries)) entries = listing.entries;
+        } catch {}
+        const error = "File not found at " + fallbackPath + ". Files in /workspace: " + JSON.stringify(entries);
+        if (lastReadError && !entries.length) console.warn("[AI Computer] download lookup failed:", lastReadError.message || lastReadError);
+        return { error, triedPaths };
+      }
+
+      const filename = resolvedPath.split("/").pop() || "download";
+      const extension = (filename.match(/\.([^.]+)$/) || ["", ""])[1].toLowerCase();
+      const mimeTypes = {
+        csv: "text/csv;charset=utf-8",
+        txt: "text/plain;charset=utf-8",
+        json: "application/json;charset=utf-8",
+        md: "text/markdown;charset=utf-8",
+        html: "text/html;charset=utf-8",
+        pdf: "application/pdf",
+        png: "image/png",
+        jpg: "image/jpeg",
+        jpeg: "image/jpeg",
+        xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        zip: "application/zip"
+      };
+      const mime = mimeTypes[extension] || "application/octet-stream";
+      const blob = new Blob([bytes], { type: mime });
+      objectUrl = downloadUrlApi.createObjectURL(blob);
+      anchor = downloadDocument.createElement("a");
+      anchor.href = objectUrl;
+      anchor.download = filename;
+      anchor.style.display = "none";
+      downloadDocument.body.appendChild(anchor);
+      appended = true;
       anchor.click();
-      anchor.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-      return { ok: true };
-    } catch (error) { return asError(error); }
+      // TODO: optionally persist successful filenames in sessionStorage.lastDownloads for re-download UI.
+      setTimeout(() => {
+        try { if (appended) downloadDocument.body.removeChild(anchor); } catch {}
+        try { downloadUrlApi.revokeObjectURL(objectUrl); } catch {}
+      }, 100);
+      return { ok: true, path: resolvedPath, size: bytes.length, filename };
+    } catch (error) {
+      if (objectUrl) {
+        try { URL.revokeObjectURL(objectUrl); } catch {}
+      }
+      if (anchor && appended) {
+        try { document.body.removeChild(anchor); } catch {}
+      }
+      return { error: error && error.message ? error.message : String(error), triedPaths };
+    }
   }
 
   async function install_package(name) {
