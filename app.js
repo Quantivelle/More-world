@@ -9902,7 +9902,35 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     }
   }
 
+  async function cleanupAppServiceWorkers() {
+    if (!("serviceWorker" in navigator) || location.protocol === "file:") return;
+    try {
+      const registrations = await navigator.serviceWorker.getRegistrations();
+      const appRoot = new URL("./", location.href);
+      const ownWorkerPaths = new Set([
+        new URL("./sw.js", location.href).pathname,
+        new URL("./coi-serviceworker.js", location.href).pathname,
+      ]);
+      await Promise.all(registrations.filter((registration) => {
+        if (registration.scope !== appRoot.href) return false;
+        return [registration.installing, registration.waiting, registration.active]
+          .filter(Boolean)
+          .some((worker) => {
+            try {
+              const workerUrl = new URL(worker.scriptURL);
+              return workerUrl.origin === location.origin && ownWorkerPaths.has(workerUrl.pathname);
+            } catch { return false; }
+          });
+      }).map((registration) => registration.unregister().catch(() => false)));
+      // This app intentionally runs without a service worker: disabling its
+      // registration avoids background update activations and stale PWA shells.
+    } catch (error) {
+      console.warn("[service worker] cleanup skipped:", error && error.message ? error.message : error);
+    }
+  }
+
   async function init() {
+    void cleanupAppServiceWorkers();
     void startAIComputer();
     load();
     memLoad();
@@ -9942,26 +9970,6 @@ Rules: only save personal, durable facts about the user — never secrets, crede
         $("#input").focus();
       }
     } catch {}
-
-    if ("serviceWorker" in navigator && location.protocol !== "file:") {
-      navigator.serviceWorker
-        .register("./sw.js")
-        .then((reg) => {
-          // Activate updates in the background. Do not reload the open chat:
-          // it may contain an in-progress response or unsaved composer text.
-          reg.addEventListener("updatefound", () => {
-            const sw = reg.installing;
-            if (!sw) return;
-            sw.addEventListener("statechange", () => {
-              if (sw.state === "installed" && navigator.serviceWorker.controller) {
-                sw.postMessage({ type: "SKIP_WAITING" });
-              }
-            });
-          });
-          setInterval(() => reg.update().catch(() => {}), 60 * 60 * 1000);
-        })
-        .catch(() => {});
-    }
 
     // debug/inspection handle (also used by the test snippets)
     window.OpenChat = {
