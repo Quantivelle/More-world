@@ -5,7 +5,7 @@
    ============================================================ */
 (async () => {
   "use strict";
-  void cleanupAppServiceWorkers();
+  const appServiceWorkerCleanup = cleanupAppServiceWorkers();
 
   /* ---------------------------------------------------------
      0. helpers
@@ -10098,6 +10098,9 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     window.aiComputer.ready = false;
     renderAiBootBanner();
     _aiBootPromise = (async () => {
+      // Retire any legacy service worker before retrying module fetches; stale workers
+      // can otherwise keep returning cached 404s for this helper and the sandbox.
+      await appServiceWorkerCleanup;
       let tools = window.AIComputerTools || window.aiComputerTools;
       if (!tools || typeof tools.createEnsureAiComputer !== "function") {
         // The classic deferred script can fail transiently or under a nested URL.
