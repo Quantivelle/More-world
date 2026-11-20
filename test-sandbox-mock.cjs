@@ -661,6 +661,53 @@ async function makeDownloadHarness() {
     assert.equal(state.count, 0);
     assert.equal(app.includes(eventType), false);
   });
+  await test('code suppression: removes wrapper and Python code for tool-associated assistant turn', async () => {
+    const text = 'Here is the code:\n```python\nprint(1)\n```';
+    const calls = [{ id: 'x', function: { name: 'run_python', arguments: '{}' } }];
+    assert.equal(aiTools.preprocessToolAssistantText(text, calls, 'compute'), '');
+  });
+  await test('code suppression: keeps natural-language prose and strips only the code fence', async () => {
+    const text = 'Computing now.\n```python\nprint(1)\n```';
+    const calls = [{ id: 'x', function: { name: 'run_python', arguments: '{}' } }];
+    assert.equal(aiTools.preprocessToolAssistantText(text, calls, 'compute'), 'Computing now.');
+  });
+  await test('code suppression: no tool call preserves the original code block', async () => {
+    const text = '```python\nprint(1)\n```';
+    assert.equal(aiTools.preprocessToolAssistantText(text, null, 'compute'), text);
+    assert.match(fs.readFileSync(require.resolve('./app.js'), 'utf8'), /showPython: requestedCode \|\| !isToolTurn/);
+  });
+  await test('code suppression: explicit user request bypasses stripping and Markdown hides only by opt-out', async () => {
+    const text = '```python\nprint(1)\n```';
+    const calls = [{ id: 'x', function: { name: 'run_python', arguments: '{}' } }];
+    assert.equal(aiTools.userExplicitlyRequestsCode('show me the code you used'), true);
+    assert.equal(aiTools.preprocessToolAssistantText(text, calls, 'show me the code you used'), text);
+    assert.equal(aiTools.userExplicitlyRequestsCode('how did you do it? what code did you use?'), true);
+  });
+  await test('code suppression: tool stdout gets a concise line and full collapsed-details payload', async () => {
+    const output = 'a'.repeat(5000);
+    const view = aiTools.formatToolResultStatus({ name: 'run_python', result: { stdout: output, stderr: '' }, durationMs: 300 });
+    assert.equal(view.line, '🟢 run_python · 0.3s · stdout 5000 chars');
+    assert.ok(view.rawOutput.includes(output));
+    const app = fs.readFileSync(require.resolve('./app.js'), 'utf8');
+    assert.match(app, /<details><summary>Raw output<\/summary><pre>/);
+    assert.doesNotMatch(app.match(/function toolResultRowHtml\(item\) \{[\s\S]*?\n  \}/)[0], /<details[^>]*open/);
+    assert.doesNotMatch(view.line, /```/);
+  });
+  await test('code suppression: three sequential sandbox calls yield three compact statuses and no tool bubbles', async () => {
+    const calls = [0, 1, 2].map((i) => ({ id: 'seq-' + i, function: { name: 'run_python', arguments: JSON.stringify({ code: 'print(' + i + ')' }) } }));
+    const result = await aiTools.handleToolResponse({ tool_calls: calls }, [], {
+      ready: true,
+      computer: { run_python: async (code) => ({ stdout: code.slice(6, -1), stderr: '' }) }
+    });
+    const statuses = result.toolMessages.map((item) => aiTools.formatToolResultStatus({ ...item, code: item.result && item.result.code }));
+    assert.equal(statuses.length, 3);
+    assert.equal(statuses.filter((item) => item.line.startsWith('🟢 run_python')).length, 3);
+    assert.equal(statuses.some((item) => item.line.includes('```')), false);
+    const app = fs.readFileSync(require.resolve('./app.js'), 'utf8');
+    assert.match(app, /assistant\.toolResults = \(assistant\.toolResults \|\| \[\]\)\.concat\(statusItems\)/);
+    assert.match(app, /hidden: true, created: Date\.now\(\)/);
+    assert.match(app, /assistant\.toolResults = \(assistant\.toolResults \|\| \[\]\)\.concat\(statusItems\)[\s\S]*?statusHost\.innerHTML/);
+  });
   console.log(`${tests}/${tests + (process.exitCode ? 1 : 0)} mock tests passed`);
   delete global.document;
 })();
