@@ -2208,6 +2208,9 @@ Never explain. Output only the JSON.`;
     // Python stdout is internal tool data: hold it for the model's synthesis pass,
     // never render raw sandbox output as the assistant's user-facing answer.
     const sandboxResults = [];
+    const visibleToolWarnings = [];
+    const downloadedToolLines = [];
+    let sandboxToolRounds = 0;
     if (sys) messages.push({ role: "system", content: sys });
     // a regeneration only shows the model the history up to that point
     for (const m of opts.history || chat.msgs) {
@@ -2423,6 +2426,8 @@ Never explain. Output only the JSON.`;
           body: JSON.stringify({
             model,
             messages: msgs,
+            tools: window.aiComputer && Array.isArray(window.aiComputer.schema) ? window.aiComputer.schema : [],
+            tool_choice: "auto",
             temperature: 0.7,
             // long documents need room to breathe; models that cap lower
             // are retried below with the old limit
@@ -2507,6 +2512,7 @@ Never explain. Output only the JSON.`;
         });
         let buf = "";
         let sawDone = false;
+        let clientToolResponse = null;
         let finishReason = "";
         for (;;) {
           const { value, done } = await readStreamChunk();
@@ -2533,6 +2539,17 @@ Never explain. Output only the JSON.`;
               // the server tells us what it is doing (a web search it runs
               // by itself while it answers)
               const meta = j.__openchat;
+              if (meta && meta.type === "client_tool_calls") {
+                clientToolResponse = meta;
+                suppressToolContent = true;
+                acc = "";
+                assistant.content = "";
+                setStatusFor(chat, "sandboxrunning", "🖥️ running AI Computer tools…", assistant);
+                const activeToolNode = $("#threadInner").querySelector('[data-id="' + assistant.id + '"]');
+                const activeToolBody = activeToolNode && activeToolNode.querySelector(".body");
+                if (activeToolBody) activeToolBody.textContent = "";
+                continue;
+              }
               if (meta && meta.type === "empty_answer") {
                 if (!acc) acc = meta.text || "";
                 setStatusFor(chat, "error", "The model returned no answer");
@@ -2705,6 +2722,57 @@ Never explain. Output only the JSON.`;
             } catch {}
           }
         }
+        if (clientToolResponse) {
+          if (sandboxToolRounds >= 8) {
+            const message = "AI Computer stopped after the maximum of 8 tool-call rounds.";
+            visibleToolWarnings.push("⚠️ tool failed: " + message);
+            window.aiComputer.toolErrors.push(message);
+            acc = "⚠️ tool failed: " + message;
+            setStatusFor(chat, "error", message, assistant);
+            break;
+          }
+          sandboxToolRounds++;
+          if (!window.AIComputerTools) await import("./ai-computer-tools.js");
+          const calls = Array.isArray(clientToolResponse.tool_calls) ? clientToolResponse.tool_calls : [];
+          const fullCalls = Array.isArray(clientToolResponse.assistant_tool_calls) ? clientToolResponse.assistant_tool_calls : calls;
+          const roundResult = await window.AIComputerTools.handleToolResponse({
+            tool_calls: calls,
+            assistant_tool_calls: fullCalls,
+            tool_results: clientToolResponse.tool_results || [],
+            content: clientToolResponse.content || null,
+          }, msgs, {
+            ready: !!(window.aiComputer && window.aiComputer.ready),
+            computer: window.aiComputer && window.aiComputer.handle,
+            onStatus: (text) => setStatusFor(chat, "sandboxrunning", text, assistant),
+            onFailure: (error, name) => {
+              const warning = "⚠️ tool failed: " + name + " — " + error;
+              visibleToolWarnings.push(warning);
+              window.aiComputer.toolErrors.push({ name, error });
+              setStatusFor(chat, "error", warning, assistant);
+            },
+            onDownload: (filename) => {
+              downloadedToolLines.push("📥 downloaded " + filename);
+              setStatusFor(chat, "sandboxrunning", "📥 downloaded " + filename, assistant);
+            },
+          });
+          if (roundResult.maxReached) {
+            const message = "AI Computer stopped after the maximum of 8 tool-call rounds.";
+            visibleToolWarnings.push("⚠️ tool failed: " + message);
+            acc = "⚠️ tool failed: " + message;
+            break;
+          }
+          msgs = roundResult.messages;
+          assistant.content = "";
+          const at = chat.msgs.indexOf(assistant);
+          const persisted = [roundResult.assistantTurn, ...(roundResult.toolMessages || [])].map((item) => ({
+            role: item.role, content: item.content, tool_call_id: item.tool_call_id,
+            tool_calls: item.tool_calls, created: Date.now(),
+          }));
+          chat.msgs.splice(at < 0 ? chat.msgs.length : at, 0, ...persisted);
+          save();
+          setStatusFor(chat, "sandboxrunning", "AI Computer returned " + (roundResult.toolMessages || []).length + " tool result(s).", assistant);
+          continue;
+        }
         // If the model falls back to the retired PPTX JSON format, give it one
         // clean retry before the final legacy-format suppressor reports failure.
         const pptxCandidate = typeof extractPptxOps === "function"
@@ -2827,6 +2895,8 @@ Never explain. Output only the JSON.`;
       // the UI must never stay stuck because of post-processing
       setBusy(false, chat.id);
       syncStatus();
+      if (visibleToolWarnings.length) acc = (acc ? acc.trimEnd() + "\n\n" : "") + [...new Set(visibleToolWarnings)].join("\n");
+      if (downloadedToolLines.length) acc = (acc ? acc.trimEnd() + "\n\n" : "") + downloadedToolLines.join("\n");
 
       // The PPTX payload must be removed first: the other, more tolerant tool
       // parsers must never repair or interpret anything inside slide HTML.
@@ -4635,10 +4705,10 @@ Guidelines:
 
   /* The model provides semantic HTML and theme colours; the app owns the
      dimensions, typography, spacing and layout CSS. */
-  const SANDBOX_TOOL_DOC = `You are a universal document and data analyzer using Python in an isolated worker. The sandbox is not a security boundary or a hard memory limit.
+  const SANDBOX_TOOL_DOC = `You have an AI Computer: a real browser-local Python runtime with a persistent /workspace filesystem. It is available through the run_python, read_file, write_file, list_dir, delete_file, download, and install_package function tools. Use those tools directly for general computation and workspace/file tasks; do not print Python code fences as a substitute for calling the tools. The sandbox is not a security boundary or a hard memory limit.
 
 === INVOCATION CONTRACT ===
-The Python analyzer is available in this app. Invoke it by emitting exactly one complete executable fenced block labeled python; after your response finishes, the app streams this turn's selected files into the worker and executes that script automatically. For file analysis or computation, you MUST emit the script rather than saying a tool is unavailable. After execution, the app sends Python stdout back to you for a separate synthesis pass; raw stdout and code are never shown in the chat. Print concise, evidence-based findings so you can produce a grounded final answer; do not invent results in surrounding prose.
+Use run_python for calculations, data analysis, file creation/manipulation, and computations. Use the filesystem tools for workspace operations and download to deliver generated files. Python stdout/stderr comes back as tool output; use it to produce a concise, evidence-based final answer and do not invent results. For user-supplied non-image attachments, the app's legacy attachment analyzer may still specifically request a single complete fenced python block to inspect temporary /uploads/ files; only follow that attachment-specific instruction when it is present.
 
 === USER FILES ===
 - Before Python runs, selected attachments are streamed in chunks into the virtual filesystem under /uploads/. No need to ask the user to paste or re-upload them.
@@ -4648,10 +4718,10 @@ The Python analyzer is available in this app. Invoke it by emitting exactly one 
 - Uploaded source files are temporary and removed from the virtual filesystem after each Python execution. Do not rely on them surviving a run or a later turn. Generated root-level outputs are separately collected and cleaned by the app.
 
 === ANALYSIS LIBRARIES ===
-Use only these installed analysis packages: pandas, matplotlib, openpyxl, pypdf, python-docx (import as docx), beautifulsoup4 (import as bs4), lxml, plus Python standard-library modules such as csv, json, math, statistics, pathlib, os, zipfile, re, datetime, and collections. For backward compatibility, fpdf2 (import as fpdf) and python-pptx (import as pptx) remain installed, but do not use Python to generate Word or PowerPoint files: use the dedicated Word and presentation app tools. Do not install or import other packages or transitive dependencies such as numpy, PIL, seaborn, plotly, weasyprint, xlsxwriter, or pypdfium2.
+Numpy, pandas, Pillow, and micropip are preloaded; openpyxl is installed separately with micropip when available. Install additional pure-Python packages on demand with install_package, for example openpyxl, python-docx, python-pptx, pypdf, or beautifulsoup4. Packages requiring native C extensions may not work in WebAssembly. Standard-library modules include csv, json, math, statistics, pathlib, os, zipfile, re, datetime, and collections. Use the dedicated Word and presentation app tools for their native document formats when appropriate.
 
 === PYTHON RULES ===
-- For analysis, put the complete executable script in exactly one fenced block labeled python. Print findings and supporting evidence from the script; the app sends stdout back to you for a synthesis pass and hides raw code/output from the user.
+- For general computation or files, call run_python and the workspace tools rather than emitting code fences. Print findings and supporting evidence; stdout/stderr is returned privately as tool output for your synthesis.
 - For large CSV files, prefer a streaming loop with csv.DictReader or pandas.read_csv(path, chunksize=...), accumulating only the statistics needed. Use encoding="utf-8-sig" when appropriate and handle malformed rows explicitly.
 === PDF PAGE AND LINE COVERAGE (MANDATORY) ===
 - For every PDF analysis, inspect every page in order; never read only reader.pages[0] or stop after the first page. Use len(reader.pages) for the total and enumerate(reader.pages, start=1).
@@ -4663,8 +4733,7 @@ Use only these installed analysis packages: pandas, matplotlib, openpyxl, pypdf,
 - Save requested analysis artifacts at the VFS root. Save charts to /chart.png so the app can attach them to the reply.
 
 === OUTPUT ===
-Use this sandbox ONLY for analysis, data processing, and chart generation (save charts to /chart.png). Do NOT use this sandbox to generate Word documents or PowerPoint presentations. The app has dedicated, faster tools for those—use them instead.
-- For ordinary questions that do not require file analysis or Python computation, answer normally without a Python block.`;
+The AI Computer is general-purpose for Python computation, data processing, and workspace file generation/manipulation. Save outputs under /workspace and call download when the user should receive a file. Do not use it to generate native Word documents or PowerPoint presentations; the app has dedicated tools for those. For ordinary conversation that does not benefit from Python or workspace files, answer normally without calling a computer tool.`;
 
   const PDF_TOOL_DOC = `You can generate a real premium PDF (.pdf) for the user. Before the PDF block, write a short 2-5 line plan describing the PDF purpose, the document style, the visual theme, and the filename. Emit exactly one fenced block using the label pdf:
 
@@ -9811,7 +9880,30 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     });
   }
 
+  window.aiComputer = { handle: null, ready: false, error: "", toolErrors: [], lastToolSummary: "", schema: window.SANDBOX_TOOL_SCHEMA || window.aiComputerToolSchema || [] };
+
+  async function startAIComputer() {
+    try {
+      await Promise.all([import("./sandbox.js"), import("./toolSchema.js"), import("./ai-computer-tools.js")]);
+      const schema = window.SANDBOX_TOOL_SCHEMA || window.aiComputerToolSchema || [];
+      window.aiComputer.schema = schema;
+      window.aiComputerTools = window.AIComputerTools;
+      const handle = await window.aiComputerSandbox.bootSandbox();
+      if (!handle || handle.error) throw new Error(handle && handle.error || "Pyodide boot failed");
+      window.aiComputer.handle = handle;
+      window.aiComputer.ready = true;
+      window.aiComputer.error = "";
+      console.log("AI Computer ready");
+    } catch (error) {
+      window.aiComputer.handle = null;
+      window.aiComputer.ready = false;
+      window.aiComputer.error = error && error.message ? error.message : String(error);
+      console.error("AI Computer boot failed:", window.aiComputer.error);
+    }
+  }
+
   async function init() {
+    void startAIComputer();
     load();
     memLoad();
     applySettings();

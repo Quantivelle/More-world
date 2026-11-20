@@ -1,6 +1,8 @@
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const sandbox = require('./sandbox.js');
 const schemas = require('./toolSchema.js');
+const aiTools = require('./ai-computer-tools.js');
 let tests = 0;
 async function test(name, fn) {
   try { await fn(); tests++; console.log('PASS', name); }
@@ -38,7 +40,7 @@ function createRuntime(options = {}) {
   const runtime = {
     FS: fs,
     loadedPackages: { numpy: true, pandas: true },
-    loadPackage: async (names) => { if (options.preloadError) throw options.preloadError; runtime.preloaded = names; },
+    loadPackage: async (names) => { if (options.preloadError) throw options.preloadError; runtime.preloaded = (runtime.preloaded || []).concat(Array.isArray(names) ? names : [names]); },
     runPythonAsync: async (program) => {
       let stdout = '', stderr = '', error = null;
       if (program.includes("print('hello')")) stdout = 'hello\n';
@@ -50,7 +52,7 @@ function createRuntime(options = {}) {
     },
     pyimport(name) {
       if (name !== 'micropip') throw new Error('unknown module');
-      return { install: async (pkg) => { if (pkg === 'native-pkg') throw new Error('No matching distribution with native C extension'); }, destroy() {} };
+      return { install: async (pkg) => { runtime.installed = (runtime.installed || []).concat(pkg); if (pkg === 'native-pkg') throw new Error('No matching distribution with native C extension'); if (options.failOpenpyxl && pkg === 'openpyxl') throw new Error('No known package with name openpyxl'); }, destroy() {} };
     },
     runPython() { return '1.2.3'; }
   };
@@ -83,8 +85,12 @@ function createRuntime(options = {}) {
     assert.deepEqual(mock.syncCalls, [true]);
   });
   await sandbox.preloadPromise;
-  await test('background preload requests required packages', async () => {
-    assert.deepEqual(mock.runtime.preloaded, ['numpy', 'pandas', 'openpyxl', 'Pillow', 'micropip']);
+  await test('preload uses built-ins only and installs openpyxl separately', async () => {
+    assert.deepEqual(mock.runtime.preloaded, ['numpy', 'pandas', 'micropip', 'Pillow']);
+    assert.deepEqual(mock.runtime.installed, ['openpyxl']);
+    assert.equal(mock.runtime.preloaded.includes('openpyxl'), false);
+    assert.deepEqual(await sandbox.preloadPromise, { loaded: ['numpy', 'pandas', 'micropip', 'Pillow', 'openpyxl'], failed: [] });
+    assert.equal(typeof boot.run_python, 'function');
   });
   await test('write_file then read_file round-trip', async () => {
     assert.deepEqual(await sandbox.write_file('/workspace/t.txt', 'hello world'), { ok: true });
@@ -144,6 +150,104 @@ function createRuntime(options = {}) {
     // Public calls remain guarded even if the current runtime is present: assert missing-file errors are values.
     const results = [await isolated.read_file('/workspace/missing'), await isolated.list_dir('/workspace/missing'), await isolated.delete_file('/workspace/missing')];
     for (const result of results) assert.equal(typeof result.error, 'string');
+  });
+  await test('plain OpenRouter content response passes through without tool traffic', async () => {
+    const messages = [{ role: 'user', content: 'hello' }];
+    const result = await aiTools.handleToolResponse({ choices: [{ message: { content: 'Hi there', role: 'assistant' } }] }, messages, {});
+    assert.equal(result.done, true);
+    assert.equal(result.content, 'Hi there');
+    assert.equal(result.messages, messages);
+  });
+  await test('mock OpenRouter tool_call is executed, added as role tool, and resent', async () => {
+    const requests = [];
+    const messages = [{ role: 'user', content: 'compute' }];
+    const computer = { run_python: async (code) => ({ stdout: code === 'print(2+2)' ? '4\\n' : '', stderr: '' }) };
+    const queue = [
+      { tool_calls: [{ id: 'tc-1', type: 'function', function: { name: 'run_python', arguments: '{"code":"print(2+2)"}' } }] },
+      { choices: [{ message: { role: 'assistant', content: 'Python returned 4.' } }] }
+    ];
+    const guard = aiTools.createToolLoopGuard(8);
+    let current = messages;
+    while (queue.length) {
+      requests.push(current);
+      const response = queue.shift();
+      const turn = await aiTools.handleToolResponse(response, current, { ready: true, computer, guard });
+      if (turn.done) { assert.equal(turn.content, 'Python returned 4.'); break; }
+      current = turn.messages;
+    }
+    assert.equal(requests.length, 2);
+    assert.equal(requests[1].some((m) => m.role === 'assistant' && m.tool_calls), true);
+    assert.equal(requests[1].some((m) => m.role === 'tool' && m.tool_call_id === 'tc-1' && JSON.parse(m.content).stdout === '4\\n'), true);
+  });
+  await test('max-eight guard stops infinite tool-call loops', async () => {
+    const guard = aiTools.createToolLoopGuard(8);
+    let executions = 0;
+    let messages = [];
+    for (let i = 0; i < 9; i++) {
+      const response = { tool_calls: [{ id: 'loop-' + i, function: { name: 'run_python', arguments: '{"code":"pass"}' } }] };
+      const result = await aiTools.handleToolResponse(response, messages, { ready: true, computer: { run_python: async () => { executions++; return { stdout: '' }; } }, guard });
+      if (result.maxReached) { assert.equal(i, 8); break; }
+      messages = result.messages;
+    }
+    assert.equal(executions, 8);
+    assert.equal(guard.iterations, 8);
+  });
+  await test('ready=false returns the specified startup error as a tool result', async () => {
+    const call = { id: 'not-ready', function: { name: 'run_python', arguments: '{"code":"print(1)"}' } };
+    const result = await aiTools.executeToolCall(call, { ready: false, computer: null });
+    assert.deepEqual(JSON.parse(result.content), { error: 'AI Computer still starting, please retry in a few seconds' });
+  });
+  await test('tool execution errors are returned in-band instead of thrown', async () => {
+    const call = { id: 'bad', function: { name: 'read_file', arguments: '{"path":"/workspace/missing"}' } };
+    const result = await aiTools.executeToolCall(call, { ready: true, computer: { read_file: async () => { throw new Error('ENOENT'); } } });
+    assert.deepEqual(JSON.parse(result.content), { error: 'ENOENT' });
+  });
+  await test('all seven OpenAI tools map to the matching sandbox methods', async () => {
+    const calls = [
+      ['run_python', { code: 'print(1)' }, ['print(1)']],
+      ['read_file', { path: '/workspace/a' }, ['/workspace/a']],
+      ['write_file', { path: '/workspace/a', content: 'x' }, ['/workspace/a', 'x']],
+      ['list_dir', { path: '/workspace' }, ['/workspace']],
+      ['delete_file', { path: '/workspace/a' }, ['/workspace/a']],
+      ['download', { path: '/workspace/a' }, ['/workspace/a']],
+      ['install_package', { name: 'pure-pkg' }, ['pure-pkg']]
+    ];
+    const seen = [];
+    const computer = {};
+    for (const [name] of calls) computer[name] = async (...args) => { seen.push([name, ...args]); return { ok: true }; };
+    const downloadNames = [];
+    for (let i = 0; i < calls.length; i++) {
+      const [name, args, expected] = calls[i];
+      const result = await aiTools.executeToolCall({ id: 'map-' + name, function: { name, arguments: JSON.stringify(args) } }, { ready: true, computer, onDownload: (filename) => downloadNames.push(filename) });
+      assert.equal(result.name, name);
+      assert.deepEqual(seen[i], [name, ...expected]);
+    }
+    assert.deepEqual(downloadNames, ['a']);
+  });
+  await test('tool schema is attached to browser global for chat and server use', async () => {
+    assert.equal(global.SANDBOX_TOOL_SCHEMA, schemas);
+    assert.equal(global.SANDBOX_TOOL_SCHEMA.length, 7);
+  });
+  await test('chat sends tool schemas with tool_choice auto and handles streamed client tool calls', async () => {
+    const app = fs.readFileSync(require.resolve('./app.js'), 'utf8');
+    const server = fs.readFileSync(require.resolve('./server.js'), 'utf8');
+    assert.match(app, /tools: window\.aiComputer[\s\S]*?tool_choice: "auto"/);
+    assert.match(app, /meta\.type === "client_tool_calls"[\s\S]*?handleToolResponse/);
+    assert.match(server, /tools\.push\(\.\.\.clientTools\)[\s\S]*?if \(toolAllowed\)[\s\S]*?tools\.push\(\.\.\.webdecide\.toolsFor\(true\)\)/);
+    assert.match(server, /body\.tool_choice = "auto"/);
+    assert.match(server, /type: "client_tool_calls"[\s\S]*?assistant_tool_calls: allCalls/);
+  });
+  await test('openpyxl install failure is isolated from numpy and pandas', async () => {
+    const isolatedPath = require.resolve('./sandbox.js');
+    delete require.cache[isolatedPath];
+    const isolated = require('./sandbox.js');
+    const partialRuntime = createRuntime({ failOpenpyxl: true });
+    global.loadPyodide = async () => partialRuntime.runtime;
+    assert.equal((await isolated.bootSandbox()).ok, true);
+    const preload = await isolated.preloadPromise;
+    assert.deepEqual(preload.loaded, ['numpy', 'pandas', 'micropip', 'Pillow']);
+    assert.deepEqual(preload.failed, ['openpyxl']);
+    assert.equal((await isolated.run_python("print('hello')")).stdout, 'hello\n');
   });
   await test('private-mode IDBFS failure warns and continues without failing writes', async () => {
     const isolatedPath = require.resolve('./sandbox.js');

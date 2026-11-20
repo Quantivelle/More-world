@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI Computer — Founder check</title>
+  <style>
+    :root { font: 15px/1.45 system-ui, sans-serif; color-scheme: light dark; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #121619; color: #f4f6f7; }
+    .banner { position: sticky; top: 0; z-index: 5; padding: .7rem 1rem; background: #6a5600; color: #fff; font-weight: 800; box-shadow: 0 2px 9px #0007; }
+    .banner small { display: block; font-size: .82rem; font-weight: 500; opacity: .9; }
+    details { position: relative; z-index: 4; padding: .55rem 1rem; background: #20272b; border-bottom: 1px solid #ffffff25; }
+    summary { cursor: pointer; font-weight: 700; }
+    .prompts { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: .45rem; margin-top: .65rem; }
+    .prompts button, #copy { border: 1px solid #ffffff38; border-radius: .45rem; background: #303b40; color: #fff; padding: .55rem .7rem; text-align: left; cursor: pointer; }
+    .prompts button:hover, #copy:hover { background: #405058; }
+    .prompts button span { display: block; font-size: .75rem; opacity: .72; margin-bottom: .15rem; }
+    iframe { display: block; width: 100%; height: calc(100vh - 245px); min-height: 34rem; border: 0; background: #f0eee6; }
+    footer { position: sticky; bottom: 0; z-index: 4; display: flex; justify-content: flex-end; padding: .55rem 1rem; background: #20272b; border-top: 1px solid #ffffff25; }
+    #copy { text-align: center; font-weight: 700; }
+    #copyState { align-self: center; margin-right: .75rem; color: #bcf5c9; }
+    @media (max-width: 600px) { iframe { height: calc(100vh - 285px); } }
+  </style>
+</head>
+<body>
+  <header id="aiStatus" class="banner" role="status" aria-live="polite">🟡 AI Computer starting… <small>Loading the browser Python runtime.</small></header>
+  <details open>
+    <summary>Founder checklist — click a prompt to fill the chat</summary>
+    <div class="prompts">
+      <button type="button" data-prompt="Use python to compute 100! and show me the digits"><span>1 · Python / big integer</span>Use python to compute 100! and show me the digits</button>
+      <button type="button" data-prompt="Create a CSV file with 10 rows of sample sales data, then download it"><span>2 · Create and download</span>Create a CSV file with 10 rows of sample sales data, then download it</button>
+      <button type="button" data-prompt="Use pandas to compute the mean of [1,2,3,4,5,6,7,8,9,10]"><span>3 · pandas</span>Use pandas to compute the mean of [1,2,3,4,5,6,7,8,9,10]</button>
+      <button type="button" data-prompt="Write a text file called notes.txt with 3 lines, then list all files in workspace"><span>4 · Workspace files</span>Write a text file called notes.txt with 3 lines, then list all files in workspace</button>
+      <button type="button" data-prompt="Install openpyxl and create an Excel file with a simple table, then download it"><span>5 · Install package / Excel</span>Install openpyxl and create an Excel file with a simple table, then download it</button>
+    </div>
+  </details>
+  <iframe id="chat" title="OpenChat AI Computer"></iframe>
+  <footer><span id="copyState" aria-live="polite"></span><button id="copy" type="button">Copy report</button></footer>
+  <script>
+    (function () {
+      "use strict";
+      const frame = document.getElementById("chat");
+      const banner = document.getElementById("aiStatus");
+      const copyState = document.getElementById("copyState");
+      frame.src = "./index.html";
+      function setBanner(text, color, sub) {
+        banner.style.background = color;
+        banner.innerHTML = "";
+        banner.appendChild(document.createTextNode(text));
+        const small = document.createElement("small");
+        small.textContent = sub || "";
+        banner.appendChild(small);
+      }
+      function poll() {
+        try {
+          const computer = frame.contentWindow.aiComputer;
+          if (computer && computer.ready) {
+            const chatState = frame.contentWindow.OpenChat && frame.contentWindow.OpenChat.S;
+            const note = chatState && chatState.keyOk === false
+              ? "Pyodide is ready, but this server has no OpenRouter key; chat requests cannot reach a model until its server key is configured."
+              : "Pyodide is ready in this chat tab; files stay in this browser.";
+            setBanner('🟢 AI Computer ready — try: "use python to compute 2+2 and show me"', "#08783e", note);
+            setTimeout(poll, 1200);
+            return;
+          }
+          if (computer && computer.error) {
+            setBanner("🔴 Boot failed: " + computer.error, "#a51d27", "Chat remains available for normal conversation; computer tools report the error.");
+            setTimeout(poll, 1500);
+            return;
+          }
+          setBanner("🟡 Starting… (boot in progress)", "#6a5600", "Waiting for Pyodide and browser workspace initialization.");
+        } catch (error) {
+          setBanner("🔴 Chat frame error: " + (error.message || error), "#a51d27", "Could not read status from the embedded chat.");
+        }
+        setTimeout(poll, 700);
+      }
+      frame.addEventListener("load", () => setTimeout(poll, 250));
+      setTimeout(poll, 1000);
+      document.querySelectorAll("[data-prompt]").forEach((button) => button.addEventListener("click", () => {
+        try {
+          const input = frame.contentDocument.querySelector("#input");
+          if (!input) throw new Error("Chat input is not ready yet");
+          input.value = button.getAttribute("data-prompt") || "";
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          input.focus();
+          input.scrollIntoView({ block: "nearest" });
+        } catch (error) {
+          copyState.textContent = error.message || String(error);
+        }
+      }));
+      function reportText() {
+        let state = banner.textContent.trim();
+        let last = "";
+        let errors = [];
+        try {
+          const w = frame.contentWindow;
+          const computer = w.aiComputer || {};
+          errors = Array.isArray(computer.toolErrors) ? computer.toolErrors.map((item) => typeof item === "string" ? item : (item.name || "tool") + ": " + (item.error || "error")) : [];
+          const openChat = w.OpenChat;
+          const chats = openChat && openChat.S && openChat.S.chats || [];
+          const chat = chats.find((item) => item.id === openChat.S.activeChatId) || chats[chats.length - 1];
+          const messages = chat && chat.msgs || [];
+          const assistant = [...messages].reverse().find((item) => item.role === "assistant" && item.content);
+          last = assistant ? String(assistant.content) : "(no assistant message yet)";
+        } catch (error) { errors.push("Report read failed: " + (error.message || error)); }
+        return "AI COMPUTER FOUNDER REPORT\nSTATUS: " + state + "\n\nLAST ASSISTANT MESSAGE:\n" + last + "\n\nTOOL ERRORS:\n" + (errors.length ? errors.join("\n") : "none");
+      }
+      document.getElementById("copy").addEventListener("click", async () => {
+        const text = reportText();
+        try {
+          await navigator.clipboard.writeText(text);
+          copyState.textContent = "Report copied.";
+        } catch (_) {
+          const area = document.createElement("textarea");
+          area.value = text; document.body.appendChild(area); area.select();
+          const ok = document.execCommand("copy"); area.remove();
+          copyState.textContent = ok ? "Report copied." : "Could not copy report.";
+        }
+      });
+    })();
+  </script>
+</body>
+</html>
