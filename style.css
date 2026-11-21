@@ -425,6 +425,13 @@ svg.sprite{position:absolute;width:0;height:0;overflow:hidden}
   font-weight:600;font-size:12.5px;color:#2d2d2d;
 }
 .card-sub{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px;color:#6b6b6b}
+.msg-attachment.thumb-card{flex-direction:column;align-items:stretch;gap:7px;padding:8px}
+.msg-attachment.thumb-card .thumb{display:block;width:100%;height:120px;object-fit:cover;border-radius:5px}
+.msg-attachment.thumb-card .card-txt{padding:0 4px 4px}
+.msg-attachment.thumb-card .card-name{max-width:100%}
+
+/* the sent-message image grid: the photo is the card, never a floating strip */
+.msg-attachments.thumb-grid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
 
 /* ---------- 4+ files: one compact block, expands in place ---------- */
 .msg-attachments.single{display:block}
