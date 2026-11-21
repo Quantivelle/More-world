@@ -3003,13 +3003,20 @@ Never explain. Output only the JSON.`;
     const restoredItems = [];
     for (const saved of savedFiles) {
       const item = { ...saved, dataURL: null, text: null };
-      if (/^image\//i.test(String(item.file && item.file.type || "")) && item.file.size <= 2.5e6) {
-        try { item.dataURL = await readAsDataURL(item.file); } catch {}
-      } else if (item.file && item.file.size <= 25e6) {
+      if (/^image\//i.test(String(item.file && item.file.type || ""))) {
+        // images: only the vision-sized ones get re-derived, never the
+        // over-vision-size ones — OCR is a chunky consent-gated first-use
+        // flow, not a silent re-read on every edit
+        if (item.file && item.file.size <= 2.5e6) {
+          try { item.dataURL = await readAsDataURL(item.file); } catch {}
+        }
+      } else if (item.file) {
+        // non-images: the registry's device-aware cap decides, not a fixed gate
         try {
           const ex = await extractFile(item.file);
           item.kind = ex.kind || "file";
           item.text = ex.text || "";
+          item.meta = ex.meta || null;
         } catch {}
       }
       restoredItems.push(item);
@@ -3077,7 +3084,7 @@ Never explain. Output only the JSON.`;
       if (savedFiles.length) {
         const extracted = [];
         for (const item of savedFiles) {
-          if (item && item.file && !/^image\//i.test(String(item.file.type || "")) && item.file.size <= 25e6) {
+          if (item && item.file && !/^image\//i.test(String(item.file.type || ""))) {
             try {
               const ex = await extractFile(item.file);
               if (ex && ex.text) extracted.push({ name: item.name || item.file.name, kind: ex.kind || "file", text: ex.text.slice(0, 120000) });
@@ -8375,215 +8382,79 @@ Rules: only save personal, durable facts about the user — never secrets, crede
   }
 
   /* ---------- direct PDF (no library, no print dialog) ---------- */
-  /* ---------- the editable document editor ---------- */
+  /* ---------- file extraction (the registry) ---------- */
   /* ---------------------------------------------------------
-     19c. DOCUMENT FORMATS  (mirrors the APK: pdf, docx, xlsx,
-     odt/ods/odp, epub, rtf, md, txt, csv, html, json)
+     19c. FILE IMPORTS (the registry)
          Everything is parsed on the device — no upload, no
-         library, no cloud.
+         server round-trip. The four tools live in js/extract.js
+         (clawpdf / officeParser / native chunked text /
+         litert-ocr). The chip calls one function — extractFile —
+         and it routes through the registry, which picks the
+         adapter by magic bytes.
      --------------------------------------------------------- */
 
-  /* ---------- zip ---------- */
-  async function inflateRaw(bytes) {
-    const ds = new DecompressionStream("deflate-raw");
-    const stream = new Blob([bytes]).stream().pipeThrough(ds);
-    return new Uint8Array(await new Response(stream).arrayBuffer());
+  /* OCR consent: the first-use download of the model files is asked
+     once per browser session. Shared by the upload path and the debug
+     handle — never silent. */
+  async function ocrFirstRunConsent() {
+    try {
+      if (sessionStorage.getItem("openchat.ocr.consent") === "1") return true;
+    } catch {}
+    if (typeof confirm !== "function") return false;
+    const ok = confirm(
+      "Read an image's text with OCR?\n\n" +
+      "The image tool (litert-ocr) downloads ~34 MB of model files from a CDN on first use. Images never " +
+      "leave your device. Subsequent uses in this browser session will not ask again."
+    );
+    try { if (ok) sessionStorage.setItem("openchat.ocr.consent", "1"); } catch {}
+    return ok;
   }
-  async function zipRead(buf) {
-    const dv = new DataView(buf);
-    const len = buf.byteLength;
-    let eocd = -1;
-    for (let i = len - 22; i >= Math.max(0, len - 66000); i--) {
-      if (dv.getUint32(i, true) === 0x06054b50) {
-        eocd = i;
-        break;
-      }
-    }
-    if (eocd < 0) throw new Error("not a zip container");
-    const count = dv.getUint16(eocd + 10, true);
-    let off = dv.getUint32(eocd + 16, true);
-    const out = {};
-    const dec = new TextDecoder();
-    for (let i = 0; i < count; i++) {
-      if (off + 46 > len || dv.getUint32(off, true) !== 0x02014b50) break;
-      const method = dv.getUint16(off + 10, true);
-      const compSize = dv.getUint32(off + 20, true);
-      const nameLen = dv.getUint16(off + 28, true);
-      const extraLen = dv.getUint16(off + 30, true);
-      const commentLen = dv.getUint16(off + 32, true);
-      const localOff = dv.getUint32(off + 42, true);
-      const name = dec.decode(new Uint8Array(buf, off + 46, nameLen));
-      const lNameLen = dv.getUint16(localOff + 26, true);
-      const lExtraLen = dv.getUint16(localOff + 28, true);
-      const start = localOff + 30 + lNameLen + lExtraLen;
-      const raw = new Uint8Array(buf, start, compSize);
-      out[name] = method === 0 ? raw : await inflateRaw(raw);
-      off += 46 + nameLen + extraLen + commentLen;
-    }
-    return out;
-  }
-  /* ---------- text helpers ---------- */
-  const xmlText = (xml) =>
-    String(xml)
-      .replace(/<w:tab[^>]*\/>/g, "\t")
-      .replace(/<w:br[^>]*\/>/g, "\n")
-      .replace(/<[^>]+>/g, "")
-      .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&apos;/g, "'");
-  const decodeEntities = (s) =>
-    String(s)
-      .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&")
-      .replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&nbsp;/g, " ");
 
-  /* ---------- importers ---------- */
+  /* Honest phase toasts — never pretend to know byte counts. */
+  function ocrProgressToast(ev) {
+    const msg = ev && (ev.message || ev.phase);
+    if (msg) toast(`OCR: ${msg}`);
+  }
+
+  /* Short reason for the chip label — the full message stays on the tooltip. */
+  function shortExtractError(msg) {
+    const s = String(msg || "unreadable").replace(/\s+/g, " ").trim();
+    return s.length > 90 ? s.slice(0, 87) + "…" : s;
+  }
+
+  /* One function — the chip calls this, and it calls the registry.
+     Returns the registry envelope { tool, kind, text, title, meta, routerNote? }.
+     A declined OCR consent is NOT an error — it is an honest empty envelope
+     whose meta says the OCR was declined, so the chip and the model can say so. */
   async function extractFile(file) {
-    const name = (file.name || "").toLowerCase();
-    const ext = (name.match(/\.([a-z0-9]+)$/) || [])[1] || "";
-    const buf = await file.arrayBuffer();
-    const dec = new TextDecoder();
+    const name = String((file && file.name) || "file");
+    const mod = await import("./js/extract.js");
 
-    if (ext === "docx" || ext === "odt" || ext === "ods" || ext === "odp" || ext === "epub") {
-      const zip = await zipRead(buf);
-      if (ext === "docx") {
-        const doc = zip["word/document.xml"];
-        if (!doc) throw new Error("docx: word/document.xml missing");
-        let xml = dec.decode(doc);
-        const out = [];
-        const re = /<w:p[ >][\s\S]*?<\/w:p>|<w:p\/>/g;
-        let m;
-        while ((m = re.exec(xml)) !== null) {
-          const p = m[0];
-          const style = (p.match(/w:pStyle w:val="([^"]+)"/) || [])[1] || "";
-          const text = xmlText(p);
-          if (!text.trim()) continue;
-          const lvl = (style.match(/Heading(\d)/i) || [])[1];
-          out.push(lvl ? "#".repeat(Math.min(6, +lvl)) + " " + text : text);
-        }
-        return { kind: "md", text: out.join("\n\n"), title: file.name };
+    // Route on the magic bytes first — regardless of file type or extension,
+    // any file the registry would OCR goes through the consent-gated path.
+    // No silent OCR, ever.
+    const route = await mod.routeForFile(file);
+    if (route.toolId === "extract-image") {
+      if (!(await ocrFirstRunConsent())) {
+        return {
+          kind: "image",
+          text: "",
+          title: name,
+          meta: { tool: "extract-image", fallback: "declined", bytes: Number(file && file.size) || 0, chars: 0, truncated: false },
+        };
       }
-      if (ext === "epub") {
-        const parts = [];
-        for (const p of Object.keys(zip)) {
-          if (/^[^/]+\.(x?html|htm)$/i.test(p)) {
-            const html = dec.decode(zip[p]);
-            const body = html.replace(/<script[\s\S]*?<\/script>/gi, "").replace(/<style[\s\S]*?<\/style>/gi, "");
-            const t = decodeEntities(body.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim());
-            if (t) parts.push(t);
-          }
-        }
-        return { kind: "txt", text: parts.join("\n\n"), title: file.name };
+      return mod.extractImage(file, { onProgress: ocrProgressToast });
+    }
+
+    const result = await mod.extractAny(file);
+    // scanned PDF: follow the registry's fallback hint — consent-gated OCR
+    if (result && result.meta && result.meta.fallback && result.meta.fallback.tool === "extract-image") {
+      if (!(await ocrFirstRunConsent())) {
+        return { kind: result.kind, text: "", title: result.title, meta: { ...result.meta, fallback: "declined" } };
       }
-      // odf
-      const content = zip["content.xml"];
-      if (!content) throw new Error("odf: content.xml missing");
-      let xml = dec.decode(content);
-      const cells = [];
-      const cre = /<table:table-cell[\s\S]*?<\/table:table-cell>|<table:table-cell[^>]*\/>/g;
-      let cm;
-      while ((cm = cre.exec(xml)) !== null) cells.push(xmlText(cm[0]).trim());
-      const paras = [];
-      const pre = /<text:(?:h|p)[^>]*>([\s\S]*?)<\/text:(?:h|p)>/g;
-      let pm;
-      while ((pm = pre.exec(xml)) !== null) {
-        const t = xmlText(pm[1]).trim();
-        if (t) paras.push(t);
-      }
-      const text = paras.length ? paras.join("\n") : cells.join("\t");
-      return { kind: "txt", text, title: file.name, cells: ext === "ods" ? cells : null };
+      return mod.extractImage(file, { onProgress: ocrProgressToast });
     }
-
-    if (ext === "xlsx") {
-      const zip = await zipRead(buf);
-      const sst = zip["xl/sharedStrings.xml"] ? dec.decode(zip["xl/sharedStrings.xml"]) : "";
-      const strings = [];
-      const sre = /<si>([\s\S]*?)<\/si>/g;
-      let sm;
-      while ((sm = sre.exec(sst)) !== null) strings.push(xmlText(sm[1]));
-      const sheetNames = Object.keys(zip).filter((k) => /^xl\/worksheets\/sheet\d+\.xml$/.test(k)).sort();
-      const rows = [];
-      for (const sn of sheetNames) {
-        const sx = dec.decode(zip[sn]);
-        const rre = /<row[^>]*>([\s\S]*?)<\/row>/g;
-        let rm;
-        while ((rm = rre.exec(sx)) !== null) {
-          const cells = [];
-          const cre = /<c([^>]*)>([\s\S]*?)<\/c>|<c([^>]*)\/>/g;
-          let cm;
-          while ((cm = cre.exec(rm[1])) !== null) {
-            const attrs = cm[1] || cm[3] || "";
-            const inner = cm[2] || "";
-            const t = (attrs.match(/t="([^"]+)"/) || [])[1];
-            let v = "";
-            if (t === "s") {
-              const idx = +(inner.match(/<v>(\d+)<\/v>/) || [])[1] || 0;
-              v = strings[idx] ?? "";
-            } else if (t === "inlineStr") {
-              v = xmlText(inner);
-            } else {
-              v = decodeEntities((inner.match(/<v>([\s\S]*?)<\/v>/) || [])[1] || "");
-            }
-            cells.push(v);
-          }
-          rows.push(cells);
-        }
-      }
-      const csv = rows.map((r) => r.map((c) => (/[",\n]/.test(c) ? '"' + c.replace(/"/g, '""') + '"' : c)).join(",")).join("\n");
-      return { kind: "csv", text: csv, title: file.name, rows };
-    }
-
-    if (ext === "pdf") {
-      const text = await pdfText(buf);
-      if (!text.trim()) throw new Error("No text layer found in this PDF (scanned or encrypted)");
-      return { kind: "txt", text, title: file.name };
-    }
-
-    if (ext === "rtf") {
-      let rtf = dec.decode(buf);
-      rtf = rtf.replace(/\{\\(?:fonttbl|colortbl|stylesheet|info|pict)\b[^{}]*(?:\{[^{}]*\}[^{}]*)*\}/gi, " ");
-      rtf = rtf.replace(/\\'([0-9a-f]{2})/gi, (m, h) => String.fromCharCode(parseInt(h, 16)));
-      rtf = rtf.replace(/\\par[d]?\b/g, "\n").replace(/\\line\b/g, "\n").replace(/\\tab\b/g, "\t");
-      rtf = rtf.replace(/\\[a-z]+-?\d* ?/g, " ").replace(/[{}]/g, " ");
-      return { kind: "txt", text: rtf.split("\n").map((l) => l.trim()).filter(Boolean).join("\n"), title: file.name };
-    }
-
-    // text-ish
-    const text = dec.decode(buf);
-    if (ext === "html" || ext === "htm") {
-      const stripped = text.replace(/<script[\s\S]*?<\/script>/gi, "").replace(/<style[\s\S]*?<\/style>/gi, "");
-      return { kind: "html", text: stripped, title: file.name };
-    }
-    if (ext === "md" || ext === "markdown") return { kind: "md", text, title: file.name };
-    if (ext === "csv" || ext === "tsv") return { kind: "csv", text, title: file.name };
-    return { kind: "txt", text, title: file.name };
-  }
-
-  /* minimal PDF text layer extraction (no library) */
-  async function pdfText(buf) {
-    const bytes = new Uint8Array(buf);
-    const dec = new TextDecoder("latin1");
-    const raw = dec.decode(bytes);
-    const parts = [];
-    const re = /stream\r?\n([\s\S]*?)\r?\nendstream/g;
-    let m;
-    while ((m = re.exec(raw)) !== null) {
-      let content = m[1];
-      // try to inflate
-      try {
-        const start = raw.indexOf(content);
-        if (start >= 0) {
-          const inflated = await inflateRaw(bytes.subarray(start, start + content.length));
-          content = new TextDecoder("latin1").decode(inflated);
-        }
-      } catch {}
-      if (!/\bT[jJ]\b/.test(content)) continue;
-      const chunks = [];
-      const tre = /\((?:\\.|[^\\)])*\)/g;
-      let tm;
-      while ((tm = tre.exec(content)) !== null) {
-        chunks.push(tm[0].slice(1, -1).replace(/\\([()\\])/g, "$1").replace(/\\(\d{1,3})/g, (x, o) => String.fromCharCode(parseInt(o, 8))));
-      }
-      if (chunks.length) parts.push(chunks.join(" "));
-    }
-    return parts.join("\n").replace(/[ \t]+/g, " ").trim();
+    return result;
   }
 
   /* ---------- exporters ---------- */
@@ -9108,12 +8979,12 @@ Rules: only save personal, durable facts about the user — never secrets, crede
         const isImg = /^image\//.test(f.type);
         const chip = document.createElement("div");
         chip.className = "chip";
-        const item = { name: f.name, size: f.size, file: f, dataURL: null, text: null, kind: isImg ? "image" : "file" };
+        const item = { name: f.name, size: f.size, file: f, dataURL: null, text: null, kind: isImg ? "image" : "file", meta: null };
         pending.push(item);
         chip.insertAdjacentHTML("beforeend", icon("i-file", "ic sm"));
         const nm = document.createElement("span");
         nm.className = "nm";
-        nm.textContent = f.name + (isImg && f.size <= 2.5e6 ? " · preparing preview…" : isImg ? " · image attached" : f.size <= 25e6 ? " · reading…" : " · too large to extract text");
+        nm.textContent = f.name + (isImg && f.size <= 2.5e6 ? " · preparing preview…" : " · reading…");
         chip.appendChild(nm);
         const x = document.createElement("button");
         x.type = "button";
@@ -9138,16 +9009,31 @@ Rules: only save personal, durable facts about the user — never secrets, crede
           }).catch(() => {
             nm.textContent = f.name + " · image preview unavailable";
           });
-        } else if (!isImg && f.size <= 25e6) {
+        } else {
           item.ready = extractFile(f).then((ex) => {
             item.kind = ex && ex.kind ? ex.kind : "file";
             item.text = ex && ex.text ? String(ex.text) : "";
+            item.meta = ex && ex.meta ? ex.meta : null;
             if (!pending.includes(item)) return;
-            nm.textContent = item.text.trim() ? f.name : f.name + " · empty file";
+            const toolId = item.meta && item.meta.tool ? item.meta.tool : null;
+            const truncated = Boolean(item.meta && item.meta.truncated);
+            if (item.meta && item.meta.fallback === "declined") {
+              nm.textContent = f.name + " · OCR declined";
+            } else if (item.text.trim()) {
+              nm.textContent = f.name + (truncated ? " · truncated" : "");
+            } else {
+              nm.textContent = f.name + " · empty file";
+            }
+            if (toolId) {
+              nm.title = toolId;
+              chip.title = `${f.name}\nvia ${toolId}` + (truncated ? "\noutput capped" : "");
+            }
           }).catch((err) => {
             if (!pending.includes(item)) return;
-            nm.textContent = f.name + " · unreadable";
-            toast((err && err.message) || ("Could not read " + f.name));
+            const msg = String((err && err.message) || "").trim() || ("Could not read " + f.name);
+            nm.textContent = f.name + " · " + shortExtractError(msg);
+            nm.title = msg;
+            toast(msg);
           });
         }
       }
@@ -9245,7 +9131,6 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       DOC_TEMPLATES,
       DOCUMENT_TOOL_DOC,
       systemPrompt: (c) => systemPrompt(c || activeChat()),
-      zipRead,
       sheetNewProject,
       ensureProject,
       toast,
@@ -9253,21 +9138,6 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     // browser-local file-extraction tools (clawpdf / officeParser / native
     // chunked text / litert-ocr). Loaded lazily so boot and extraction stay
     // decoupled; the registry is empty until the module lands.
-    const ocrFirstRunConsent = async () => {
-      // First OCR use asks once per browser session; the answer is stored in
-      // sessionStorage and is never persisted silently.
-      try {
-        if (sessionStorage.getItem("openchat.ocr.consent") === "1") return true;
-      } catch {}
-      if (typeof confirm !== "function") return false;
-      const ok = confirm(
-        "Read an image's text with OCR?\n\n" +
-        "The image tool (litert-ocr) downloads ~34 MB of model files from a CDN on first use. Images never " +
-        "leave your device. Subsequent uses in this browser session will not ask again."
-      );
-      try { if (ok) sessionStorage.setItem("openchat.ocr.consent", "1"); } catch {}
-      return ok;
-    };
     try {
       const mod = await import("./js/extract.js");
       const extractImageRaw = mod.extractImage;

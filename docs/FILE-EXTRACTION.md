@@ -5,8 +5,9 @@ Markdown) — no server round-trip, no account, no network upload. Four
 independent tools, one per file type, each a separate open-source tool with
 its own JSON schema, plus one memory-safe streaming reader underneath them.
 
-The tools never replace the existing attachment pipeline (`extractFile()` in
-`app.js`, unchanged). They are additive and callable independently.
+Uploads route through the registry: the app's `extractFile()` in `app.js` is
+the single function the attach chip calls, and it routes through `js/extract.js`
+(see §"Upload path"). The tools remain independently callable too.
 
 ## The tools
 
@@ -114,13 +115,38 @@ The per-tool functions (`extractPdf`, `extractOffice`, `extractText`,
   forbids workers falls back to main-thread chunked decode (slower, still
   memory-bounded).
 
+## Upload path (what the button does today)
+
+The attach chip calls one function — `extractFile(file)` in `app.js` — and it
+routes through the registry. Images up to 2.5 MB still go to vision as data
+URLs; every other file goes through the registry, which picks the adapter by
+magic bytes (extension as fallback). The device-aware cap (50 / 100 / 150 MB,
+see §"Device-aware caps") is the only size gate — there is no app-side 25 MB
+cut-off; a file over the cap is rejected with the registry's clean error
+message, surfaced in the chip (with the full message on the tooltip). A
+scanned PDF comes back from the router carrying `meta.fallback` pointing at
+`extract-image` — the app layer follows that hint with consent-gated OCR, and
+if the user declines, the chip says so ("OCR declined") and the file is sent
+with no text (the filename still reaches the model through the attachment
+note). The model header continues to be `[Attached file: name]\n<text>` —
+adding meta to the header is deliberately deferred.
+
+One safety property worth stating explicitly: OCR is **never silent** in this
+path. Any file the registry would route to `extract-image` — by magic bytes,
+regardless of its name or MIME type — goes through the consent prompt first.
+A declined consent returns an honest empty envelope whose `meta.fallback` is
+`"declined"`; the chip says so and the text is not sent.
+
 ## What this is not
 
 - Not a full chat-side LLM tool: the four tools are exposed as a registry with
-  JSON schemas, callable from app code and the debug handle. Wiring them into
-  the chat pipeline (fences, cards, statuses) is future work — see §"Known
-  limitations" — and would deliberately reuse the existing doc/pdf/pptx tool
-  pattern without disturbing it.
+  JSON schemas, callable from app code and the debug handle. System-prompt
+  awareness (mentioning the extraction tools in the system prompt, adding
+  their blocks to chat messages) is still deferred — the trigger for it is
+  prompt-surface changes, which are high-risk the night before a device test.
+  Wiring them into the chat pipeline (fences, cards, statuses) is future
+  work — see §"Known limitations" — and would deliberately reuse the existing
+  doc/pdf/pptx tool pattern without disturbing it.
 
 ## Device-aware caps (not a fixed 50 MB)
 
