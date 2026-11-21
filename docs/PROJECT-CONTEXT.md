@@ -26,7 +26,17 @@ Related docs: `TOOL-INSTRUCTIONS.md` (prompt docs), `RESPONSE-PARSER.md`
 | `webdecide.js` | When-to-search decision policy (ported from the Claude app, stricter). |
 | `webstate.js` | Tool-approval state (allow once/always/per-chat/per-site/deny) + over/under-trigger tuning signals. |
 | Attachment extraction (`app.js`) | `extractFile()` reads attached non-image files (`.docx`, `.pdf`, `.xlsx`, `.odt`, `.ods`, `.odp`, `.epub`, `.rtf`, `.csv`, `.md`, `.txt`) in the browser and includes extracted text in the chat payload. |
-| `sw.js` | Legacy service worker (unregistered on boot); cache `openchat-v50`. |
+| `sw.js` | Legacy service worker (unregistered on boot); cache `openchat-v52`. Lazy runtime cache with a 32 MB cap — vendored dist bundles are never precached. |
+| `tools/clawpdf/` (vendored) | Browser build of clawpdf (MIT) — zero-dep PDFium WASM bindings; text extraction for `js/extract-pdf.js`. `dist/` is the published browser build, served same-origin. See `tools/clawpdf/README.md`. |
+| `tools/officeParser/` (vendored) | Slim browser bundle of officeParser (MIT) — DOCX/XLSX/PPTX/ODT/ODS/ODP/RTF/EPUB/CSV parsing for `js/extract-office.js`. `dist/` is the published slim build, served same-origin. See `tools/officeParser/README.md`. |
+| `tools/litert-ocr/` (provenance only) | Upstream provenance record for litert-ocr (Apache-2.0). Not vendored — the ~34 MB model and LiteRT.js runtime download on first use (jsDelivr + Hugging Face). See `tools/litert-ocr/README.md`. |
+| `js/extract-reader.js` | Streaming/chunked file reader shared by all extraction tools: 500 MB hard ceiling, device-aware 50/100/150 MB soft cap (overridable per call with `maxBytes`), `fileChunks` generator, and the cancelable `openChunkReader` stream used by the text tool. This is the ONE documented place whole-file buffering is allowed (`readFileBuffer`, the hard-cap branch). |
+| `js/extract-sniff.js` | Magic-byte router: reads head + ZIP tail (bounded — never the whole file) and returns the routing tool (pdf/office/image/text/null). Extension is only the fallback when bytes are inconclusive. |
+| `js/extract-queue.js` | Sequential extraction gate — 20 attached files never mean 20 concurrent parses; a failure in one extraction never poisons the queue. |
+| `static-resolve.cjs` | Pure static-path resolver used by the server: exact-case allowlists, traversal (`..`) rejection, null-byte rejection, symlink-escape check via realpath. |
+| `js/extract-pdf.js` / `js/extract-office.js` / `js/extract-text.js` / `js/extract-image.js` | The four extraction adapters (clawpdf, officeParser, native chunked text, litert-ocr). Lazy dynamic imports; `js/extract-image.js` is WebGPU-gated with a clear error, consent-gated at the app layer, and reports honest phase progress. |
+| `js/extract.js` + `js/extract-text-worker.js` | The registry (`EXTRACT_TOOL_SCHEMAS`, `getToolSchema` — OpenRouter wrapper, `extractFileWithTool`, `extractAny`, magic-byte `routeForFile`) and the main-thread-independent chunked text decoder worker. |
+| `docs/FILE-EXTRACTION.md` | Design record for the file-extraction toolset: memory policy, fallbacks, known limitations. |
 | `tools/build-templates.js` | Regenerates every `.docx` + `catalog.json` from code (zero-dep OOXML zip). |
 | `tools/generate_pdf_templates.js` | Generates PDF reference renders + `pdf_catalog.json` (pdfkit/pdf-lib). |
 | `tools/verify-templates.js` | Fills every template with fixture data, asserts tags replaced. |

@@ -15,6 +15,7 @@ const { URL } = require("node:url");
 const webSearch = require("./websearch.js");
 const webdecide = require("./webdecide.js");
 const webstate = require("./webstate.js");
+const { resolveStaticPath } = require("./static-resolve.cjs");
 
 /* Respan tracing — server-side only, and off until RESPAN_API_KEY is set.
    The SDK reads the key (and the optional RESPAN_BASE_URL) from the
@@ -48,6 +49,7 @@ const MIME = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
   ".json": "application/json; charset=utf-8",
   ".webmanifest": "application/manifest+json; charset=utf-8",
   ".svg": "image/svg+xml",
@@ -58,6 +60,7 @@ const MIME = {
   ".txt": "text/plain; charset=utf-8",
   ".md": "text/plain; charset=utf-8",
   ".map": "application/json; charset=utf-8",
+  ".wasm": "application/wasm",
 };
 
 function readKey() {
@@ -117,34 +120,9 @@ const readBody = (req) =>
     req.on("error", reject);
   });
 
-/* Only the files the app really needs are public. Everything else in the
-   project - keys, state, source, models - stays behind the server. */
-const PUBLIC_FILES = new Set([
-  "index.html",
-  "app.js",
-  "style.css",
-  "manifest.webmanifest",
-  "icon.svg",
-  "sw.js",
-  /* the Word tool: the module that fills the templates */
-  "docx.js",
-  /* the PDF tool: the module that fills the form template */
-  "pdf.js",
-]);
-/* templates/<id>.docx and templates/catalog.json — the design catalog the
-   app renders from and the model reads from. Lowercase names only, exactly
-   like the ids in catalog.json. */
-const TEMPLATE_FILE_RE = /^templates\/[a-z0-9][a-z0-9_-]*(?:\.docx|\.pdf|\.json)$/;
-/* modules under js/ — a tool module must be served even if this list is ever
-   forgotten, so the folder is allowed as a whole */
-const JS_FILE_RE = /^js\/[a-z0-9][a-z0-9._-]*\.js$/;
-
-/* keep a resolved path inside the project root — the static server must
-   never read outside it, whatever the request looks like */
-function isInside(root, target) {
-  const rel = path.relative(root, target);
-  return !!rel && rel !== ".." && !rel.startsWith(".." + path.sep) && !path.isAbsolute(rel);
-}
+/* Only the files the app really needs are public. Resolution lives in
+   ./static-resolve.cjs — exact-case allowlists, traversal and symlink
+   detection, null-byte rejection. */
 
 function serveStatic(req, res, urlPath) {
   let rel = "";
@@ -155,17 +133,16 @@ function serveStatic(req, res, urlPath) {
   }
   if (rel === "/" || rel === "") rel = "/index.html";
   const requestedName = rel.replace(/^[/\\]+/, "").replace(/\\/g, "/");
-  const name = requestedName.toLowerCase();
-  let file = "";
-  if (PUBLIC_FILES.has(name)) file = path.join(ROOT, requestedName);
-  else if (TEMPLATE_FILE_RE.test(name)) file = path.join(ROOT, name);
-  else if (JS_FILE_RE.test(name)) file = path.join(ROOT, name);
-  else return json(res, 404, { error: "not found" });
-  const resolved = path.resolve(file);
-  if (!isInside(ROOT, resolved)) return json(res, 403, { error: "forbidden" });
-  fs.stat(resolved, (err, st) => {
+  const resolved = resolveStaticPath(ROOT, requestedName);
+  if (resolved.status !== 200) {
+    if (resolved.status === 400) return json(res, 400, { error: "bad path" });
+    if (resolved.status === 403) return json(res, 403, { error: "forbidden" });
+    return json(res, 404, { error: "not found" });
+  }
+  const file = resolved.filePath;
+  fs.stat(file, (err, st) => {
     if (err || !st.isFile()) return json(res, 404, { error: "not found" });
-    const ext = path.extname(resolved).toLowerCase();
+    const ext = path.extname(file).toLowerCase();
     const etag = `"${st.size.toString(16)}-${st.mtimeMs.toString(16)}"`;
     // always revalidate: a stale app.js is the single most annoying bug here
     res.setHeader("cache-control", "no-cache");
@@ -176,7 +153,7 @@ function serveStatic(req, res, urlPath) {
     }
     res.writeHead(200, { "content-type": MIME[ext] || "application/octet-stream" });
     if (req.method === "HEAD") return res.end();
-    fs.createReadStream(resolved).pipe(res);
+    fs.createReadStream(file).pipe(res);
   });
 }
 

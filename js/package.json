@@ -1,0 +1,6 @@
+{
+  "type": "module",
+  "private": true,
+  "name": "openchat-extract",
+  "description": "Browser-local file-extraction tool modules (clawpdf / officeParser / native text / litert-ocr)."
+}
