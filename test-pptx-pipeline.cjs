@@ -132,7 +132,7 @@ ${[
   "isDocFenceLang", "isPdfFenceLang", "isPptxFenceLang", "countPptxSlideClasses", "looksLikeSlideDeck",
   "looksLikeSlideDeckText", "findPptxFenceClose", "extractPptxOps", "unfinishedWork",
   "visibleDocumentPlan", "condenseDocumentPlan", "stripPptxPayload", "visibleDocumentText",
-  "stripThemeVars", "pptxRenderHtml", "getRandomTheme", "paletteFromSummary", "md", "pptxCardHtml",
+  "stripThemeVars", "pptxRenderHtml", "getRandomTheme", "paletteFromSummary", "mdSplitCells", "mdIsTableStart", "mdRenderList", "mdIsHr", "md", "pptxCardHtml",
   "requestedPptxSlideCount", "hasInvalidPptxCharacters", "validateSemanticPptxData", "parsePptxColorStyle", "hasPptxMarkdown", "validateSemanticPptx",
   "safePptxName", "runPptxOps", "normalizeSlideHtml",
 ].map(extract).join("\n")}

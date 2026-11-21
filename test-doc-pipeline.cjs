@@ -43,7 +43,7 @@ const parts = [
   "isPptxFenceLang",
   "isTaskToolFenceLang",
   "looksLikeToolCallCode",
-  "md",
+  "mdSplitCells", "mdIsTableStart", "mdRenderList", "mdIsHr", "md",
   "docTemplateKey",
   "countPptxSlideClasses",
   "looksLikeSlideDeck",

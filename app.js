@@ -649,21 +649,24 @@
           activeChatId: S.activeChatId,
         };
         let json = JSON.stringify(payload);
-        /* Shrink in one step: dropping a single chat at a time re-serialised
-           the whole history on every pass, which froze the app for as long as
-           it took to fit. The old loop stays underneath as a safety net. */
+        /* Shrink in one pass: chats are kept newest-first and dropped one
+           at a time — the old loop re-serialised the whole payload on every
+           pass, which froze the app on a full disk. */
         if (json.length > CFG.storageBudget && chats.length > 1) {
-          const avg = json.length / chats.length;
-          let drop = avg > 0 ? Math.ceil((json.length - CFG.storageBudget) / avg) : 1;
-          drop = Math.max(1, Math.min(drop, chats.length - 1));
-          chats.splice(0, drop);
-          payload.chats = chats;
-          json = JSON.stringify(payload);
-          while (json.length > CFG.storageBudget && chats.length > 1) {
-            chats.shift();
-            payload.chats = chats;
-            json = JSON.stringify(payload);
+          const fixed = JSON.stringify({ ...payload, chats: [] }).length;
+          const sized = chats.map((c) => { try { return JSON.stringify(c).length; } catch { return 0; } });
+          let budget = CFG.storageBudget - fixed;
+          const keep = [];
+          for (let i = chats.length - 1; i >= 0; i--) {
+            const cost = sized[i] + 16;
+            if (budget < cost && keep.length) break;
+            keep.push(i);
+            budget -= cost;
+            if (budget < 0) break;
           }
+          keep.reverse();
+          payload.chats = keep.map((i) => chats[i]);
+          json = JSON.stringify(payload);
         }
         try {
           localStorage.setItem(CFG.storeKey, json);
@@ -671,16 +674,15 @@
           /* the browser's own quota is full: keep the newest half of the
              history and try again, so a full disk never costs the whole
              conversation - it costs the oldest part of it */
-          for (let attempt = 0; attempt < 5 && chats.length > 1; attempt += 1) {
-            chats.splice(0, Math.ceil(chats.length / 2));
-            payload.chats = chats;
+          for (let attempt = 0; attempt < 5 && payload.chats.length > 1; attempt += 1) {
+            payload.chats = payload.chats.slice(Math.ceil(payload.chats.length / 2));
             json = JSON.stringify(payload);
             try {
               localStorage.setItem(CFG.storeKey, json);
               break;
             } catch {}
           }
-          console.warn("state save: the browser storage is full — kept the newest " + chats.length + " chats");
+          console.warn("state save: the browser storage is full — kept the newest " + payload.chats.length + " chats");
         }
       } catch (e) {
         console.warn("state save failed", e);
@@ -802,7 +804,12 @@
         .replace(/(^|[\s(])\*([^*\n]+)\*/g, "$1<em>$2</em>")
         .replace(/~~([^~\n]+)~~/g, "<del>$1</del>")
         .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
-        .replace(/(^|\s)(https?:\/\/[^\s<>"]+)/g, '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>')
+        .replace(/(^|\s)(https?:\/\/[^\s<>"]+)/g, (m, pre, url) => {
+          // trailing punctuation usually belongs to the sentence, not the link
+          let trailing = "";
+          const trimmed = url.replace(/[\s).,;:!?>\]]+$/g, (m2) => { trailing = m2; return ""; });
+          return pre + `<a href="${trimmed}" target="_blank" rel="noopener noreferrer">${trimmed}</a>` + trailing;
+        })
     );
   }
 
@@ -884,27 +891,94 @@
     return kept.join("\n\n");
   }
 
+  /* ---- a small, hand-rolled markdown renderer (no dependencies) ----
+     Tables share one code-aware cell splitter; nested lists render
+     recursively. Everything else falls back to the paragraph loop. */
+  function mdSplitCells(rawLine) {
+    /* split on unescaped pipes outside of inline code spans. The structural
+       leading/trailing pipe artifacts are dropped; nothing else is touched. */
+    const cells = [];
+    let cur = "";
+    let inCode = false;
+    for (let i = 0; i < rawLine.length; i++) {
+      const c = rawLine[i];
+      if (c === "\\" && rawLine[i + 1] === "|") { cur += "|"; i++; continue; }
+      if (c === "`") { inCode = !inCode; cur += c; continue; }
+      if (c === "|" && !inCode) { cells.push(cur); cur = ""; continue; }
+      cur += c;
+    }
+    cells.push(cur);
+    while (cells.length > 1 && !String(cells[0]).trim()) cells.shift();
+    while (cells.length > 1 && !String(cells[cells.length - 1]).trim()) cells.pop();
+    return cells.map((c) => String(c).trim());
+  }
+  function mdIsHr(line) {
+    return /^\s*([-*_])\s*\1\s*\1[\s\-*_]*$/.test(String(line || ""));
+  }
+  function mdIsTableStart(lines, idx) {
+    const l = lines[idx];
+    const sep = lines[idx + 1];
+    return typeof l === "string" && l.includes("|") && typeof sep === "string" && /^\s*\|?[\s:-]*\|[\s:|-]*$/.test(sep);
+  }
+
+  /* nested lists, recursively: one call per list level; returns the html and
+     the index of the line after the list */
+  function mdRenderList(lines, idx, indent) {
+    const items = [];
+    let firstTag = null;
+    let i = idx;
+    while (i < lines.length) {
+      const line = lines[i];
+      if (!line || !line.trim()) { i++; continue; }
+      if (mdIsHr(line)) break;
+      const m = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/.exec(line);
+      if (!m) break;
+      if (m[1].length > indent) return { html: "", end: i };
+      if (m[1].length < indent) break;
+      const ul = /^[-*+]$/.test(m[2]);
+      const tag = ul ? "ul" : "ol";
+      if (firstTag === null) firstTag = tag;
+      const content = m[3];
+      i++;
+      // a list directly below this item belongs to it — consume it recursively
+      let j = i;
+      while (j < lines.length && !lines[j].trim()) j++;
+      if (j < lines.length) {
+        const nm = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/.exec(lines[j]);
+        if (nm && nm[1].length > indent) {
+          const nested = mdRenderList(lines, j, nm[1].length);
+          if (nested.html) {
+            items.push({ content, nested: nested.html });
+            i = nested.end;
+            continue;
+          }
+        }
+      }
+      items.push({ content, nested: "" });
+    }
+    if (!items.length) return { html: "", end: idx };
+    const tag = firstTag || "ul";
+    return {
+      html: `<${tag}>` + items.map((it) => `<li>${inlineMd(it.content)}${it.nested}</li>`).join("") + `</${tag}>`,
+      end: i,
+    };
+  }
+
   function md(text, options = {}) {
     const safeText = typeof visibleDocumentText === "function" ? visibleDocumentText(text) : String(text || "");
     const lines = safeText.split(/\r?\n/);
     const out = [];
     let i = 0;
-    const listStack = [];
-    const closeLists = (toDepth) => {
-      while (listStack.length > toDepth) out.push(`</${listStack.pop()}>`);
-    };
     while (i < lines.length) {
       const line = lines[i];
       // a compact deck fence can arrive as ```pptx {json} on one line, which
       // the branch below cannot see: hide it and everything after it
       if (/^\s*```+\s*(?:pptx|powerpoint)\b\s*\S/i.test(line)) {
-        closeLists(0);
         break;
       }
       // fenced code
       const fence = line.match(/^\s*```+\s*([\w+-]*)\s*$/);
       if (fence) {
-        closeLists(0);
         const lang = (fence[1] || "").toLowerCase();
         const buf = [];
         i++;
@@ -937,43 +1011,53 @@
       }
       // blank
       if (!line.trim()) {
-        closeLists(0);
         i++;
         continue;
       }
       // heading
       const h = line.match(/^(#{1,4})\s+(.*)$/);
       if (h) {
-        closeLists(0);
         const lv = Math.min(h[1].length + 1, 4);
         out.push(`<h${lv}>${inlineMd(h[2])}</h${lv}>`);
         i++;
         continue;
       }
       // hr
-      if (/^\s*([-*_])\s*\1\s*\1[\s\-*_]*$/.test(line)) {
-        closeLists(0);
+      if (mdIsHr(line)) {
         out.push("<hr>");
         i++;
         continue;
       }
       // blockquote
       if (/^\s*>\s?/.test(line)) {
-        closeLists(0);
         const buf = [];
         while (i < lines.length && /^\s*>\s?/.test(lines[i])) buf.push(lines[i++].replace(/^\s*>\s?/, ""));
         out.push(`<blockquote>${md(buf.join("\n"))}</blockquote>`);
         continue;
       }
-      // table
-      if (line.includes("|") && lines[i + 1] && /^\s*\|?[\s:-]*\|[\s:|-]*$/.test(lines[i + 1])) {
-        closeLists(0);
-        const cells = (r) =>
-          r.replace(/^\s*\|/, "").replace(/\|\s*$/, "").split("|").map((c) => inlineMd(c.trim()));
-        const head = cells(line);
+      // table — one cell splitter for the header, separator lines and rows;
+      // ragged rows are padded/truncated to the header column count
+      if (mdIsTableStart(lines, i)) {
+        const headCells = mdSplitCells(line);
+        const cols = Math.max(1, headCells.length);
+        const row = (l) => {
+          const cells = mdSplitCells(l);
+          if (cells.length > cols) cells.length = cols;
+          while (cells.length < cols) cells.push("");
+          return cells.map((c) => inlineMd(c));
+        };
+        const head = row(line);
         i += 2;
         const rows = [];
-        while (i < lines.length && lines[i].includes("|") && lines[i].trim()) rows.push(cells(lines[i++]));
+        while (i < lines.length) {
+          const l = lines[i];
+          if (!l || !l.trim()) break;
+          if (!l.includes("|")) break;
+          if (/^\s*(#{1,4}|[-*+]|\d+[.)]|>|```)/.test(l)) break;
+          if (mdIsHr(l)) break;
+          rows.push(row(l));
+          i++;
+        }
         out.push(
           `<table><thead><tr>${head.map((c) => `<th>${c}</th>`).join("")}</tr></thead><tbody>` +
             rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("") +
@@ -981,23 +1065,20 @@
         );
         continue;
       }
-      // list
-      const ul = line.match(/^\s*[-*+]\s+(.*)$/);
-      const ol = line.match(/^\s*\d+[.)]\s+(.*)$/);
-      if (ul || ol) {
-        const depth = (line.match(/^\s*/)[0].length >> 1) + 1;
-        const tag = ul ? "ul" : "ol";
-        while (listStack.length > depth) out.push(`</${listStack.pop()}>`);
-        while (listStack.length < depth) {
-          out.push(`<${tag}>`);
-          listStack.push(tag);
+      // list (with nesting)
+      const ulMatch = line.match(/^\s*[-*+]\s+(.*)$/);
+      const olMatch = line.match(/^\s*\d+[.)]\s+(.*)$/);
+      if (ulMatch || olMatch) {
+        const indent = (line.match(/^\s*/)[0] || "").length;
+        const list = mdRenderList(lines, i, indent);
+        if (list.html) {
+          out.push(list.html);
+          i = list.end;
+          continue;
         }
-        out.push(`<li>${inlineMd((ul || ol)[1])}</li>`);
-        i++;
-        continue;
+        // deeper-indented line we cannot match yet — leave it to the paragraph branch
       }
       // paragraph
-      closeLists(0);
       const buf = [];
       while (
         i < lines.length &&
@@ -1006,12 +1087,13 @@
         !/^\s*#{1,4}\s/.test(lines[i]) &&
         !/^\s*>\s?/.test(lines[i]) &&
         !/^\s*[-*+]\s+/.test(lines[i]) &&
-        !/^\s*\d+[.)]\s+/.test(lines[i])
+        !/^\s*\d+[.)]\s+/.test(lines[i]) &&
+        !mdIsHr(lines[i]) &&
+        !mdIsTableStart(lines, i)
       )
         buf.push(lines[i++]);
       out.push(`<p>${inlineMd(buf.join("\n")).replace(/\n/g, "<br>")}</p>`);
     }
-    closeLists(0);
     return out.join("");
   }
 
@@ -2065,108 +2147,132 @@ When the user asks about the upload/file size limit, answer with these numbers: 
     if (!content && !pending.length) return;
     if (!content && pending.length) content = "Please analyze the attached file(s).";
     sendPreparing = true;
-    const chat = ensureChat();
-    if (streams.has(chat.id)) {
-      sendPreparing = false;
-      toast("This chat is still generating");
-      return;
-    }
-    await Promise.all(pending.map((item) => item && item.ready).filter(Boolean));
-    /* each fresh user turn starts a new decision - the previous search
-       still counts as the turn before, but it must not leak into this one.
-       An edited message is judged on its own text, not on the last turn. */
-    chat.prevTurnSearched = !editingMsgId && chat.lastTurnSearched === true;
-    chat.lastTurnSearched = false;
-    $("#input").value = "";
-    autoGrow();
-    setEditingHint(false);
-
-    const attachmentItems = pending.slice();
-    const imgs = attachmentItems.filter((p) => p.dataURL);
-    const extractedFiles = attachmentItems
-      .filter((p) => p.kind !== "image" && typeof p.text === "string" && p.text.trim())
-      .map((p) => ({
-        name: String(p.name || (p.file && p.file.name) || "Attachment"),
-        kind: p.kind || "txt",
-        text: p.text.slice(0, 120000),
-      }));
-    const uploadFiles = attachmentItems.map((p) => p.file).filter(Boolean);
-    const attachmentMeta = attachmentItems.map((item) => ({
-      name: String(item.name || item.file && item.file.name || "Attachment").replace(/[\r\n\0-\x1f\x7f]/g, " ").slice(0, 200),
-      size: Number(item.size || item.file && item.file.size) || 0,
-      type: String(item.file && item.file.type || "application/octet-stream"),
-    }));
-    pending = [];
-    resetEnvelope();
-
-    /* an edited message replaces ITSELF in place: the answer under it is
-       answered again there, and everything after it is left alone */
+    let chat;
     let edited = null;
-    if (editingMsgId) {
-      const idx = chat.msgs.findIndex((x) => x.id === editingMsgId);
-      editingMsgId = null;
-      editingAttachmentsLoading = false;
-      pendingBeforeEdit = null;
-      if (idx >= 0 && chat.msgs[idx].role === "user") edited = { msg: chat.msgs[idx], idx };
+    let editedIdx = -1;
+    let editedAnchor = null;
+    let editedMsg = null;
+    let userMsg = null;
+    let editedHistory = null;
+    try {
+      chat = ensureChat();
+      if (streams.has(chat.id)) {
+        toast("This chat is still generating");
+        return;
+      }
+      /* never let a wedged attachment block the send — whatever is still
+         pending is sent without its extra context, and reported */
+      const ready = pending.map((item) => item && item.ready).filter(Boolean);
+      if (ready.length) {
+        await Promise.race([
+          Promise.allSettled(ready),
+          sleep(30000).then(() => toast("Still waiting for a file — sending now.")),
+        ]);
+      }
+      /* each fresh user turn starts a new decision - the previous search
+         still counts as the turn before, but it must not leak into this one.
+         An edited message is judged on its own text, not on the last turn. */
+      chat.prevTurnSearched = !editingMsgId && chat.lastTurnSearched === true;
+      chat.lastTurnSearched = false;
+      $("#input").value = "";
+      autoGrow();
+      setEditingHint(false);
+
+      const attachmentItems = pending.slice();
+      const imgs = attachmentItems.filter((p) => p.dataURL);
+      const extractedFiles = attachmentItems
+        .filter((p) => p.kind !== "image" && typeof p.text === "string" && p.text.trim())
+        .map((p) => ({
+          name: String(p.name || (p.file && p.file.name) || "Attachment"),
+          kind: p.kind || "txt",
+          text: p.text.slice(0, 120000),
+        }));
+      const uploadFiles = attachmentItems.map((p) => p.file).filter(Boolean);
+      const attachmentMeta = attachmentItems.map((item) => ({
+        name: String(item.name || item.file && item.file.name || "Attachment").replace(/[\r\n\0-\x1f\x7f]/g, " ").slice(0, 200),
+        size: Number(item.size || item.file && item.file.size) || 0,
+        type: String(item.file && item.file.type || "application/octet-stream"),
+      }));
+      pending = [];
+      resetEnvelope();
+
+      /* an edited message replaces ITSELF in place: the answer under it is
+         answered again there, and everything after it is left alone */
+      if (editingMsgId) {
+        const idx = chat.msgs.findIndex((x) => x.id === editingMsgId);
+        editingMsgId = null;
+        editingAttachmentsLoading = false;
+        pendingBeforeEdit = null;
+        if (idx >= 0 && chat.msgs[idx].role === "user") {
+          edited = { msg: chat.msgs[idx], idx };
+          editedIdx = idx;
+          editedMsg = chat.msgs[idx];
+        }
+      }
+      if (edited) {
+        const { msg, idx } = edited;
+        msg.content = content;
+        msg.created = Date.now();
+        if (imgs.length) msg.images = imgs.map((i) => i.dataURL);
+        else delete msg.images;
+        if (extractedFiles.length) msg.files = extractedFiles;
+        else delete msg.files;
+        msg.attachments = attachmentMeta;
+        const persisted = await persistAttachmentFiles(msg.id, attachmentItems);
+        if (uploadFiles.length && !persisted) toast("Files are available for this edit, but may not be retained if you close or reload this browser.");
+        // the old answer goes, a fresh one is streamed in its place
+        let aIdx = idx + 1;
+        while (aIdx < chat.msgs.length && chat.msgs[aIdx].hidden) aIdx++;
+        const old = chat.msgs[aIdx];
+        const oldNode = old && old.role === "assistant" ? $("#threadInner").querySelector('[data-id="' + old.id + '"]') : null;
+        editedAnchor = oldNode ? oldNode.nextElementSibling : null;
+        if (old && old.role === "assistant" && !old.hidden) {
+          // the hidden tool turns belong to this answer and leave with it
+          chat.msgs.splice(idx + 1, aIdx - idx);
+          if (oldNode) oldNode.remove();
+        }
+        // show the edited text where it is
+        const editedNode = $("#threadInner").querySelector('[data-id="' + msg.id + '"]');
+        if (editedNode) editedNode.replaceWith(msgNode(msg));
+        chat.updated = Date.now();
+        editedHistory = chat.msgs.slice(0, idx + 1);
+        save();
+        renderList();
+        blip("enter");
+      } else {
+        userMsg = { id: uid(), role: "user", content, created: Date.now() };
+        if (imgs.length) userMsg.images = imgs.map((i) => i.dataURL);
+        if (extractedFiles.length) userMsg.files = extractedFiles;
+        if (attachmentMeta.length) userMsg.attachments = attachmentMeta;
+        if (uploadFiles.length) {
+          const persisted = await persistAttachmentFiles(userMsg.id, attachmentItems);
+          if (!persisted) toast("Files are available for this request, but may not be retained if you close or reload this browser.");
+        }
+        chat.msgs.push(userMsg);
+        if (chat.title === "New chat" && !chat.titled) {
+          chat.title = titleFrom(content);
+          chat.titled = true;
+        }
+        chat.updated = Date.now();
+        save();
+        appendMsg(userMsg);
+        blip("enter");
+      }
+    } finally {
+      // the flag is a mutex over the prepare phase, not the stream — release it
+      // before the stream starts either way, so the app can never stay stuck
+      sendPreparing = false;
     }
     if (edited) {
-      const { msg, idx } = edited;
-      msg.content = content;
-      msg.created = Date.now();
-      if (imgs.length) msg.images = imgs.map((i) => i.dataURL);
-      else delete msg.images;
-      if (extractedFiles.length) msg.files = extractedFiles;
-      else delete msg.files;
-      msg.attachments = attachmentMeta;
-      const persisted = await persistAttachmentFiles(msg.id, attachmentItems);
-      if (uploadFiles.length && !persisted) toast("Files are available for this edit, but may not be retained if you close or reload this browser.");
-      // the old answer goes, a fresh one is streamed in its place
-      let aIdx = idx + 1;
-      while (aIdx < chat.msgs.length && chat.msgs[aIdx].hidden) aIdx++;
-      const old = chat.msgs[aIdx];
-      const oldNode = old && old.role === "assistant" ? $("#threadInner").querySelector('[data-id="' + old.id + '"]') : null;
-      const anchor = oldNode ? oldNode.nextElementSibling : null;
-      if (old && old.role === "assistant" && !old.hidden) {
-        // the hidden tool turns belong to this answer and leave with it
-        chat.msgs.splice(idx + 1, aIdx - idx);
-        if (oldNode) oldNode.remove();
-      }
-      // show the edited text where it is
-      const editedNode = $("#threadInner").querySelector('[data-id="' + msg.id + '"]');
-      if (editedNode) editedNode.replaceWith(msgNode(msg));
-      chat.updated = Date.now();
-      save();
-      renderList();
-      blip("enter");
-      sendPreparing = false;
       await stream(chat, {
-        history: chat.msgs.slice(0, idx + 1),
-        insertAt: idx + 1,
-        before: anchor,
-        detectUser: msg,
+        history: editedHistory,
+        insertAt: editedIdx + 1,
+        before: editedAnchor,
+        detectUser: editedMsg,
       });
-      return;
+    } else {
+      await stream(chat, opts);
     }
-
-    const userMsg = { id: uid(), role: "user", content, created: Date.now() };
-    if (imgs.length) userMsg.images = imgs.map((i) => i.dataURL);
-    if (extractedFiles.length) userMsg.files = extractedFiles;
-    if (attachmentMeta.length) userMsg.attachments = attachmentMeta;
-    if (uploadFiles.length) {
-      const persisted = await persistAttachmentFiles(userMsg.id, attachmentItems);
-      if (!persisted) toast("Files are available for this request, but may not be retained if you close or reload this browser.");
-    }
-    chat.msgs.push(userMsg);
-    if (chat.title === "New chat" && !chat.titled) {
-      chat.title = titleFrom(content);
-      chat.titled = true;
-    }
-    chat.updated = Date.now();
-    save();
-    appendMsg(userMsg);
-    blip("enter");
-    sendPreparing = false;
-    await stream(chat, opts);
   }
 
   function appendMsg(m, before) {
@@ -3214,30 +3320,40 @@ Never explain. Output only the JSON.`;
     $("#input").focus();
     autoGrow();
     setEditingHint(true);
-    const savedFiles = Array.isArray(m.attachments) && m.attachments.length ? await restoreAttachmentFiles(m.id) : [];
-    const restoredItems = [];
-    for (const saved of savedFiles) {
-      const item = { ...saved, dataURL: null, text: null };
-      if (/^image\//i.test(String(item.file && item.file.type || ""))) {
-        // images: only the vision-sized ones get re-derived, never the
-        // over-vision-size ones — OCR is a chunky consent-gated first-use
-        // flow, not a silent re-read on every edit
-        if (item.file && item.file.size <= 2.5e6) {
-          try { item.dataURL = await readAsDataURL(item.file); } catch {}
+    let savedFiles = [];
+    let restoredItems = [];
+    try {
+      savedFiles = Array.isArray(m.attachments) && m.attachments.length ? await restoreAttachmentFiles(m.id) : [];
+      restoredItems = [];
+      for (const saved of savedFiles) {
+        const item = { ...saved, dataURL: null, text: null };
+        if (/^image\//i.test(String(item.file && item.file.type || ""))) {
+          // images: only the vision-sized ones get re-derived, never the
+          // over-vision-size ones — OCR is a chunky consent-gated first-use
+          // flow, not a silent re-read on every edit
+          if (item.file && item.file.size <= 2.5e6) {
+            try { item.dataURL = await readAsDataURL(item.file); } catch {}
+          }
+        } else if (item.file) {
+          // non-images: the registry's device-aware cap decides, not a fixed gate
+          try {
+            const ex = await extractFile(item.file);
+            item.kind = ex.kind || "file";
+            item.text = ex.text || "";
+            item.meta = ex.meta || null;
+          } catch {}
         }
-      } else if (item.file) {
-        // non-images: the registry's device-aware cap decides, not a fixed gate
-        try {
-          const ex = await extractFile(item.file);
-          item.kind = ex.kind || "file";
-          item.text = ex.text || "";
-          item.meta = ex.meta || null;
-        } catch {}
+        restoredItems.push(item);
       }
-      restoredItems.push(item);
+    } catch (e) {
+      console.warn("[edit] attachments could not be re-read", e);
+      savedFiles = [];
+      restoredItems = [];
+    } finally {
+      // the flag must never stick — a newer edit (or a cancel) takes over
+      if (editingMsgId === m.id) editingAttachmentsLoading = false;
     }
     if (editingMsgId !== m.id) return;
-    editingAttachmentsLoading = false;
     pending = restoredItems.concat(pending);
     resetEnvelope();
     pending.forEach(renderEditAttachmentChip);
