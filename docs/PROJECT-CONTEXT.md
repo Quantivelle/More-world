@@ -12,11 +12,22 @@ Related docs: `TOOL-INSTRUCTIONS.md` (prompt docs), `RESPONSE-PARSER.md`
 
 ---
 
+## Running
+
+`node server.js` (then open http://localhost:5173) — or `npm start`.
+
+If you suspect a stale server (e.g. the vendored extraction tools fail to load),
+run `curl http://localhost:5173/healthz` and compare `commit` to
+`git log --oneline -1`. A stale process shows an old hash; a fresh boot shows
+the current one. Kill it and start again instead of hunting through code.
+
+---
+
 ## 1. File map — every file, what it owns
 
 | File | Role |
 |---|---|
-| `server.js` (1,280 lines) | Static server on a strict allowlist (`PUBLIC_FILES` + `TEMPLATE_FILE_RE` for `templates/*.docx\|.pdf\|.json` + `JS_FILE_RE`) and API proxy: `/api/health`, `/api/chat` (OpenRouter streaming + server-side continuation nudge), `/api/models`, web-search config/state. `HOST`/`PORT` env (default 127.0.0.1:5173). |
+| `server.js` (1,280 lines) | Static server on a strict allowlist (`PUBLIC_FILES` + `TEMPLATE_FILE_RE` for `templates/*.docx\|.pdf\|.json` + `JS_FILE_RE`) and API proxy: `/api/health`, `/healthz` (deploy identity: `{ ok, commit, startedAt, pid }` — compare `commit` to `git log --oneline -1` to spot a stale server), `/api/chat` (OpenRouter streaming + server-side continuation nudge), `/api/models`, web-search config/state. `HOST`/`PORT` env (default 127.0.0.1:5173). |
 | `app.js` (~8,370 lines) | The entire SPA in one IIFE: state + localStorage, Markdown renderer, status/step system, audio cues, DOM builders, `systemPrompt` assembly, `send`/`stream` with continuations, artifact side-pane, sheets (settings/models/projects/tasks/memory), task + memory + artifact + PDF + DOC + PPTX tools, file pipelines, safety nets, export, command palette, `wire()` event binding, `init()` boot, `window.OpenChat` debug handle. |
 | `index.html` / `style.css` / `manifest.webmanifest` / `icon.svg` | App shell (thread, composer, panes, sheets, SVG icon symbols), all styling incl. the `.doc-card` system, PWA manifest. |
 | `docx.js` | ES module: fills `.docx` templates in-browser via the `easy-template-x` CDN (`generateDocxFromUrl`, `downloadBlob`). |

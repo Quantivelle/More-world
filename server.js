@@ -8,6 +8,7 @@
    ============================================================ */
 
 const http = require("node:http");
+const { execSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 const { Readable, Transform } = require("node:stream");
@@ -42,6 +43,17 @@ const respanReady = (async () => {
 })();
 
 const ROOT = __dirname;
+
+/* The deploy identity, read once at boot — compare with `git log --oneline -1`
+   (or curl /healthz) when a server is suspected stale. "unknown" when .git is
+   absent (e.g. a zip download) or git is unavailable. */
+let BOOT_COMMIT = "unknown";
+try {
+  BOOT_COMMIT = execSync("git rev-parse --short HEAD", { cwd: ROOT }).toString().trim() || "unknown";
+} catch {
+  BOOT_COMMIT = "unknown";
+}
+const STARTED_AT = new Date().toISOString();
 const PORT = Number(process.env.PORT || 5173);
 const HOST = process.env.HOST || "127.0.0.1";
 const OR = "https://openrouter.ai/api/v1";
@@ -1122,6 +1134,10 @@ const server = http.createServer(async (req, res) => {
   if (p === "/api/health") {
     return json(res, 200, { ok: true, key: !!API_KEY, node: process.version });
   }
+  if (p === "/healthz") {
+    // cheap, unauthenticated, no secrets — "is this server stale?" answered by curl
+    return json(res, 200, { ok: true, commit: BOOT_COMMIT, startedAt: STARTED_AT, pid: process.pid });
+  }
   if (p === "/api/about") {
     return json(res, 200, {
       name: "OpenChat",
@@ -1257,7 +1273,7 @@ server.on("error", (e) => {
    made before Respan is ready. Without a key this resolves immediately. */
 respanReady.then(() => {
   server.listen(PORT, HOST, () => {
-    console.log(`OpenChat  ->  http://${HOST}:${PORT}`);
+    console.log(`OpenChat  ->  http://${HOST}:${PORT}  (openchat server ${BOOT_COMMIT})`);
     console.log(API_KEY ? "OpenRouter key: loaded (server-side only)" : "OpenRouter key: MISSING  ->  set OPENROUTER_API_KEY");
   });
 });
