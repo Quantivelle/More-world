@@ -20,6 +20,143 @@
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const icon = (id, cls = "ic") => `<svg class="${cls}"><use href="#${id}"/></svg>`;
 
+  /* ---- file-type badges: the chip/card visuals for a given file.
+     Derived from the filename (and MIME type where one is available) — never
+     from the MIME header alone, so stored/re-sent attachments badge the same. */
+  const TYPE_BADGES = {
+    pdf:   { icon: "i-pdf",   cls: "t-pdf",   label: "PDF" },
+    word:  { icon: "i-word",  cls: "t-word",  label: "Document" },
+    sheet: { icon: "i-sheet", cls: "t-sheet", label: "Spreadsheet" },
+    image: { icon: "i-image", cls: "t-image", label: "Image" },
+    code:  { icon: "i-code",  cls: "t-code",  label: "Code" },
+    txt:   { icon: "i-txt",   cls: "t-txt",   label: "Text" },
+    other: { icon: "i-file",  cls: "t-txt",   label: "File" },
+  };
+  /* ---- small helpers shared by the attach tray and the chat cards ---- */
+  function fmtSize(bytes) {
+    const b = Number(bytes) || 0;
+    if (b >= 1024 * 1024) return (b / (1024 * 1024)).toFixed(1) + " MB";
+    if (b >= 1024) return (b / 1024).toFixed(1) + " KB";
+    return b + " B";
+  }
+
+  /* A compact pre-send chip: [icon|thumb] [name+size] [remove]. Starts in the
+     loading state — the icon container renders as a pulsing dot — and the
+     caller swaps in the resolved state (dot -> type icon, size in the meta line). */
+  function buildChip(name, size, opts = {}) {
+    const badge = opts.badge || fileTypeBadge(name, opts.mimeType);
+    const chip = document.createElement("div");
+    chip.className = "chip is-loading" + (opts.isImage ? " img" : "");
+    const ic = document.createElement("span");
+    ic.className = "chip-ic " + badge.cls;
+    ic.setAttribute("aria-hidden", "true");
+    chip.appendChild(ic);
+    const txt = document.createElement("span");
+    txt.className = "chip-txt";
+    const nm = document.createElement("span");
+    nm.className = "nm";
+    nm.textContent = name;
+    nm.title = name;
+    const sz = document.createElement("span");
+    sz.className = "sz";
+    txt.append(nm, sz);
+    chip.appendChild(txt);
+    const x = document.createElement("button");
+    x.type = "button";
+    x.className = "chip-x";
+    x.setAttribute("aria-label", "Remove " + name);
+    x.title = "Remove";
+    x.innerHTML = icon("i-x", "ic sm");
+    chip.appendChild(x);
+    return { chip, ic, nm, sz, x, badge, size: Number(size) || 0, name: String(name || "Attachment") };
+  }
+
+  /* swap a chip into its resolved (non-loading) state */
+  function chipReady(refs, sub) {
+    refs.chip.classList.remove("is-loading");
+    refs.ic.innerHTML = icon(refs.badge.icon, "ic sm");
+    refs.sz.textContent = sub || fmtSize(refs.size);
+  }
+
+  /* swap a chip into its error state — the icon stays the type badge, the
+     meta line carries the short reason, the toast carries the full one */
+  function chipFailed(refs, errText) {
+    refs.chip.classList.remove("is-loading");
+    refs.ic.innerHTML = icon(refs.badge.icon, "ic sm");
+    refs.sz.textContent = errText;
+  }
+
+  /* insert a thumbnail image into an image chip (replaces the icon) */
+  function chipThumb(chipEl, dataURL) {
+    const thumb = document.createElement("img");
+    thumb.className = "thumb";
+    thumb.src = dataURL;
+    thumb.alt = "";
+    chipEl.insertBefore(thumb, chipEl.querySelector(".chip-txt"));
+    chipEl.classList.add("img");
+    const ic = chipEl.querySelector(".chip-ic");
+    if (ic) ic.style.display = "none";
+  }
+
+  /* the + N more files modal — reuses the .sheet chrome, lists the overflow */
+  function openAttachmentModal(items, title) {
+    const wrap = document.createElement("div");
+    wrap.className = "sheet-wrap";
+    wrap.setAttribute("role", "dialog");
+    wrap.setAttribute("aria-modal", "true");
+    wrap.setAttribute("aria-label", title || "Attached files");
+    const sheet = document.createElement("div");
+    sheet.className = "sheet";
+    const head = document.createElement("header");
+    head.className = "sheet-head";
+    const h2 = document.createElement("h2");
+    h2.textContent = title || "Attached files";
+    const close = document.createElement("button");
+    close.className = "icon-btn";
+    close.type = "button";
+    close.setAttribute("aria-label", "Close");
+    close.innerHTML = icon("i-x", "ic");
+    head.append(h2, close);
+    const body = document.createElement("div");
+    body.className = "sheet-body";
+    const rows = document.createElement("div");
+    rows.className = "att-rows";
+    for (const it of items) {
+      const badge = fileTypeBadge(it.name, it.type);
+      const row = document.createElement("div");
+      row.className = "att-row";
+      row.innerHTML =
+        `<span class="card-ic ${badge.cls}">${icon(badge.icon, "ic sm")}</span>` +
+        `<span class="card-txt" style="min-width:0;flex:1"><span class="card-name">${esc(it.name || "Attachment")}</span><span class="card-sub">${esc(badge.label)} · ${esc(fmtSize(it.size))}</span></span>`;
+      rows.appendChild(row);
+    }
+    body.appendChild(rows);
+    sheet.append(head, body);
+    wrap.appendChild(sheet);
+    document.body.appendChild(wrap);
+    const closeAll = () => { wrap.remove(); document.removeEventListener("keydown", onKey); };
+    const onKey = (e) => { if (e.key === "Escape") closeAll(); };
+    document.addEventListener("keydown", onKey);
+    on(close, "click", closeAll);
+    on(wrap, "click", (e) => { if (e.target === wrap) closeAll(); });
+  }
+
+  function fileTypeBadge(name, mimeType) {
+    const n = String(name || "").toLowerCase();
+    const mime = String(mimeType || "").toLowerCase();
+    if (/^image\//.test(mime) || /\.(png|jpe?g|gif|webp|avif|bmp|svg)$/.test(n)) return TYPE_BADGES.image;
+    if (/\.pdf$/.test(n)) return TYPE_BADGES.pdf;
+    if (/\.(csv|tsv|xlsx|xltx|ods|xls)$/.test(n) || mime === "text/csv") return TYPE_BADGES.sheet;
+    if (/\.(rtf|odt|docx|doc|epub|pages|odt|odp)$/.test(n)) return TYPE_BADGES.word;
+    if (/\.(md|markdown|txt|text|rst|log)$/.test(n)) return TYPE_BADGES.txt;
+    if (/\.(js|mjs|cjs|jsx|ts|tsx|py|html|htm|css|json|yml|yaml|xml|sh|java|c|cpp|go|rs|rb|swift|kt|php|sql|vue|svelte|toml|ini)$/.test(n)) return TYPE_BADGES.code;
+    if (/^text\/(markdown|xml|yaml)/.test(mime) || /^application\/(javascript|json|xml|x-yaml)/.test(mime)) return TYPE_BADGES.code;
+    if (/^application\/pdf$/.test(mime)) return TYPE_BADGES.pdf;
+    if (/^application\/(vnd\.openxmlformats-officedocument|msword|ms-excel|ms-powerpoint|rtf|epub|json|xml)/.test(mime)) return TYPE_BADGES.word;
+    if (mime.includes("excel") || mime.includes("spreadsheet") || mime.includes("csv")) return TYPE_BADGES.sheet;
+    return TYPE_BADGES.other;
+  }
+
   const CFG = {
     brand: "OpenChat",
     storeKey: "openchat.v1",
@@ -1035,6 +1172,7 @@
     const open = openPanels.has(m.id);
     return (
       `<button class="msg-status" type="button" data-state="${s.state}" data-msg="${esc(m.id || "")}" aria-expanded="${open ? "true" : "false"}">` +
+      (s.state === "thinking" ? `<span class="ms-dot" aria-hidden="true"></span>` : "") +
       `<span class="ms-text">${esc(s.text)}</span>` +
       `<span class="ms-meta">${esc(stepCountText(steps.length))}</span>` +
       `<svg class="ic sm ms-chev"><use href="#i-chevron"/></svg>` +
@@ -1568,21 +1706,29 @@
       if (Array.isArray(m.attachments) && m.attachments.length) {
         const files = document.createElement("div");
         files.className = "msg-attachments";
-        for (const attachment of m.attachments) {
-          const chip = document.createElement("div");
-          chip.className = "msg-attachment";
-          chip.innerHTML = icon("i-file", "ic sm");
-          const label = document.createElement("span");
-          label.className = "msg-attachment-name";
-          label.textContent = attachment.name || "Attachment";
-          const bytes = Number(attachment.size) || 0;
-          const size = document.createElement("span");
-          size.className = "msg-attachment-size";
-          size.textContent = bytes >= 1024 * 1024
-            ? (bytes / (1024 * 1024)).toFixed(1) + " MB"
-            : bytes >= 1024 ? (bytes / 1024).toFixed(1) + " KB" : bytes + " B";
-          chip.append(label, size);
-          files.appendChild(chip);
+        const attachList = m.attachments || [];
+        const MAX_GRID_CARDS = 3;
+        const visible = attachList.slice(0, MAX_GRID_CARDS);
+        const overflow = attachList.slice(MAX_GRID_CARDS);
+        const cardFor = (attachment) => {
+          const badge = fileTypeBadge(attachment.name, attachment.type);
+          const card = document.createElement("div");
+          card.className = "msg-attachment";
+          card.innerHTML =
+            `<span class="card-ic ${badge.cls}" aria-hidden="true">${icon(badge.icon, "ic sm")}</span>` +
+            `<span class="card-txt"><span class="card-name" title="${esc(attachment.name || "Attachment")}">${esc(attachment.name || "Attachment")}</span>` +
+            `<span class="card-sub">${esc(badge.label)} · ${esc(fmtSize(attachment.size))}</span></span>`;
+          return card;
+        };
+        for (const attachment of visible) files.appendChild(cardFor(attachment));
+        if (overflow.length) {
+          const more = document.createElement("button");
+          more.type = "button";
+          more.className = "msg-more";
+          more.innerHTML = icon("i-plus", "ic sm") + "<span>+ " + overflow.length + " more file" + (overflow.length === 1 ? "" : "s") + "</span>";
+          more.setAttribute("aria-label", "Show " + overflow.length + " more files");
+          on(more, "click", () => openAttachmentModal(overflow, "Attached files"));
+          files.appendChild(more);
         }
         body.insertBefore(files, body.firstChild);
       }
@@ -1778,6 +1924,16 @@
     return !!requestedFileOutputFormat(text);
   }
 
+  /* The file-upload / extraction limit the model is required to know — so it
+     can answer "what is the file size limit?" honestly instead of inventing one.
+     Numbers are device-aware; see js/extract-reader.js and docs/FILE-EXTRACTION.md. */
+  const FILE_LIMIT_DOC = `FILE LIMITS: Attached files are read and extracted on the user's own device. There is no single fixed size that works everywhere — the limits are device-aware:
+- Hard ceiling: 500 MB per file, enforced by every tool before a single byte is read. Over it, the file is refused outright (a hard error), not truncated.
+- Soft cap for tools that must hold the whole file in memory (PDF, office documents, images/OCR): 50 MB on low-end or unknown devices, 100 MB with 4+ GB RAM or 4+ cores, 150 MB with 8+ GB RAM or 8+ cores. A file over the soft cap is refused with an honest error naming the cap — it is never silently truncated or dropped.
+- Plain text/code/logs stream in bounded chunks (default 4 MB) and never hold the whole file, and are bounded by the output cap (120,000 characters by default) rather than the memory soft cap.
+- Images at or under 2.5 MB are shown with a visual preview; larger images go through the consent-gated OCR path — recognized as text, not visually analyzed.
+When the user asks about the upload/file size limit, answer with these numbers: the soft cap depends on their device (50/100/150 MB), and the absolute ceiling is 500 MB. Do not invent a device-independent single number and do not promise that a file over the soft cap will be processed.`;
+
   function systemPrompt(chat, extra, taskNote) {
     const parts = [];
     const requestUser = chat && [...chat.msgs].reverse().find((message) => message.role === "user");
@@ -1789,6 +1945,7 @@
     const wantsArtifact = /\b(?:interactive dashboard|interactive tool|web app|website|browser game|interactive visualization)\b/i.test(requestText);
     const wantsTask = typeof looksLikeTaskRequest === "function" && looksLikeTaskRequest(requestText);
     parts.push("TOOL SCOPE: Choose only the tool(s) the user's request actually needs. Do not add web search, tasks, artifacts, or generated documents as extras. If one tool is sufficient, use only that tool; never emit unrelated tool blocks or ask the user to approve unnecessary work.");
+    parts.push(FILE_LIMIT_DOC);
     if (!(chat && chat.memory === "off")) {
       const p = projectOf(chat);
       if (p && p.instructions) parts.push(`Project "${p.name}" instructions:\n${p.instructions}`);
@@ -2964,29 +3121,18 @@ Never explain. Output only the JSON.`;
     const strip = $("#attachStrip");
     if (!strip || !item) return;
     strip.hidden = false;
-    const chip = document.createElement("div");
-    chip.className = "chip";
-    if (item.dataURL) {
-      const thumb = document.createElement("img");
-      thumb.className = "thumb";
-      thumb.src = item.dataURL;
-      thumb.alt = "";
-      chip.appendChild(thumb);
-    } else chip.insertAdjacentHTML("beforeend", icon("i-file", "ic sm"));
-    const name = document.createElement("span");
-    name.className = "nm";
-    name.textContent = item.name || item.file && item.file.name || "Attachment";
-    chip.appendChild(name);
-    const remove = document.createElement("button");
-    remove.type = "button";
-    remove.innerHTML = icon("i-x", "ic sm");
-    on(remove, "click", () => {
+    const isImg = /^image\//.test(String(item.file && item.file.type || "")) || Boolean(item.dataURL);
+    const refs = buildChip(item.name || item.file && item.file.name || "Attachment", Number(item.size || item.file && item.file.size) || 0, { isImage: isImg });
+    refs.chip.classList.remove("is-loading");
+    refs.ic.innerHTML = icon(refs.badge.icon, "ic sm");
+    refs.sz.textContent = fmtSize(refs.size);
+    if (item.dataURL) chipThumb(refs.chip, item.dataURL);
+    on(refs.x, "click", () => {
       pending = pending.filter((entry) => entry !== item);
-      chip.remove();
+      refs.chip.remove();
       if (!strip.children.length) strip.hidden = true;
     });
-    chip.appendChild(remove);
-    strip.appendChild(chip);
+    strip.appendChild(refs.chip);
   }
 
   async function editMessage(m) {
@@ -8977,37 +9123,26 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       strip.hidden = false;
       for (const f of inp.files) {
         const isImg = /^image\//.test(f.type);
-        const chip = document.createElement("div");
-        chip.className = "chip";
         const item = { name: f.name, size: f.size, file: f, dataURL: null, text: null, kind: isImg ? "image" : "file", meta: null };
         pending.push(item);
-        chip.insertAdjacentHTML("beforeend", icon("i-file", "ic sm"));
-        const nm = document.createElement("span");
-        nm.className = "nm";
-        nm.textContent = f.name + (isImg && f.size <= 2.5e6 ? " · preparing preview…" : " · reading…");
-        chip.appendChild(nm);
-        const x = document.createElement("button");
-        x.type = "button";
-        x.innerHTML = icon("i-x", "ic sm");
-        on(x, "click", () => {
+        const refs = buildChip(f.name, f.size, { isImage: isImg, mimeType: f.type });
+        on(refs.x, "click", () => {
           pending = pending.filter((entry) => entry !== item);
-          chip.remove();
+          refs.chip.remove();
           if (!strip.children.length) strip.hidden = true;
         });
-        chip.appendChild(x);
-        strip.appendChild(chip);
+        strip.appendChild(refs.chip);
         if (isImg && f.size <= 2.5e6) {
           item.ready = readAsDataURL(f).then((dataURL) => {
             item.dataURL = dataURL;
             if (!pending.includes(item)) return;
-            const thumb = document.createElement("img");
-            thumb.className = "thumb";
-            thumb.src = dataURL;
-            thumb.alt = "";
-            chip.insertBefore(thumb, nm);
-            nm.textContent = f.name;
+            chipThumb(refs.chip, dataURL);
+            chipReady(refs, fmtSize(f.size));
+            refs.chip.title = f.name;
           }).catch(() => {
-            nm.textContent = f.name + " · image preview unavailable";
+            if (!pending.includes(item)) return;
+            chipFailed(refs, "image preview unavailable");
+            refs.nm.title = "Image preview unavailable";
           });
         } else {
           item.ready = extractFile(f).then((ex) => {
@@ -9017,22 +9152,22 @@ Rules: only save personal, durable facts about the user — never secrets, crede
             if (!pending.includes(item)) return;
             const toolId = item.meta && item.meta.tool ? item.meta.tool : null;
             const truncated = Boolean(item.meta && item.meta.truncated);
-            if (item.meta && item.meta.fallback === "declined") {
-              nm.textContent = f.name + " · OCR declined";
-            } else if (item.text.trim()) {
-              nm.textContent = f.name + (truncated ? " · truncated" : "");
-            } else {
-              nm.textContent = f.name + " · empty file";
-            }
+            const declined = Boolean(item.meta && item.meta.fallback === "declined");
+            const sub = declined
+              ? "OCR declined"
+              : item.text.trim()
+                ? (truncated ? "truncated · " + fmtSize(f.size) : fmtSize(f.size))
+                : "empty file";
+            chipReady(refs, sub);
             if (toolId) {
-              nm.title = toolId;
-              chip.title = `${f.name}\nvia ${toolId}` + (truncated ? "\noutput capped" : "");
+              refs.nm.title = toolId;
+              refs.chip.title = f.name + "\nvia " + toolId + (truncated ? "\noutput capped" : "");
             }
           }).catch((err) => {
             if (!pending.includes(item)) return;
             const msg = String((err && err.message) || "").trim() || ("Could not read " + f.name);
-            nm.textContent = f.name + " · " + shortExtractError(msg);
-            nm.title = msg;
+            chipFailed(refs, shortExtractError(msg));
+            refs.nm.title = msg;
             toast(msg);
           });
         }
