@@ -1,0 +1,7 @@
+{
+  "type": "module",
+  "private": true,
+  "name": "officeparser",
+  "version": "8.9.0",
+  "description": "Vendored slim browser build of officeParser (MIT) — see tools/officeParser/README.md"
+}
