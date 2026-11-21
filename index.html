@@ -121,7 +121,16 @@
     </div>
 
     <div class="composer-wrap">
-      <div class="attach-strip" id="attachStrip" hidden></div>
+      <div class="envelope" id="envelope" hidden>
+        <button class="envelope-pill" id="envelopeBtn" type="button" aria-expanded="false" aria-controls="attPopover" aria-label="Toggle attached files list">
+          <svg class="ic sm"><use href="#i-clip"/></svg>
+          <span id="envelopeLabel">Attached files</span>
+          <svg class="ic sm env-chev"><use href="#i-chevron"/></svg>
+        </button>
+        <div class="att-popover" id="attPopover" role="menu" aria-label="Attached files">
+          <div class="att-list" id="attList"></div>
+        </div>
+      </div>
       <form class="composer" id="composer" action="javascript:void(0)" onsubmit="event.preventDefault()" autocomplete="off">
         <button type="button" class="cbtn" id="btnAttach" aria-label="Attach a file"><svg class="ic"><use href="#i-clip"/></svg></button>
         <button type="button" class="cbtn" id="btnWeb" aria-pressed="false" aria-label="Web search in answers" title="Web search in answers — the server searches the web in the background and shows what it found in the system status"><svg class="ic"><use href="#i-globe"/></svg></button>

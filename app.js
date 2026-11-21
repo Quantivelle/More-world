@@ -32,7 +32,7 @@
     txt:   { icon: "i-txt",   cls: "t-txt",   label: "Text" },
     other: { icon: "i-file",  cls: "t-txt",   label: "File" },
   };
-  /* ---- small helpers shared by the attach tray and the chat cards ---- */
+  /* ---- small helpers shared by the attach envelope and the chat cards ---- */
   function fmtSize(bytes) {
     const b = Number(bytes) || 0;
     if (b >= 1024 * 1024) return (b / (1024 * 1024)).toFixed(1) + " MB";
@@ -40,105 +40,138 @@
     return b + " B";
   }
 
-  /* A compact pre-send chip: [icon|thumb] [name+size] [remove]. Starts in the
-     loading state — the icon container renders as a pulsing dot — and the
-     caller swaps in the resolved state (dot -> type icon, size in the meta line). */
-  function buildChip(name, size, opts = {}) {
+  /* The envelope — one pill above the composer, opening a popover list.
+     Rows start in the loading state (pulsing dot); callers swap to the
+     resolved (icon + size) or error (reason) state. */
+  const envelopeEl = () => $("#envelope");
+
+  function buildAttRow(name, size, opts = {}) {
     const badge = opts.badge || fileTypeBadge(name, opts.mimeType);
-    const chip = document.createElement("div");
-    chip.className = "chip is-loading" + (opts.isImage ? " img" : "");
+    const row = document.createElement("div");
+    row.className = "att-row is-loading";
     const ic = document.createElement("span");
-    ic.className = "chip-ic " + badge.cls;
+    ic.className = "att-ic " + badge.cls;
     ic.setAttribute("aria-hidden", "true");
-    chip.appendChild(ic);
-    const txt = document.createElement("span");
-    txt.className = "chip-txt";
+    const nameWrap = document.createElement("span");
+    nameWrap.className = "att-txt";
+    nameWrap.style.minWidth = "0";
+    nameWrap.style.flex = "1";
     const nm = document.createElement("span");
-    nm.className = "nm";
+    nm.className = "att-name";
     nm.textContent = name;
     nm.title = name;
     const sz = document.createElement("span");
-    sz.className = "sz";
-    txt.append(nm, sz);
-    chip.appendChild(txt);
+    sz.className = "att-sub";
+    nameWrap.append(nm, sz);
     const x = document.createElement("button");
     x.type = "button";
-    x.className = "chip-x";
+    x.className = "att-x";
     x.setAttribute("aria-label", "Remove " + name);
     x.title = "Remove";
     x.innerHTML = icon("i-x", "ic sm");
-    chip.appendChild(x);
-    return { chip, ic, nm, sz, x, badge, size: Number(size) || 0, name: String(name || "Attachment") };
+    row.append(ic, nameWrap, x);
+    return { row, ic, nm, sz, x, badge, size: Number(size) || 0, name: String(name || "Attachment") };
   }
 
-  /* swap a chip into its resolved (non-loading) state */
-  function chipReady(refs, sub) {
-    refs.chip.classList.remove("is-loading");
+  function attRowReady(refs, sub, opts = {}) {
+    refs.row.classList.remove("is-loading");
     refs.ic.innerHTML = icon(refs.badge.icon, "ic sm");
     refs.sz.textContent = sub || fmtSize(refs.size);
+    if (opts.thumb) rowThumb(refs.row, opts.thumb);
   }
 
-  /* swap a chip into its error state — the icon stays the type badge, the
-     meta line carries the short reason, the toast carries the full one */
-  function chipFailed(refs, errText) {
-    refs.chip.classList.remove("is-loading");
+  /* error state: badge icon stays, the sub line carries the short reason */
+  function attRowFailed(refs, errText) {
+    refs.row.classList.remove("is-loading");
     refs.ic.innerHTML = icon(refs.badge.icon, "ic sm");
     refs.sz.textContent = errText;
   }
 
-  /* insert a thumbnail image into an image chip (replaces the icon) */
-  function chipThumb(chipEl, dataURL) {
+  /* swap the icon for a thumbnail image — used for image files */
+  function rowThumb(rowEl, dataURL) {
     const thumb = document.createElement("img");
     thumb.className = "thumb";
     thumb.src = dataURL;
     thumb.alt = "";
-    chipEl.insertBefore(thumb, chipEl.querySelector(".chip-txt"));
-    chipEl.classList.add("img");
-    const ic = chipEl.querySelector(".chip-ic");
+    rowEl.insertBefore(thumb, rowEl.querySelector(".att-txt"));
+    rowEl.classList.add("img");
+    const ic = rowEl.querySelector(".att-ic");
     if (ic) ic.style.display = "none";
   }
 
-  /* the + N more files modal — reuses the .sheet chrome, lists the overflow */
-  function openAttachmentModal(items, title) {
-    const wrap = document.createElement("div");
-    wrap.className = "sheet-wrap";
-    wrap.setAttribute("role", "dialog");
-    wrap.setAttribute("aria-modal", "true");
-    wrap.setAttribute("aria-label", title || "Attached files");
-    const sheet = document.createElement("div");
-    sheet.className = "sheet";
-    const head = document.createElement("header");
-    head.className = "sheet-head";
-    const h2 = document.createElement("h2");
-    h2.textContent = title || "Attached files";
-    const close = document.createElement("button");
-    close.className = "icon-btn";
-    close.type = "button";
-    close.setAttribute("aria-label", "Close");
-    close.innerHTML = icon("i-x", "ic");
-    head.append(h2, close);
-    const body = document.createElement("div");
-    body.className = "sheet-body";
-    const rows = document.createElement("div");
-    rows.className = "att-rows";
-    for (const it of items) {
-      const badge = fileTypeBadge(it.name, it.type);
-      const row = document.createElement("div");
-      row.className = "att-row";
-      row.innerHTML =
-        `<span class="card-ic ${badge.cls}">${icon(badge.icon, "ic sm")}</span>` +
-        `<span class="card-txt" style="min-width:0;flex:1"><span class="card-name">${esc(it.name || "Attachment")}</span><span class="card-sub">${esc(badge.label)} · ${esc(fmtSize(it.size))}</span></span>`;
-      rows.appendChild(row);
-    }
-    body.appendChild(rows);
-    sheet.append(head, body);
-    wrap.appendChild(sheet);
-    document.body.appendChild(wrap);
-    const closeAll = () => { wrap.remove(); document.removeEventListener("keydown", onKey); };
-    const onKey = (e) => { if (e.key === "Escape") closeAll(); };
-    document.addEventListener("keydown", onKey);
-    on(close, "click", closeAll);
-    on(wrap, "click", (e) => { if (e.target === wrap) closeAll(); });
+  /* envelope pill + popover: open/close / count / total size */
+  function envelopeTotalSize() {
+    return pending.reduce((n, item) => n + (Number(item.size) || 0), 0);
+  }
+  function refreshEnvelope() {
+    const el = envelopeEl();
+    if (!el) return;
+    const n = pending.length;
+    el.hidden = n === 0;
+    if (!n) { closeAttPopover(); return; }
+    const label = $("#envelopeLabel");
+    if (label) label.textContent = `${n} file${n === 1 ? "" : "s"} attached (${fmtSize(envelopeTotalSize())})`;
+  }
+
+  /* one popover row per pending item — rebuilds the list, keeps state */
+  function resetEnvelope() {
+    const list = $("#attList");
+    if (list) list.innerHTML = "";
+    refreshEnvelope();
+  }
+
+  function openAttPopover() {
+    const el = envelopeEl();
+    if (!el || !pending.length) return;
+    el.classList.add("open");
+    el.setAttribute("aria-expanded", "true");
+    const pill = $("#envelopeBtn");
+    if (pill) pill.setAttribute("aria-expanded", "true");
+  }
+  function closeAttPopover() {
+    const el = envelopeEl();
+    if (!el) return;
+    el.classList.remove("open");
+    el.removeAttribute("aria-expanded");
+    const pill = $("#envelopeBtn");
+    if (pill) pill.setAttribute("aria-expanded", "false");
+  }
+  function toggleAttPopover() {
+    const el = envelopeEl();
+    if (!el || !pending.length) return;
+    if (el.classList.contains("open")) closeAttPopover();
+    else openAttPopover();
+  }
+
+  /* bind the envelope chrome: toggle, click-outside, Escape */
+  function ensureEnvelope() {
+    const btn = $("#envelopeBtn");
+    if (!btn || btn.dataset.bound) return;
+    btn.dataset.bound = "1";
+    on(btn, "click", toggleAttPopover);
+    on(document, "click", (e) => {
+      const el = envelopeEl();
+      if (!el || !el.classList.contains("open")) return;
+      if (el.contains(e.target)) return;
+      closeAttPopover();
+    });
+    on(document, "keydown", (e) => {
+      if (e.key === "Escape" && envelopeEl() && envelopeEl().classList.contains("open")) {
+        closeAttPopover();
+        $("#input") && $("#input").focus();
+      }
+    });
+  }
+
+  function attCardFor(a) {
+    const badge = fileTypeBadge(a.name, a.type);
+    const card = document.createElement("div");
+    card.className = "msg-attachment";
+    card.innerHTML =
+      `<span class="card-ic ${badge.cls}" aria-hidden="true">${icon(badge.icon, "ic sm")}</span>` +
+      `<span class="card-txt"><span class="card-name" title="${esc(a.name || "Attachment")}">${esc(a.name || "Attachment")}</span>` +
+      `<span class="card-sub">${esc(badge.label)} · ${esc(fmtSize(a.size))}</span></span>`;
+    return card;
   }
 
   function fileTypeBadge(name, mimeType) {
@@ -1704,33 +1737,34 @@
     if (m.role === "user") {
       body.innerHTML = inlineMd(m.content);
       if (Array.isArray(m.attachments) && m.attachments.length) {
+        const attachList = m.attachments || [];
         const files = document.createElement("div");
         files.className = "msg-attachments";
-        const attachList = m.attachments || [];
-        const MAX_GRID_CARDS = 3;
-        const visible = attachList.slice(0, MAX_GRID_CARDS);
-        const overflow = attachList.slice(MAX_GRID_CARDS);
-        const cardFor = (attachment) => {
-          const badge = fileTypeBadge(attachment.name, attachment.type);
-          const card = document.createElement("div");
-          card.className = "msg-attachment";
-          card.innerHTML =
-            `<span class="card-ic ${badge.cls}" aria-hidden="true">${icon(badge.icon, "ic sm")}</span>` +
-            `<span class="card-txt"><span class="card-name" title="${esc(attachment.name || "Attachment")}">${esc(attachment.name || "Attachment")}</span>` +
-            `<span class="card-sub">${esc(badge.label)} · ${esc(fmtSize(attachment.size))}</span></span>`;
-          return card;
-        };
-        for (const attachment of visible) files.appendChild(cardFor(attachment));
-        if (overflow.length) {
-          const more = document.createElement("button");
-          more.type = "button";
-          more.className = "msg-more";
-          more.innerHTML = icon("i-plus", "ic sm") + "<span>+ " + overflow.length + " more file" + (overflow.length === 1 ? "" : "s") + "</span>";
-          more.setAttribute("aria-label", "Show " + overflow.length + " more files");
-          on(more, "click", () => openAttachmentModal(overflow, "Attached files"));
-          files.appendChild(more);
+        if (attachList.length <= 3) {
+          for (const attachment of attachList) files.appendChild(attCardFor(attachment));
+          body.insertBefore(files, body.firstChild);
+        } else {
+          /* 4+ files: one compact block that expands in place */
+          files.classList.add("single");
+          const block = document.createElement("button");
+          block.type = "button";
+          block.className = "att-block";
+          block.setAttribute("aria-expanded", "false");
+          const n = attachList.length;
+          block.innerHTML =
+            icon("i-projects", "ic sm") +
+            '<span class="ab-label">' + n + " attached document" + (n === 1 ? "" : "s") + "</span>" +
+            '<svg class="ic sm ab-chev"><use href="#i-chevron"/></svg>';
+          const grid = document.createElement("div");
+          grid.className = "att-grid";
+          for (const attachment of attachList) grid.appendChild(attCardFor(attachment));
+          block.addEventListener("click", () => {
+            const open = files.classList.toggle("expanded");
+            block.setAttribute("aria-expanded", open ? "true" : "false");
+          });
+          files.append(block, grid);
+          body.insertBefore(files, body.firstChild);
         }
-        body.insertBefore(files, body.firstChild);
       }
       if (m.images && m.images.length) {
         const th = document.createElement("div");
@@ -2024,9 +2058,7 @@ When the user asks about the upload/file size limit, answer with these numbers: 
       type: String(item.file && item.file.type || "application/octet-stream"),
     }));
     pending = [];
-    const strip = $("#attachStrip");
-    strip.innerHTML = "";
-    strip.hidden = true;
+    resetEnvelope();
 
     /* an edited message replaces ITSELF in place: the answer under it is
        answered again there, and everything after it is left alone */
@@ -3118,21 +3150,18 @@ Never explain. Output only the JSON.`;
     el.placeholder = on ? "Editing your message — send to replace it (Esc to cancel)" : "Message " + CFG.brand;
   }
   function renderEditAttachmentChip(item) {
-    const strip = $("#attachStrip");
-    if (!strip || !item) return;
-    strip.hidden = false;
+    ensureEnvelope();
+    const list = $("#attList");
+    if (!list || !item) return;
     const isImg = /^image\//.test(String(item.file && item.file.type || "")) || Boolean(item.dataURL);
-    const refs = buildChip(item.name || item.file && item.file.name || "Attachment", Number(item.size || item.file && item.file.size) || 0, { isImage: isImg });
-    refs.chip.classList.remove("is-loading");
-    refs.ic.innerHTML = icon(refs.badge.icon, "ic sm");
-    refs.sz.textContent = fmtSize(refs.size);
-    if (item.dataURL) chipThumb(refs.chip, item.dataURL);
+    const refs = buildAttRow(item.name || item.file && item.file.name || "Attachment", Number(item.size || item.file && item.file.size) || 0, { mimeType: item.file && item.file.type });
+    attRowReady(refs, fmtSize(refs.size), item.dataURL ? { thumb: item.dataURL } : {});
     on(refs.x, "click", () => {
       pending = pending.filter((entry) => entry !== item);
-      refs.chip.remove();
-      if (!strip.children.length) strip.hidden = true;
+      refs.row.remove();
+      refreshEnvelope();
     });
-    strip.appendChild(refs.chip);
+    list.appendChild(refs.row);
   }
 
   async function editMessage(m) {
@@ -3170,10 +3199,9 @@ Never explain. Output only the JSON.`;
     if (editingMsgId !== m.id) return;
     editingAttachmentsLoading = false;
     pending = restoredItems.concat(pending);
-    const strip = $("#attachStrip");
-    strip.innerHTML = "";
-    strip.hidden = pending.length === 0;
+    resetEnvelope();
     pending.forEach(renderEditAttachmentChip);
+    refreshEnvelope();
     if ((!savedFiles.length) && Array.isArray(m.attachments) && m.attachments.length) {
       toast("The original file bytes are unavailable in this browser. Reattach the files to analyze them again.");
     } else {
@@ -3186,10 +3214,9 @@ Never explain. Output only the JSON.`;
     editingAttachmentsLoading = false;
     if (pendingBeforeEdit) pending = pendingBeforeEdit;
     pendingBeforeEdit = null;
-    const strip = $("#attachStrip");
-    strip.innerHTML = "";
-    strip.hidden = pending.length === 0;
+    resetEnvelope();
     pending.forEach(renderEditAttachmentChip);
+    refreshEnvelope();
     $("#input").value = "";
     autoGrow();
     setEditingHint(false);
@@ -9119,29 +9146,29 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       ".txt,.md,.markdown,.json,.csv,.tsv,.js,.ts,.jsx,.tsx,.py,.html,.htm,.css,.xml,.yml,.yaml," +
       ".pdf,.docx,.xlsx,.odt,.ods,.odp,.epub,.rtf,.png,.jpg,.jpeg,.webp,.gif";
     inp.onchange = async () => {
-      const strip = $("#attachStrip");
-      strip.hidden = false;
+      ensureEnvelope();
+      const list = $("#attList");
       for (const f of inp.files) {
         const isImg = /^image\//.test(f.type);
         const item = { name: f.name, size: f.size, file: f, dataURL: null, text: null, kind: isImg ? "image" : "file", meta: null };
         pending.push(item);
-        const refs = buildChip(f.name, f.size, { isImage: isImg, mimeType: f.type });
+        const refs = buildAttRow(f.name, f.size, { isImage: isImg, mimeType: f.type });
         on(refs.x, "click", () => {
           pending = pending.filter((entry) => entry !== item);
-          refs.chip.remove();
-          if (!strip.children.length) strip.hidden = true;
+          refs.row.remove();
+          refreshEnvelope();
         });
-        strip.appendChild(refs.chip);
+        list.appendChild(refs.row);
+        refreshEnvelope();
         if (isImg && f.size <= 2.5e6) {
           item.ready = readAsDataURL(f).then((dataURL) => {
             item.dataURL = dataURL;
             if (!pending.includes(item)) return;
-            chipThumb(refs.chip, dataURL);
-            chipReady(refs, fmtSize(f.size));
-            refs.chip.title = f.name;
+            attRowReady(refs, fmtSize(f.size) + (item.kind === "image" ? " · image" : ""), { thumb: dataURL });
+            refs.row.title = f.name;
           }).catch(() => {
             if (!pending.includes(item)) return;
-            chipFailed(refs, "image preview unavailable");
+            attRowFailed(refs, "image preview unavailable");
             refs.nm.title = "Image preview unavailable";
           });
         } else {
@@ -9158,15 +9185,15 @@ Rules: only save personal, durable facts about the user — never secrets, crede
               : item.text.trim()
                 ? (truncated ? "truncated · " + fmtSize(f.size) : fmtSize(f.size))
                 : "empty file";
-            chipReady(refs, sub);
+            attRowReady(refs, sub);
             if (toolId) {
               refs.nm.title = toolId;
-              refs.chip.title = f.name + "\nvia " + toolId + (truncated ? "\noutput capped" : "");
+              refs.row.title = f.name + "\nvia " + toolId + (truncated ? "\noutput capped" : "");
             }
           }).catch((err) => {
             if (!pending.includes(item)) return;
             const msg = String((err && err.message) || "").trim() || ("Could not read " + f.name);
-            chipFailed(refs, shortExtractError(msg));
+            attRowFailed(refs, shortExtractError(msg));
             refs.nm.title = msg;
             toast(msg);
           });
