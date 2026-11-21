@@ -325,7 +325,11 @@ svg.sprite{position:absolute;width:0;height:0;overflow:hidden}
 .cbtn.mic.rec{background:var(--brand);color:var(--brand-ink);animation:micPulse 1.2s infinite}
 .composer textarea{
   flex:1;min-width:0;background:none;border:0;outline:0;resize:none;
-  padding:8px 4px;max-height:40vh;line-height:1.5;font-size:var(--fs);
+  padding:8px 4px;height:44px;min-height:44px;max-height:44px;overflow-y:auto;
+  line-height:1.42;font-size:var(--fs);
+}
+@media (max-width: 480px){
+  .composer textarea{height:52px;min-height:52px;max-height:52px}
 }
 .send{
   width:36px;height:36px;flex:none;display:grid;place-items:center;border-radius:50%;
@@ -435,23 +439,44 @@ svg.sprite{position:absolute;width:0;height:0;overflow:hidden}
 
 /* ---------- 4+ files: one compact block, expands in place ---------- */
 .msg-attachments.single{display:block}
-.att-block{
-  display:flex;align-items:center;gap:9px;width:100%;min-height:42px;
-  padding:9px 12px;border:1px solid #e5e5e5;border-radius:8px;background:#fdfcfb;
+.msg-attachments.single .att-block{
+  display:flex;align-items:center;gap:9px;width:100%;min-height:44px;
+  padding:10px 12px;border:1px solid #e5e5e5;border-radius:8px;background:#fdfcfb;
   font-size:13px;font-weight:560;color:#2d2d2d;cursor:pointer;text-align:left;
   transition:border-color .16s ease,background .16s ease,box-shadow .16s ease;
 }
-.att-block:hover{border-color:#d4d0c8;background:#f7f4ef;box-shadow:0 1px 3px rgba(0,0,0,.05)}
-.att-block:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+.msg-attachments.single .att-block:hover{border-color:#d4d0c8;background:#f7f4ef;box-shadow:0 1px 3px rgba(0,0,0,.05)}
+.msg-attachments.single .att-block:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 .att-block .ic{width:16px;height:16px;color:#8a8578;flex:none}
 .att-block .ab-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .att-block .ab-chev{width:14px;height:14px;color:#a8a296;flex:none;transition:transform .22s ease}
-.att-block[aria-expanded="true"] .ab-chev{transform:rotate(90deg)}
-.att-grid{
-  max-height:0;overflow:hidden;display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px;
-  transition:max-height .3s ease,margin .3s ease;margin-top:0;
+
+/* ---------- post-send 4+: centered notification-style overlay ---------- */
+.att-overlay{
+  position:fixed;inset:0;z-index:80;display:flex;align-items:center;justify-content:center;
+  background:var(--overlay);padding:20px;animation:attOverlayFade .18s ease-out;
 }
-.msg-attachments.single.expanded .att-grid{max-height:480px;overflow-y:auto;margin-top:8px}
+.att-overlay[hidden]{display:none}
+.att-overlay-box{
+  width:100%;max-width:620px;max-height:82dvh;display:flex;flex-direction:column;overflow:hidden;
+  background:#fdfcfb;border:1px solid #e5e5e5;border-radius:16px;
+  box-shadow:0 24px 60px rgba(0,0,0,.28);
+  animation:attOverlayIn .2s cubic-bezier(.2,.8,.3,1);
+}
+.att-overlay-head{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid #f0ede6;flex:none}
+.att-overlay-head .ab-ic{width:18px;height:18px;color:#8a8578;flex:none;display:grid;place-items:center}
+.att-overlay-head h3{margin:0;flex:1;min-width:0;font-size:14.5px;font-weight:620;color:#2d2d2d;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.att-overlay-close{
+  flex:none;width:26px;height:26px;border-radius:8px;display:grid;place-items:center;
+  color:#a8a296;transition:color .15s,background .15s;
+}
+.att-overlay-close:hover{color:#2d2d2d;background:#efece5}
+.att-overlay-close .ic{width:15px;height:15px}
+.att-overlay-body{
+  overflow-y:auto;padding:12px;display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px;
+}
+@keyframes attOverlayFade{from{opacity:0}to{opacity:1}}
+@keyframes attOverlayIn{from{opacity:0;transform:scale(.95) translateY(12px)}to{opacity:1;transform:none}}
 
 /* ---------- thinking shimmer ---------- */
 .msg-status .ms-dot{width:8px;height:8px;border-radius:50%;background:var(--brand);flex:none;animation:msPulse 1.4s ease-in-out infinite}

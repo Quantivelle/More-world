@@ -163,6 +163,41 @@
     });
   }
 
+  let currentAttOverlay = null;
+  function onOverlayKey(e) { if (e.key === "Escape") closeAttOverlay(); }
+  function closeAttOverlay() {
+    if (currentAttOverlay) { currentAttOverlay.remove(); currentAttOverlay = null; }
+    document.removeEventListener("keydown", onOverlayKey);
+  }
+  /* the post-send 4+ block: a centered, notification-style dialog listing every file */
+  function openAttOverlay(list, dataURLFor) {
+    closeAttOverlay();
+    const n = list.length;
+    const wrap = document.createElement("div");
+    wrap.className = "att-overlay";
+    wrap.setAttribute("role", "dialog");
+    wrap.setAttribute("aria-modal", "true");
+    wrap.setAttribute("aria-label", "Attached files");
+    const box = document.createElement("div");
+    box.className = "att-overlay-box";
+    box.innerHTML =
+      '<header class="att-overlay-head">' +
+      '<span class="ab-ic" aria-hidden="true">' + icon("i-projects", "ic sm") + '</span>' +
+      '<h3>' + n + " attached document" + (n === 1 ? "" : "s") + '</h3>' +
+      '<button class="att-overlay-close" type="button" aria-label="Close">' + icon("i-x", "ic sm") + '</button>' +
+      '</header>';
+    const body = document.createElement("div");
+    body.className = "att-overlay-body";
+    for (const attachment of list) body.appendChild(attCardFor(attachment, dataURLFor ? dataURLFor(attachment) : null));
+    box.appendChild(body);
+    wrap.appendChild(box);
+    document.body.appendChild(wrap);
+    currentAttOverlay = wrap;
+    on(box.querySelector(".att-overlay-close"), "click", closeAttOverlay);
+    on(wrap, "click", (e) => { if (e.target === wrap) closeAttOverlay(); });
+    on(document, "keydown", onOverlayKey);
+  }
+
   function attCardFor(a, dataURL) {
     const badge = fileTypeBadge(a.name, a.type);
     const card = document.createElement("div");
@@ -1765,25 +1800,19 @@
           for (const attachment of attachList) files.appendChild(attCardFor(attachment, dataURLFor(attachment)));
           body.insertBefore(files, body.firstChild);
         } else {
-          /* 4+ files: one compact block that expands in place */
+          /* 4+ files: a single compact block — clicking it opens the centered
+             notification-style list instead of pushing the message around */
           files.classList.add("single");
           const block = document.createElement("button");
           block.type = "button";
           block.className = "att-block";
-          block.setAttribute("aria-expanded", "false");
           const n = attachList.length;
           block.innerHTML =
             icon("i-projects", "ic sm") +
             '<span class="ab-label">' + n + " attached document" + (n === 1 ? "" : "s") + "</span>" +
-            '<svg class="ic sm ab-chev"><use href="#i-chevron"/></svg>';
-          const grid = document.createElement("div");
-          grid.className = "att-grid";
-          for (const attachment of attachList) grid.appendChild(attCardFor(attachment, dataURLFor(attachment)));
-          block.addEventListener("click", () => {
-            const open = files.classList.toggle("expanded");
-            block.setAttribute("aria-expanded", open ? "true" : "false");
-          });
-          files.append(block, grid);
+            '<svg class="ic sm ab-chev" aria-hidden="true"><use href="#i-chevron"/></svg>';
+          block.addEventListener("click", () => openAttOverlay(attachList, dataURLFor));
+          files.appendChild(block);
           body.insertBefore(files, body.firstChild);
         }
       }
@@ -3166,7 +3195,8 @@ Never explain. Output only the JSON.`;
     const isImg = /^image\//.test(String(item.file && item.file.type || "")) || Boolean(item.dataURL);
     const refs = buildAttRow(item.name || item.file && item.file.name || "Attachment", Number(item.size || item.file && item.file.size) || 0, { mimeType: item.file && item.file.type });
     attRowReady(refs, fmtSize(refs.size), item.dataURL ? { thumb: item.dataURL } : {});
-    on(refs.x, "click", () => {
+    on(refs.x, "click", (e) => {
+      e.stopPropagation();
       pending = pending.filter((entry) => entry !== item);
       refs.row.remove();
       refreshEnvelope();
@@ -5822,10 +5852,11 @@ Before generating the payload, design the document for its audience and purpose:
     $("#scrim").hidden = true;
     if (!isDesktop()) $("#btnDrawer").setAttribute("aria-expanded", "false");
   }
+  /* The composer box is fixed-height and never grows with the message length —
+     the text scrolls inside the box. The shared CSS owns the fixed height. */
   function autoGrow() {
     const t = $("#input");
-    t.style.height = "auto";
-    t.style.height = Math.min(t.scrollHeight, window.innerHeight * 0.4) + "px";
+    if (t && t.style.height) t.style.height = "";
   }
 
   /* ---------------------------------------------------------
@@ -9163,7 +9194,10 @@ Rules: only save personal, durable facts about the user — never secrets, crede
         const item = { name: f.name, size: f.size, file: f, dataURL: null, text: null, kind: isImg ? "image" : "file", meta: null };
         pending.push(item);
         const refs = buildAttRow(f.name, f.size, { isImage: isImg, mimeType: f.type });
-        on(refs.x, "click", () => {
+        on(refs.x, "click", (e) => {
+          // stopPropagation: the removal click must not reach the document
+          // listener — a detached target would otherwise close the list
+          e.stopPropagation();
           pending = pending.filter((entry) => entry !== item);
           refs.row.remove();
           refreshEnvelope();
