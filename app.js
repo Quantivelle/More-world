@@ -9250,6 +9250,63 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       ensureProject,
       toast,
     };
+    // browser-local file-extraction tools (clawpdf / officeParser / native
+    // chunked text / litert-ocr). Loaded lazily so boot and extraction stay
+    // decoupled; the registry is empty until the module lands.
+    const ocrFirstRunConsent = async () => {
+      // First OCR use asks once per browser session; the answer is stored in
+      // sessionStorage and is never persisted silently.
+      try {
+        if (sessionStorage.getItem("openchat.ocr.consent") === "1") return true;
+      } catch {}
+      if (typeof confirm !== "function") return false;
+      const ok = confirm(
+        "Read an image's text with OCR?\n\n" +
+        "The image tool (litert-ocr) downloads ~34 MB of model files from a CDN on first use. Images never " +
+        "leave your device. Subsequent uses in this browser session will not ask again."
+      );
+      try { if (ok) sessionStorage.setItem("openchat.ocr.consent", "1"); } catch {}
+      return ok;
+    };
+    try {
+      const mod = await import("./js/extract.js");
+      const extractImageRaw = mod.extractImage;
+      window.OpenChat.extract = {
+        tools: mod.EXTRACT_TOOL_SCHEMAS,
+        extractFile: mod.extractAny,
+        extractWithTool: mod.extractFileWithTool,
+        getToolSchema: mod.getToolSchema,
+        extractImage: async (file, opts = {}) => {
+          const consent = await ocrFirstRunConsent();
+          if (!consent) {
+            throw new Error(
+              "OCR not allowed: the image tool downloads ~34 MB of model files from a CDN on first use. " +
+                "The image never leaves your device, but the download needs network access."
+            );
+          }
+          const onProgress = (ev) => {
+            const msg = ev && (ev.message || ev.phase);
+            if (msg) toast(`OCR: ${msg}`);
+            if (typeof opts.onProgress === "function") opts.onProgress(ev);
+          };
+          try {
+            return await extractImageRaw(file, {
+              ...opts,
+              onConsentRequired: async () => true,
+              onProgress,
+            });
+          } catch (err) {
+            // surface the honest failure, then re-throw so callers cannot
+            // mistake an aborted OCR for a successful read
+            window.OpenChat._lastOcrError = String((err && err.message) || err);
+            toast(`OCR failed: ${String((err && err.message) || err).slice(0, 160)}`);
+            throw err;
+          }
+        },
+      };
+    } catch (err) {
+      window.OpenChat.extractError = String((err && err.message) || err);
+    }
   }
 
   init();

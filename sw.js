@@ -1,8 +1,14 @@
-/* No longer registered by the app — retained for legacy cleanup only.
-   OpenChat service worker.
+/* OpenChat service worker.
    Network-first for the app shell so a new build is picked up immediately;
-   cache is only a fallback for offline use. Bump CACHE when the shell changes. */
-const CACHE = "openchat-v50";
+   cache is only a fallback for offline use. Bump CACHE when the shell changes.
+
+   Precache: only the shell and the small js/extract-* modules. The large
+   vendored libraries under tools/ (~12 MB of clawpdf/officeParser dist
+   bundles) are never precached — they load on first extraction, lazily,
+   network-first, and are cached at runtime subject to a size cap. OCR model
+   files are fetched on first OCR use from the CDN, which is never cached by
+   this worker. */
+const CACHE = "openchat-v52";
 const ASSETS = [
   "./",
   "./index.html",
@@ -12,6 +18,18 @@ const ASSETS = [
   "./icon.svg",
   "./docx.js",
   "./pdf.js",
+  /* the browser-local file-extraction tool modules (small). The large vendored
+     libraries under the tools folder are dist bundles, not precached — they load
+     on first extraction, network-first, like the other CDN modules. */
+  "./js/extract-reader.js",
+  "./js/extract-sniff.js",
+  "./js/extract-queue.js",
+  "./js/extract-pdf.js",
+  "./js/extract-office.js",
+  "./js/extract-text.js",
+  "./js/extract-text-worker.js",
+  "./js/extract-image.js",
+  "./js/extract.js",
   "./templates/catalog.json",
   "./templates/pdf_catalog.json",
 ];
@@ -22,6 +40,12 @@ const CDN_ASSETS = [
   "https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/+esm",
 ];
 const CDN_URLS = new Set(CDN_ASSETS);
+
+/* The lazy runtime cache cap. Vendored dist bundles are cached only when
+   they are reasonably sized; big files that would push the cache past the
+   cap are fetched but NOT cached — online use never depends on the cache. */
+const RUNTIME_CAP_BYTES = 32 * 1024 * 1024;
+let runtimeBytes = -1; // unknown until the first uncached fetch has measured
 
 self.addEventListener("install", (e) => {
   e.waitUntil(
@@ -52,6 +76,46 @@ self.addEventListener("message", (e) => {
   if (e.data && e.data.type === "SKIP_WAITING") self.skipWaiting();
 });
 
+/** Sum the byte size of everything currently in the runtime cache (best effort). */
+async function totalCachedBytes(cache) {
+  let total = 0;
+  let keys = [];
+  try {
+    keys = await cache.keys();
+  } catch {
+    return 0;
+  }
+  for (const req of keys) {
+    try {
+      const res = await cache.match(req);
+      if (!res) continue;
+      const buf = await res.clone().arrayBuffer();
+      total += buf.byteLength;
+    } catch {
+      // entry unreadable — ignore
+    }
+  }
+  return total;
+}
+
+/** Lazily cache a fetched response, subject to the cap. */
+async function cacheRuntimeResponse(request, body, headers) {
+  try {
+    if (runtimeBytes < 0) {
+      const cache = await caches.open(CACHE);
+      runtimeBytes = await totalCachedBytes(cache);
+    }
+    if (body.byteLength > RUNTIME_CAP_BYTES) return;
+    if (runtimeBytes + body.byteLength > RUNTIME_CAP_BYTES) return;
+    const cache = await caches.open(CACHE);
+    const resp = new Response(body, { headers });
+    await cache.put(request, resp);
+    runtimeBytes += body.byteLength;
+  } catch {
+    // caching is best-effort, never fatal
+  }
+}
+
 self.addEventListener("fetch", (e) => {
   if (e.request.method !== "GET") return;
   const url = new URL(e.request.url);
@@ -63,10 +127,20 @@ self.addEventListener("fetch", (e) => {
   // network first, bypassing the HTTP cache: always run the newest app code when online
   e.respondWith(
     fetch(e.request, { cache: "no-cache" })
-      .then((res) => {
-        if (res.ok || res.type === "opaque") {
-          const copy = res.clone();
-          caches.open(CACHE).then((c) => c.put(e.request, copy)).catch(() => {});
+      .then(async (res) => {
+        try {
+          if (res.type === "opaque") {
+            // no-cors CDN response: cannot read the body, cache it as-is
+            const copy = res.clone();
+            caches.open(CACHE).then((c) => c.put(e.request, copy)).catch(() => {});
+          } else if (res.ok) {
+            const copy = res.clone();
+            const buf = await copy.arrayBuffer();
+            // lazy runtime cache: cache the successful response (subject to cap)
+            cacheRuntimeResponse(e.request, buf, res.headers).catch(() => {});
+          }
+        } catch {
+          // a response we cannot read should still be served
         }
         return res;
       })

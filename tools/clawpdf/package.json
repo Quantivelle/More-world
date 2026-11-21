@@ -1,0 +1,7 @@
+{
+  "type": "module",
+  "private": true,
+  "name": "clawpdf",
+  "version": "0.3.2",
+  "description": "Vendored browser build of clawpdf (MIT) — see tools/clawpdf/README.md"
+}
