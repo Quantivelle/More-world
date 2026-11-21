@@ -163,14 +163,23 @@
     });
   }
 
-  function attCardFor(a) {
+  function attCardFor(a, dataURL) {
     const badge = fileTypeBadge(a.name, a.type);
     const card = document.createElement("div");
     card.className = "msg-attachment";
-    card.innerHTML =
-      `<span class="card-ic ${badge.cls}" aria-hidden="true">${icon(badge.icon, "ic sm")}</span>` +
-      `<span class="card-txt"><span class="card-name" title="${esc(a.name || "Attachment")}">${esc(a.name || "Attachment")}</span>` +
-      `<span class="card-sub">${esc(badge.label)} · ${esc(fmtSize(a.size))}</span></span>`;
+    if (dataURL) {
+      /* the photo itself lives inside the attachment box — never a separate strip */
+      card.classList.add("thumb-card");
+      card.innerHTML =
+        `<img class="thumb" src="${dataURL}" alt="">` +
+        `<span class="card-txt"><span class="card-name" title="${esc(a.name || "Attachment")}">${esc(a.name || "Attachment")}</span>` +
+        `<span class="card-sub">${esc(badge.label)} · ${esc(fmtSize(a.size))}</span></span>`;
+    } else {
+      card.innerHTML =
+        `<span class="card-ic ${badge.cls}" aria-hidden="true">${icon(badge.icon, "ic sm")}</span>` +
+        `<span class="card-txt"><span class="card-name" title="${esc(a.name || "Attachment")}">${esc(a.name || "Attachment")}</span>` +
+        `<span class="card-sub">${esc(badge.label)} · ${esc(fmtSize(a.size))}</span></span>`;
+    }
     return card;
   }
 
@@ -1738,10 +1747,22 @@
       body.innerHTML = inlineMd(m.content);
       if (Array.isArray(m.attachments) && m.attachments.length) {
         const attachList = m.attachments || [];
+        /* dataURLs live on m.images (the API still needs them); hand out the
+           image ones in order so each photo card renders the actual photo —
+           only vision-sized images carry a dataURL, larger ones fall back to
+           the generic card, never a separate strip */
+        const dataUrls = Array.isArray(m.images) ? [...m.images] : [];
+        const isPhoto = (attachment) =>
+          /^image\//.test(String(attachment.type || "")) ||
+          /\.(png|jpe?g|gif|webp|avif|bmp|svg)$/i.test(String(attachment.name || ""));
+        let dataUrlCursor = 0;
+        const dataURLFor = (attachment) =>
+          isPhoto(attachment) && dataUrlCursor < dataUrls.length ? dataUrls[dataUrlCursor++] : null;
+        const hasPhoto = attachList.some(isPhoto);
         const files = document.createElement("div");
-        files.className = "msg-attachments";
+        files.className = "msg-attachments" + (hasPhoto ? " thumb-grid" : "");
         if (attachList.length <= 3) {
-          for (const attachment of attachList) files.appendChild(attCardFor(attachment));
+          for (const attachment of attachList) files.appendChild(attCardFor(attachment, dataURLFor(attachment)));
           body.insertBefore(files, body.firstChild);
         } else {
           /* 4+ files: one compact block that expands in place */
@@ -1757,7 +1778,7 @@
             '<svg class="ic sm ab-chev"><use href="#i-chevron"/></svg>';
           const grid = document.createElement("div");
           grid.className = "att-grid";
-          for (const attachment of attachList) grid.appendChild(attCardFor(attachment));
+          for (const attachment of attachList) grid.appendChild(attCardFor(attachment, dataURLFor(attachment)));
           block.addEventListener("click", () => {
             const open = files.classList.toggle("expanded");
             block.setAttribute("aria-expanded", open ? "true" : "false");
@@ -1765,17 +1786,6 @@
           files.append(block, grid);
           body.insertBefore(files, body.firstChild);
         }
-      }
-      if (m.images && m.images.length) {
-        const th = document.createElement("div");
-        th.className = "thumbs";
-        for (const u of m.images) {
-          const im = document.createElement("img");
-          im.src = u;
-          im.alt = "attachment";
-          th.appendChild(im);
-        }
-        body.insertBefore(th, body.firstChild);
       }
     } else {
       body.innerHTML = md(m.content);
