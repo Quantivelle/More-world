@@ -214,6 +214,59 @@ async function main() {
   catch (e) { binaryFallbackRejected = /Unsupported file type/.test(e.message); }
   check("binary + large + unknown extension → actionable error", binaryFallbackRejected);
 
+  /* ---- upload redirect: chip → registry (app.js side) --------------------
+     app.js is a browser IIFE, so the upload-path redirect is pinned two ways:
+     honestly where it is executable (the routing + cap the redirect relies on)
+     and honestly statically (the shape of the declined-consent envelope and
+     the grep-gate that the old pdfText() path is gone). */
+
+  const appSrc = fs.readFileSync(path.join(__dirname, "app.js"), "utf8");
+
+  // (i) routing: a 40 MB PDF goes through the registry (extract-pdf), never
+  // through the deleted legacy pdfText() — and the device cap, not an app-side
+  // 25 MB gate, decides whether the file is accepted.
+  const pdfHeadBytes = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34, 0x0a]); // "%PDF-1.4\n"
+  const fortyMBPdf = new File([pdfHeadBytes], "fake.pdf", { type: "application/pdf" });
+  Object.defineProperty(fortyMBPdf, "size", { value: 40 * 1024 * 1024 });
+  const pdfRoute = await routeForFile(fortyMBPdf);
+  check("a 40 MB PDF is routed to extract-pdf by the registry (not the old pdfText path)",
+    pdfRoute.toolId === "extract-pdf", `got ${pdfRoute.toolId}`);
+  const midCap = reader.computeSafeCap({ deviceMemory: 4, hardwareConcurrency: 4 });
+  const lowCap = reader.computeSafeCap({ deviceMemory: 2, hardwareConcurrency: 2 });
+  check("a 40 MB PDF is under the registry cap on mid/low devices (the deleted 25 MB gate is gone)",
+    40 * 1024 * 1024 < lowCap && 40 * 1024 * 1024 < midCap,
+    `low=${lowCap} mid=${midCap}`);
+  check("app.js has no pdfText() reference left anywhere (grep-gate)",
+    !/pdfText/.test(appSrc));
+  check("app.js routes uploads through the registry (lazy import + extractAny)",
+    /await import\("\.\/js\/extract\.js"\)/.test(appSrc) && /mod\.extractAny\(/.test(appSrc));
+
+  // (ii) an image over 2.5 MB routes to the registry's image tool, never the vision path
+  const pngHeadBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const overVisionImage = new File([pngHeadBytes], "big.png", { type: "image/png" });
+  Object.defineProperty(overVisionImage, "size", { value: 3 * 1024 * 1024 });
+  const imageRoute = await routeForFile(overVisionImage);
+  check("an image over 2.5 MB is routed to extract-image by the registry (not the vision path)",
+    imageRoute.toolId === "extract-image", `got ${imageRoute.toolId}`);
+  check("app.js keeps the ≤2.5 MB vision gate in the chip and drops the 25 MB text gate",
+    /2\.5e6/.test(appSrc) && !/f\.size <= 25e6/.test(appSrc) && !/25e6/.test(appSrc));
+
+  // (iii) a declined OCR consent is an honest envelope, not an error
+  check("declined OCR consent returns meta.fallback: 'declined' and does not throw",
+    /fallback: "declined"/.test(appSrc) && appSrc.includes("OCR declined") && appSrc.includes("ocrFirstRunConsent"));
+
+  // no silent OCR: the app layer routes the file first and shows the
+  // consent prompt before anything reaches mod.extractImage
+  const extractFileBody = appSrc.slice(
+    appSrc.indexOf("async function extractFile"),
+    appSrc.indexOf("/* ---------- exporters")
+  );
+  check("app.js reaches OCR only after routing and consent-checking (no silent OCR)",
+    /const route = await mod\.routeForFile\(file\)/.test(extractFileBody) &&
+    /await ocrFirstRunConsent\(\)/.test(extractFileBody) &&
+    extractFileBody.split("mod.extractImage(").length >= 2 &&
+    extractFileBody.indexOf("routeForFile") < extractFileBody.indexOf("mod.extractImage("));
+
 
   /* ---- text adapter (Worker absent in Node → main-thread path) ---------- */
   const textFile = new File([new TextEncoder().encode("hello extraction world\n")], "hello.txt");
