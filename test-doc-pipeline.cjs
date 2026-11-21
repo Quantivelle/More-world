@@ -42,7 +42,6 @@ const parts = [
   "isPdfFenceLang",
   "isPptxFenceLang",
   "isTaskToolFenceLang",
-  "isPythonFenceLang",
   "looksLikeToolCallCode",
   "md",
   "docTemplateKey",
