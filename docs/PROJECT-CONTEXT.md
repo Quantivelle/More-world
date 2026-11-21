@@ -3,9 +3,9 @@
 **What this is:** OpenChat — a zero-build private chat client with no
 server-side runtime package dependencies. One static Node server + one
 large browser script. No framework, bundler, or database. Chats proxy to
-OpenRouter; files are built **in the browser**; pinned CDN dependencies and
-the Python Micro-OS libraries are fetched at runtime. **Scope:** the semantic-HTML PPTX pipeline,
-on-demand HTML-to-PowerPoint export, and worker-based Python execution.
+OpenRouter; files are built **in the browser**; pinned CDN dependencies are
+fetched at runtime. **Scope:** the semantic-HTML PPTX pipeline and
+on-demand HTML-to-PowerPoint export.
 
 Related docs: `TOOL-INSTRUCTIONS.md` (prompt docs), `RESPONSE-PARSER.md`
 (fence extraction), `DOWNLOAD-CARD-UI.md` (file cards).
@@ -25,9 +25,8 @@ Related docs: `TOOL-INSTRUCTIONS.md` (prompt docs), `RESPONSE-PARSER.md`
 | `websearch.js` | DuckDuckGo/SearXNG search engine + guarded `web_fetch` (SSRF-safe, redirect + size caps). |
 | `webdecide.js` | When-to-search decision policy (ported from the Claude app, stricter). |
 | `webstate.js` | Tool-approval state (allow once/always/per-chat/per-site/deny) + over/under-trigger tuning signals. |
-| `sandbox-worker.js` | Module worker hosting Pyodide + QuickJS and document/data analysis libraries. Request-ID upload messages stream selected `File` objects in chunks into `/uploads/`, report progress every 5 MiB, verify byte counts and PDF signatures, and remove source uploads after each Python run; malformed PDFs fail early with an actionable error. Generated root-level outputs are transferred and cleaned after capture. |
-| Analyzer upload path (`app.js` + `sandbox-worker.js`) | Attachment UI keeps `File` references (avoids eager reads above 25 MiB), displays filename/size chips in the user chat bubble, and includes an attachment manifest in the user content sent to the model; attachment-only sends are supported. Before Python execution the main thread streams every selected file to `/uploads/`. Progress is surfaced in the sandbox status, large analyses get bounded extended timeouts, and VFS uploads are cleaned after execution. `test-sandbox-analyzer.cjs` covers prompt routing, upload iteration/progress, chunk writes, duplicate names, and cleanup. |
-| `sw.js` | Network-first service worker; app-shell + CDN precache; cache `openchat-v49`. |
+| Attachment extraction (`app.js`) | `extractFile()` reads attached non-image files (`.docx`, `.pdf`, `.xlsx`, `.odt`, `.ods`, `.odp`, `.epub`, `.rtf`, `.csv`, `.md`, `.txt`) in the browser and includes extracted text in the chat payload. |
+| `sw.js` | Legacy service worker (unregistered on boot); cache `openchat-v50`. |
 | `tools/build-templates.js` | Regenerates every `.docx` + `catalog.json` from code (zero-dep OOXML zip). |
 | `tools/generate_pdf_templates.js` | Generates PDF reference renders + `pdf_catalog.json` (pdfkit/pdf-lib). |
 | `tools/verify-templates.js` | Fills every template with fixture data, asserts tags replaced. |
@@ -36,7 +35,7 @@ Related docs: `TOOL-INSTRUCTIONS.md` (prompt docs), `RESPONSE-PARSER.md`
 | `test-pptx-pipeline.cjs` | Exercises the PPTX parser, semantic validation, scoped design styles, compatibility and export wiring with test DOM/UI stubs (`npm run test:pptx`, zero deps). |
 | `test_pdf.html`, `sanity_pdf.html` | Manual browser QA pages. |
 | `sanity_pptx_export.html` | Manual QA for the live PPTX engine: renders a hidden 960x540 slide, converts it with `dom-to-pptx`, and prints PASS/FAIL while downloading `sanity-test.pptx`. Open it with any static server (it is deliberately outside `PUBLIC_FILES`, like the other sanity pages). |
-| `.github/skills/{document,pdf,pptx}-generation,web-search,universal-file-analysis/SKILL.md` | Workspace skills are loaded by `server.js` into every model system context. `universal-file-analysis` defines the Python fence handoff, attachment access, full-page PDF coverage, and large-file streaming rules. |
+| `.github/skills/{document,pdf,pptx}-generation,web-search/SKILL.md` | Workspace skills are loaded by `server.js` when relevant to the current request. |
 | `package.json` | Scripts: `start`, `check` (syntax gate over every JS file incl. the regression suite), `build:templates`, `verify:templates`, `generate:pdf-templates`, `verify:ppt`, `test:pptx`. DevDeps only: `easy-template-x`, `pdf-lib`, `pdfkit` — the runtime PowerPoint converter (`dom-to-pptx`) is a pinned CDN import, not a dependency. |
 | `cmds.txt` | Local run/stop notes (contains secrets — do not commit further). |
 
@@ -73,16 +72,7 @@ output never leaks into the bubble.
 6. Preview renders the same preview HTML into the `#artifactPane` side
    pane (`doc-full` class).
 
-### 2c. Python Micro-OS sandbox
-
-- **Runtime files:** `sandbox.js` initializes Pyodide lazily in the browser when the first user message is sent; Python execution remains optional and failures do not block ordinary chat.
-- **Service-worker cleanup:** the app purges stale registrations early during startup, including legacy COI registrations; the deleted COI worker is not registered or served.
-- **Installed Python libraries:** `python-pptx` (import as `pptx`), `python-docx` (`docx`), `pandas`, `matplotlib`, `reportlab`, `fpdf2` (import as `fpdf`), and `openpyxl`. The prompt publishes the supported import allow-list.
-- **Files and VFS cleanup:** after a successful run, supported root-level outputs (`.pptx`, `.docx`, `.pdf`, `.xlsx`, `.png`, `.csv`) are copied from Pyodide's VFS to the message's in-memory file card, then unlinked from the VFS—including outputs beyond transfer caps—so they are not offered again on the next run. Binary message attachments are deliberately not serialized into localStorage and do not survive a page reload.
-- **Timeout policy:** first code execution gets 45 seconds; later executions get 10 seconds. First-time runtime/dependency initialization has a separate 180-second startup allowance and displays a loading state.
-- **Known limitation:** Python `ModuleNotFoundError` and `SyntaxError` errors are reported in the terminal with correction hints; automatic model retry is not wired, so the user must ask the assistant to rewrite and rerun. A python-pptx `NoneType`/`.text` error usually means the chosen layout has no title placeholder; use `slide.shapes.add_textbox()` or check placeholders before access.
-
-### 2d. Persistence
+### 2c. Persistence
 
 Chats, settings, tasks, task log, artifacts, memory, web state — all in
 `localStorage` (single key, shape-tolerant loader). No server-side
@@ -92,7 +82,7 @@ payload left by an interrupted stream is kept intact but is not auto-built,
 and is removed from the input to Word/PDF recovery. Files themselves rebuild
 lazily on Download.
 
-### 2e. Tools besides files
+### 2d. Tools besides files
 
 - **HTML artifacts** — sandboxed-iframe interactive pages (dashboards,
   games, tools); ```` ```html ```` is their language (collision

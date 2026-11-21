@@ -15,8 +15,6 @@ const { URL } = require("node:url");
 const webSearch = require("./websearch.js");
 const webdecide = require("./webdecide.js");
 const webstate = require("./webstate.js");
-const SANDBOX_TOOL_SCHEMA = require("./toolSchema.js");
-const SANDBOX_TOOL_NAMES = new Set(SANDBOX_TOOL_SCHEMA.map((tool) => tool.function.name));
 
 /* Respan tracing — server-side only, and off until RESPAN_API_KEY is set.
    The SDK reads the key (and the optional RESPAN_BASE_URL) from the
@@ -124,17 +122,10 @@ const readBody = (req) =>
 const PUBLIC_FILES = new Set([
   "index.html",
   "app.js",
-  "sandbox.js",
-  "toolschema.js",
-  "ai-computer-tools.js",
-  "sanity_ai_system.html",
-  "sanity_final.html",
   "style.css",
   "manifest.webmanifest",
   "icon.svg",
   "sw.js",
-  /* on-device Python/QuickJS execution worker */
-  "sandbox-worker.js",
   /* the Word tool: the module that fills the templates */
   "docx.js",
   /* the PDF tool: the module that fills the form template */
@@ -194,9 +185,7 @@ function lastUserText(messages) {
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i];
     if (!m || m.role !== "user" || typeof m.content !== "string" || !m.content.trim()) continue;
-    const text = m.content.trim();
-    if (/^(?:AUTONOMOUS FILE-ANALYSIS MODE:|The Python sandbox has completed\.)/.test(text)) continue;
-    return text;
+    return m.content.trim();
   }
   return "";
 }
@@ -244,14 +233,7 @@ async function chat(req, res) {
   if (!messages.length) return json(res, 400, { error: "no_messages" });
   const chatId = typeof payload.chatId === "string" ? payload.chatId : "";
 
-  const requestText = [...messages].reverse().find((message) =>
-    message && message.role === "user" && typeof message.content === "string" &&
-    !/^(?:AUTONOMOUS FILE-ANALYSIS MODE:|The Python sandbox has completed\.)/.test(message.content.trim())
-  )?.content || lastUserText(messages);
-  const systemMessage = messages.find((message) => message && message.role === "system");
-  const attachmentAnalysisTurn = !!(
-    systemMessage && typeof systemMessage.content === "string" && /CURRENT-TURN ATTACHMENTS/.test(systemMessage.content)
-  ) || messages.some((message) => message && message.role === "user" && typeof message.content === "string" && /AUTONOMOUS FILE-ANALYSIS MODE/.test(message.content));
+  const requestText = lastUserText(messages);
   const outputFormats = "pdf|docx|word document|word file|powerpoint|pptx|presentation|slide deck|slides|invoice|receipt";
   const outputVerbs = "create|make|generate|build|prepare|export|download|save|fill|write|draft|convert";
   const directOutput = new RegExp("\\b(?:" + outputVerbs + ")\\s+(?:me\\s+)?(?:(?:a|an|the)\\s+)?(?:(?!(?:of|from|about|attached|this|these)\\b)[a-z0-9-]+\\s+){0,2}(" + outputFormats + ")\\b", "i").exec(requestText);
@@ -259,7 +241,6 @@ async function chat(req, res) {
   const requestedOutputFormat = String((explicitFormatTarget || directOutput || [])[1] || "").toLowerCase();
   const workspaceSkills = loadWorkspaceSkills().filter((skill) => {
     const name = skill.name;
-    if (name === "universal-file-analysis") return attachmentAnalysisTurn;
     if (name === "web-search") return !!payload.web;
     if (name === "pptx-generation") return /^(?:pptx|powerpoint|presentation|slide deck|slides)$/.test(requestedOutputFormat);
     if (name === "pdf-generation") return requestedOutputFormat === "pdf";
@@ -327,12 +308,6 @@ async function chat(req, res) {
      complicated ones - goes to the model, which decides. */
   const toolAllowed = webOn && decision && decision.decision !== "offline";
   const tools = [];
-  // Browser-executed AI Computer tools are supplied by the client and run in
-  // its Pyodide runtime; keep them alongside the server-owned web tools.
-  const clientTools = Array.isArray(payload.tools)
-    ? payload.tools.filter((tool) => tool && tool.type === "function" && tool.function && SANDBOX_TOOL_NAMES.has(tool.function.name))
-    : [];
-  tools.push(...clientTools);
   if (toolAllowed) {
     tools.push(...webdecide.toolsFor(true));
     /* the routing rubric goes with the tools, so a model that ignores a
@@ -999,34 +974,7 @@ async function chat(req, res) {
         const allCalls = current.toolCalls;
         const isWeb = (t) => t.function && /web_(search|fetch)/i.test(t.function.name);
         const webCalls = allCalls.filter(isWeb);
-        const clientCalls = allCalls.filter((t) => !isWeb(t));
-        const hasClientCall = clientCalls.some((call) => SANDBOX_TOOL_NAMES.has(call.function && call.function.name));
-        if (hasClientCall) {
-          const serverToolMessages = [];
-          for (const call of webCalls) {
-            if (!webOn) {
-              serverToolMessages.push({ role: "tool", tool_call_id: call.id || "", content: "Web search is switched off for this chat." });
-              continue;
-            }
-            const key = queryKeyOf(call);
-            if (key && seenQueries.has(key)) {
-              serverToolMessages.push({ role: "tool", tool_call_id: call.id || "", content: "These results are already in the conversation; use them instead of searching again." });
-              continue;
-            }
-            if (key) seenQueries.add(key);
-            await runWebToolCall(call, round + 1, serverToolMessages);
-          }
-          event({
-            type: "client_tool_calls",
-            content: current.assistantText || null,
-            tool_calls: clientCalls,
-            assistant_tool_calls: allCalls,
-            tool_results: serverToolMessages,
-          });
-          try { res.end(); } catch {}
-          return;
-        }
-        const otherCalls = clientCalls;
+        const otherCalls = allCalls.filter((t) => !isWeb(t));
         /* the client hides the tool code and shows only the system status
            while this round runs; the bracket ends before the answer that
            follows, so the answer itself is never suppressed */
