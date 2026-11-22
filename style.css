@@ -296,13 +296,6 @@ svg.sprite{position:absolute;width:0;height:0;overflow:hidden}
 .welcome-mark{color:var(--brand);animation:floaty 5s ease-in-out infinite}
 .welcome h1{font-family:var(--display);font-weight:600;font-size:27px;margin:2px 0 0;letter-spacing:-.01em}
 .welcome-sub{margin:0;color:var(--muted);font-size:14px;max-width:38ch}
-.prompts{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:16px;max-width:520px}
-.prompt{
-  display:flex;align-items:center;gap:6px;padding:8px 12px;border:1px solid var(--line-2);
-  border-radius:999px;background:var(--paper);color:var(--ink-2);font-size:13.4px;transition:.16s;
-}
-.prompt:hover{border-color:var(--brand-2);color:var(--brand);transform:translateY(-1px)}
-.prompt .ic{color:var(--faint)}
 
 /* ---------- composer ---------- */
 .composer-wrap{
@@ -1280,14 +1273,6 @@ input[type=range]{width:100%;height:22px;margin:0;accent-color:var(--brand);curs
 .pj-input:hover,.pj-textarea:hover{border-color:var(--faint)}
 .pj-input:focus,.pj-textarea:focus{border-color:var(--brand-2);box-shadow:0 0 0 3px var(--brand-soft);background:var(--panel)}
 .pj-textarea{min-height:108px;resize:vertical;font-family:var(--ui);font-size:13.4px;line-height:1.6}
-.pj-presets{display:flex;flex-wrap:wrap;gap:6px;padding:2px 0}
-.pj-preset{
-  padding:5px 10px;border-radius:999px;border:1px solid var(--line);
-  font-size:11.5px;font-weight:520;color:var(--muted);background:var(--paper);
-  transition:background .15s,color .15s,border-color .15s,transform .1s;
-}
-.pj-preset:hover{background:var(--brand-soft);color:var(--brand);border-color:transparent}
-.pj-preset:active{transform:scale(.98)}
 .pj-inline-actions{display:flex;gap:8px;padding:6px 0 2px}
 .pj-danger{margin-top:6px;padding-top:14px;border-top:1px solid var(--line)}
 .pj-danger-note{margin:0 0 10px;font-size:12.5px;line-height:1.55;color:var(--muted)}
@@ -1468,7 +1453,6 @@ input[type=range]{width:100%;height:22px;margin:0;accent-color:var(--brand);curs
 }
 /* the sheet grows with its content but never jumps between tabs */
 .pj-sheet{min-height:0}
-.pj-body{scrollbar-gutter:stable}
 
 /* ---------- settings: colour + a one-line readout of the project ---------- */
 .pj-swatches{display:flex;gap:9px;flex-wrap:wrap;padding:3px 0 1px}
@@ -1627,3 +1611,63 @@ input[type=range]{width:100%;height:22px;margin:0;accent-color:var(--brand);curs
 }
 .pj-chat{padding:9px 11px;border-radius:10px}
 .pj-chat-m{font-variant-numeric:tabular-nums}
+
+/* ---------- the file list is a window, not a growing column ----------
+   Adding files never stretches the sheet: the list fills to a fixed
+   height and scrolls inside it, with the scrollbar hidden and the
+   wheel contained so the sheet behind never moves. */
+.pj-file-list{
+  max-height:min(32dvh,272px);
+  overflow-y:auto;
+  overscroll-behavior:contain;
+  scroll-behavior:smooth;
+  -webkit-overflow-scrolling:touch;
+  scrollbar-width:none;
+  -ms-overflow-style:none;
+  /* a whisper of padding so a hovered row's rounded edge is never clipped */
+  padding:1px 2px 1px 1px;
+  margin:0 -2px 0 -1px;
+}
+/* a bottom fade appears only while there is more to reach, and the class is
+   driven by the list's own scroll position (never a static gradient that
+   would fade the first row at rest) */
+.pj-file-list.has-more{
+  mask-image:linear-gradient(to bottom,#000 calc(100% - 18px),transparent 100%);
+  -webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 18px),transparent 100%);
+}
+.pj-file-list::-webkit-scrollbar{width:0;height:0;display:none}
+/* a list short enough to fit must not show the fade at all — only the fade
+   is dropped here; the height cap stays so the list can still start
+   scrolling the moment one more row arrives */
+.pj-file-list.is-short{mask-image:none;-webkit-mask-image:none}
+/* the sheet's own scrollers keep their scrollbar out of sight too */
+.pj-body{scrollbar-width:none;-ms-overflow-style:none}
+.pj-body::-webkit-scrollbar{width:0;height:0;display:none}
+@media (max-width:520px){
+  .pj-file-list{max-height:min(30dvh,220px)}
+}
+
+/* ---------- the welcome is quieter now that the chips are gone ----------
+   The mark, the name and one line of promise. The project card, when there
+   is one, sits under it as the only other thing on the screen. */
+.welcome{padding:26px 18px 10px;gap:8px}
+.welcome-sub{max-width:42ch;line-height:1.5}
+.welcome-project{margin-top:16px}
+@media (max-width:520px){
+  .welcome{padding:22px 16px 8px}
+  .welcome h1{font-size:24px}
+  .welcome-sub{font-size:13.4px}
+}
+
+/* the files tab hands the scrolling to the list itself: the body stops
+   growing there, so there is exactly one scroller under the cursor and the
+   wheel never fights a second one behind it */
+.pj-body.is-files{display:flex;flex-direction:column;min-height:0}
+.pj-body.is-files .pj-file-list{flex:0 1 auto}
+/* on a very short viewport the body stays scrollable as a fallback, so the
+   last row can never become unreachable — the list still contains its own
+   wheel first (overscroll-behavior:contain) */
+@media (max-height:520px){
+  .pj-body.is-files{overflow-y:auto}
+  .pj-body.is-files .pj-file-list{max-height:min(46dvh,320px)}
+}

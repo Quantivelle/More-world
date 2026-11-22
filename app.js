@@ -9264,13 +9264,6 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     };
     const rootEl = () => document.getElementById("pjRoot");
 
-    const presets = [
-      "Answer in a warm, concise voice.",
-      "Keep replies short — lead with the answer.",
-      "Use British English.",
-      "Quote the file name when you draw on it.",
-    ];
-
     /* ---- views ---- */
     const headView = () => {
       const color = state.color || projColor(project);
@@ -9380,7 +9373,6 @@ Rules: only save personal, durable facts about the user — never secrets, crede
                   projFileBadge(f) +
                   '<span class="pjf-main"><span class="pjf-name">' + esc(f.name) + "</span>" +
                   '<span class="pjf-sub">' + esc(fmtSize(f.size)) + " · " + projFileState(f) + "</span></span>" +
-                  '<button type="button" class="pjf-act" data-fopen="' + esc(f.id) + '" title="Save a copy" aria-label="Save a copy of ' + esc(f.name) + '">' + icon("i-download", "ic sm") + "</button>" +
                   '<button type="button" class="pjf-act" data-fread="' + esc(f.id) + '" title="Read it again" aria-label="Read ' + esc(f.name) + ' again">' + icon("i-refresh", "ic sm") + "</button>" +
                   '<button type="button" class="pjf-act is-del" data-fdel="' + esc(f.id) + '" title="Remove from the project" aria-label="Remove ' + esc(f.name) + '">' + icon("i-x", "ic sm") + "</button>" +
                   "</div>"
@@ -9398,9 +9390,6 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       '<textarea id="pjInstr" class="pj-textarea" rows="6" placeholder="Write like a senior editor. Keep replies short. Prefer tables over long prose.">' +
       esc(state.instructions) +
       "</textarea>" +
-      '<div class="pj-presets">' +
-      presets.map((t) => '<button type="button" class="pj-preset" data-preset="' + esc(t) + '">' + esc(t) + "</button>").join("") +
-      "</div>" +
       (creating ? "" : '<div class="pj-inline-actions"><button type="button" class="pj-btn primary is-compact" id="pjSaveInstr">Save instructions</button></div>') +
       "</div>"
     );
@@ -9480,6 +9469,8 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       const body = root.querySelector("#pjBody");
       if (!body) return;
       body.innerHTML = bodyView();
+      /* the files tab is its own scroll surface (see .pj-body.is-files) */
+      body.classList.toggle("is-files", !creating && state.tab === "files");
       const foot = root.querySelector(".pj-foot");
       if (creating && foot) {
         const sw = foot.querySelector("#pjModeSwitch");
@@ -9554,25 +9545,6 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       inp.click();
     };
 
-    const openStored = async (f) => {
-      const blob = await projReadStored(project.id, f.id);
-      if (!blob) return toast("This file is not stored on this device — add it again to keep a copy.");
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = f.name || "file";
-      a.rel = "noopener";
-      a.style.position = "fixed";
-      a.style.opacity = "0";
-      document.body.appendChild(a);
-      a.click();
-      setTimeout(() => {
-        a.remove();
-        URL.revokeObjectURL(url);
-      }, 2500);
-      toast("Saving " + f.name + " to your device");
-    };
-
     /* static chrome (head, tabs) survives paint(); bind it exactly once so a
        tab switch cannot stack duplicate listeners */
     const bindOnce = (el, ev, fn) => {
@@ -9614,17 +9586,6 @@ Rules: only save personal, durable facts about the user — never secrets, crede
           }
         });
       }
-      body.querySelectorAll(".pj-preset").forEach((b) =>
-        on(b, "click", () => {
-          const ta = root.querySelector("#pjInstr");
-          if (!ta) return;
-          const add = b.dataset.preset || "";
-          const cur = ta.value.trim();
-          ta.value = cur && !cur.includes(add) ? cur.replace(/\s+$/, "") + "\n" + add : add;
-          state.instructions = ta.value;
-          ta.focus();
-        })
-      );
       root.querySelectorAll("#pjTabs button[data-t]").forEach((b) =>
         bindOnce(b, "click", () => {
           state.tab = b.dataset.t;
@@ -9697,12 +9658,25 @@ Rules: only save personal, durable facts about the user — never secrets, crede
         on(body, "dragover", stop);
         on(body, "drop", stop);
       }
-      body.querySelectorAll("[data-fopen]").forEach((b) =>
-        on(b, "click", () => {
-          const f = projMetaList(project).find((x) => x.id === b.dataset.fopen);
-          if (f) openStored(f);
-        })
-      );
+      /* the list is a fixed window: it only fades at the bottom while there
+         is more to reach, and the fade follows the scroll position */
+      const fileList = body.querySelector(".pj-file-list");
+      if (fileList) {
+        const syncList = () => {
+          const room = fileList.scrollHeight - fileList.clientHeight;
+          fileList.classList.toggle("is-short", room <= 2);
+          fileList.classList.toggle("has-more", room > 2 && fileList.scrollTop + fileList.clientHeight < fileList.scrollHeight - 2);
+        };
+        syncList();
+        if (!fileList.dataset.watched) {
+          fileList.dataset.watched = "1";
+          on(fileList, "scroll", syncList, { passive: true });
+          if (typeof ResizeObserver === "function") {
+            const ro = new ResizeObserver(syncList);
+            ro.observe(fileList);
+          }
+        }
+      }
       body.querySelectorAll("[data-fread]").forEach((b) =>
         on(b, "click", async () => {
           const f = projMetaList(project).find((x) => x.id === b.dataset.fread);
@@ -10628,15 +10602,6 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     on($("#thread"), "scroll", () => {
       const th = $("#thread");
       $(".topbar").classList.toggle("is-scrolled", th.scrollTop > 8);
-    });
-
-    /* prompt chips */
-    on($("#prompts"), "click", (e) => {
-      const b = e.target.closest(".prompt");
-      if (!b) return;
-      $("#input").value = b.querySelector("span").textContent + " ";
-      autoGrow();
-      $("#input").focus();
     });
 
     /* media query */
