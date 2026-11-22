@@ -375,9 +375,20 @@
       closeAttPopover();
     });
     on(document, "keydown", (e) => {
-      if (e.key === "Escape" && envelopeEl() && envelopeEl().classList.contains("open")) {
-        closeAttPopover();
-        $("#input") && $("#input").focus();
+      if (e.key !== "Escape") return;
+      const el = envelopeEl();
+      if (!el || !el.classList.contains("open")) return;
+      /* Decide where focus belongs BEFORE closing: closeAttPopover() moves it
+         to the pill when it was inside, and reading activeElement afterwards
+         would see the pill and think the composer needed it instead. Escape
+         means "get me out of here, put me back" — the pill is that place
+         whenever the popover had focus; the composer is only for the case
+         where focus was elsewhere in the page. */
+      const hadFocusInside = el.contains(document.activeElement);
+      closeAttPopover();
+      if (!hadFocusInside) {
+        const pill = $("#envelopeBtn");
+        if (pill && document.activeElement !== pill) $("#input") && $("#input").focus();
       }
     });
   }

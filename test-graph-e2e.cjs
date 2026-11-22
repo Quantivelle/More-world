@@ -536,6 +536,60 @@ const done = (code) => { kids.forEach((c) => { try { c.kill("SIGTERM"); } catch 
   })();
 
   /* ============================================================
+     3e1. the whole feature is operable from the keyboard
+     ============================================================
+     Escape on the attachment popover used to close it and then force focus
+     into the composer, overriding the return-to-pill behaviour, so a keyboard
+     user lost their place. */
+  OC.__test.seedPending([
+    { name: "k1.txt", size: 9, kind: "file", text: "enterprise revenue" },
+    { name: "k2.txt", size: 9, kind: "file", text: "enterprise cost" },
+  ]);
+  /* start from a known state: an earlier block may have left it open, and a
+     click on the pill toggles, so clicking an already-open popover closes it */
+  const kEnv = doc.querySelector("#envelope");
+  if (kEnv.classList.contains("open")) {
+    doc.activeElement && doc.activeElement.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await wait(60);
+  }
+  const kPill = doc.querySelector("#envelopeBtn");
+  kPill.focus();
+  kPill.dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true }));
+  await wait(80);
+  check("keyboard: the popover opens and moves focus inside",
+    doc.querySelector("#envelope").classList.contains("open") && doc.querySelector("#envelope").contains(doc.activeElement),
+    (doc.activeElement && (doc.activeElement.id || doc.activeElement.tagName)) || "nowhere");
+  const kPillKept = kPill;
+  /* an earlier sheet may still be mounted, and closing a sheet blurs its
+     active element — that would clear the focus this block is proving */
+  doc.querySelector("#sheetWrap").hidden = true;
+  doc.querySelector("#sheetBody").innerHTML = "";
+  doc.activeElement && doc.activeElement.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  await wait(60);
+  const kPill2 = doc.querySelector("#envelopeBtn");
+  if (!doc.querySelector("#envelope").classList.contains("open")) {
+    kPill2.dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true }));
+    await wait(80);
+  }
+  doc.querySelector("#attGraph").focus();
+  doc.activeElement.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  await wait(100);
+  check("keyboard: Escape closes the popover", !doc.querySelector("#envelope").classList.contains("open"));
+  check("keyboard: Escape puts focus back on the pill", doc.activeElement === doc.querySelector("#envelopeBtn"),
+    doc.activeElement && (doc.activeElement.id || doc.activeElement.tagName));
+  check("keyboard: Escape does not steal focus into the composer", doc.activeElement !== doc.querySelector("#input"));
+
+  /* the sheet the trace and graph open into closes on Escape too */
+  OC.__test.openTracePanel([{ step: "Send", detail: "to the model", status: "ok", ms: 4 }]);
+  await wait(80);
+  check("keyboard: the trace sheet opens", !doc.querySelector("#sheetWrap").hidden);
+  window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  await wait(80);
+  check("keyboard: Escape closes the sheet", doc.querySelector("#sheetWrap").hidden);
+  doc.querySelector("#sheetWrap").hidden = true;
+  doc.querySelector("#sheetBody").innerHTML = "";
+
+  /* ============================================================
      3e2. a deck that is built, and a deck that fails
      ============================================================
      A slides build can THROW before it returns anything, and the catch used

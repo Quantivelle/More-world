@@ -240,6 +240,17 @@ Two defects made a deck turn lie about itself:
 - The retry also concatenated its prose twice (`"Here is the plan.Here is the
   plan."`) because `acc` carried over between rounds.
 
+## Escape goes back where it came from
+
+The attachment popover closed on Escape and then forced focus into the
+composer, overriding the return-to-pill behaviour. A keyboard user who opened
+the popover, tabbed to **Graph view** and changed their mind lost their place.
+Focus now returns to the pill whenever the popover had it; the composer is only
+the target when focus was elsewhere in the page.
+
+The regression test asserts both directions, and reverting the fix reproduces
+the failure (`focus -> input`), so the test is known not to be vacuous.
+
 ## A rating is either honest or absent
 
 `ratingScore()` normalises a stored score once, in one place, so the stars and
@@ -260,7 +271,7 @@ draws nothing rather than a misleading badge.
 
 ```bash
 npm run test:graph        # 153 checks — the three modules in isolation
-npm run test:graph:e2e    # 109 checks — the real page, real server, real send
+npm run test:graph:e2e    # 115 checks — the real page, real server, real send
 ```
 
 The e2e suite boots `test/mock-model.cjs` and the real `server.js`, then:
