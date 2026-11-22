@@ -31,6 +31,46 @@ const FG_MIN_WORD = 4;        // ignore words shorter than this
 const FG_MAX_KEYWORDS = 18;   // keywords kept per file
 const FG_MIN_FILES = 2;       // a graph needs at least two files
 
+/* Files are written in prose, so the same subject shows up as "margin",
+   "margins" and "margin's". Without folding those together the graph misses
+   the thing the user is looking for: two documents about margins read as
+   sharing only the word "enterprise". This is a deliberately small stemmer —
+   it only collapses English inflection, and never a word so short that the
+   truncation would merge unrelated terms ("cost" stops at "cost"). */
+/* Stemming runs per token, and a large attachment set has hundreds of
+   thousands of them, so every distinct spelling is computed once. Documents
+   repeat their vocabulary heavily, which makes this hit almost every time. */
+const FG_STEM_CACHE = new Map();
+function fgStem(word) {
+  const raw = String(word || "").toLowerCase();
+  const hit = FG_STEM_CACHE.get(raw);
+  if (hit !== undefined) return hit;
+  const out = fgStemUncached(raw);
+  if (FG_STEM_CACHE.size < 20000) FG_STEM_CACHE.set(raw, out);
+  return out;
+}
+
+function fgStemUncached(word) {
+  let w = String(word || "").toLowerCase();
+  if (w.length <= 4) return w;
+  /* -ies -> -y: policies -> policy, studies -> study */
+  if (w.endsWith("ies") && w.length > 5) return w.slice(0, -3) + "y";
+  /* -es after a sibilant drops two letters: boxes -> box, batches -> batch,
+     classes -> class */
+  if (/(?:x|z|ch|sh|ss)es$/.test(w)) {
+    w = w.slice(0, -2);
+  } else if (w.endsWith("ses") && w.length > 5) {
+    /* analyses -> analyse -> analysis, the one spelling this needs to keep */
+    w = w.slice(0, -1) === "analyse" ? "analysis" : w.slice(0, -2);
+  } else if (w.endsWith("s") && !w.endsWith("ss") && !w.endsWith("us") && !w.endsWith("is")) {
+    w = w.slice(0, -1);
+  }
+  const undouble = (t) => (t.length > 3 && /([bdfglmnprt])\1$/.test(t) ? t.slice(0, -1) : t);
+  if (w.length > 4 && w.endsWith("ing")) return undouble(w.slice(0, -3));
+  if (w.length > 4 && w.endsWith("ed")) return undouble(w.slice(0, -2));
+  return w;
+}
+
 /* A keyword is a token that reads like content: a heading word, an acronym,
    a capitalised term, or a word that repeats. */
 function fgKeywordsOf(text) {
@@ -44,18 +84,24 @@ function fgKeywordsOf(text) {
 
   /* frequent content words */
   for (const w of s.split(/[^A-Za-z\u00c0-\u024f]+/)) {
-    if (w.length >= FG_MIN_WORD) bump(w, 1);
+    /* Gate on the STEM, not the spelling: "costs" is five letters but folds to
+       four-letter "cost", and gating the raw word let the plural in while the
+       singular was excluded — so the pair never met. */
+    if (w.length < FG_MIN_WORD) continue;
+    const stem = fgStem(w);
+    if (stem.length < FG_MIN_WORD) continue;
+    bump(stem, 1);
   }
 
   /* headings and labelled keys count for more — they name the subject */
   const headingRe = /^[ \t]*#{1,6}\s+(.+)$/gm;
   let m;
   while ((m = headingRe.exec(s))) {
-    for (const w of m[1].split(/[^A-Za-z\u00c0-\u024f]+/)) if (w.length >= 3) bump(w, 6);
+    for (const w of m[1].split(/[^A-Za-z\u00c0-\u024f]+/)) if (w.length >= 3) bump(fgStem(w), 6);
   }
   const labelRe = /^[ \t]*([A-Z][\w /&-]{2,40}):/gm;
   while ((m = labelRe.exec(s))) {
-    for (const w of m[1].split(/[^A-Za-z\u00c0-\u024f]+/)) if (w.length >= 3) bump(w, 5);
+    for (const w of m[1].split(/[^A-Za-z\u00c0-\u024f]+/)) if (w.length >= 3) bump(fgStem(w), 5);
   }
 
   /* acronyms are always subject words */
@@ -128,9 +174,26 @@ function fgBuild(files) {
   }
   const nameOf = (id) => perFile[id].name;
 
+  /* How strongly a word ties the set together. A word in every file is the
+     least specific thing they share — "enterprise" in a set of enterprise
+     documents says nothing — while a word in exactly two of five is the pair
+     it actually explains. So the strength peaks at two files and decays as
+     the word spreads, and it grows with how much each file leans on it. */
+  const strengthOf = (ids) => {
+    const n = list.length;
+    const spread = ids.length / n;               // 0..1, how universal
+    const specificity = 1 - Math.abs(ids.length - Math.min(2, n)) / n;
+    const focus = ids.reduce((sum, id) => {
+      const f = perFile[id];
+      const total = f.keywords.length || 1;
+      return sum + 1 / total;                    // leaning on fewer keywords = more about each
+    }, 0) / Math.max(1, ids.length);
+    return Math.round((0.55 * specificity + 0.3 * (1 - spread) + 0.15 * focus) * 1000) / 1000;
+  };
+
   const keywords = [];
   for (const [word, ids] of index) {
-    keywords.push({ word, files: ids.map(nameOf), weight: ids.length });
+    keywords.push({ word, files: ids.map(nameOf), weight: ids.length, strength: ids.length >= 2 ? strengthOf(ids) : 0 });
   }
   keywords.sort((a, b) => b.weight - a.weight || a.word.localeCompare(b.word));
 
@@ -154,8 +217,13 @@ function fgBuild(files) {
     size: f.keywords.length,
   }));
 
-  /* a topic is a keyword that ties at least two files together */
-  const topics = keywords.filter((k) => k.files.length >= 2);
+  /* a topic is a keyword that ties at least two files together. They are
+     ordered by how much they actually explain about the set (strength), with
+     the raw spread as the tie-break, so the most telling connection is the
+     one the user reads first. */
+  const topics = keywords
+    .filter((k) => k.files.length >= 2)
+    .sort((a, b) => b.strength - a.strength || b.weight - a.weight || a.word.localeCompare(b.word));
 
   /* A file with no keywords is not "unrelated" — it is unread by this
      tokeniser (a script we do not segment, or an image-only extraction).
@@ -173,4 +241,4 @@ function fgBuild(files) {
   };
 }
 
-export { fgBuild, fgKeywordsOf, FG_MIN_FILES };
+export { fgBuild, fgKeywordsOf, fgStem, FG_MIN_FILES };

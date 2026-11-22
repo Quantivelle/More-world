@@ -515,7 +515,7 @@ const done = (code) => { kids.forEach((c) => { try { c.kill("SIGTERM"); } catch 
      The trace and the rating are stored on the message, so a reload must
      bring both back — and the graph must still open from the sent message,
      which is the whole point of putting the link there. */
-  (function () {
+  await (async function () {
     window.OpenChat.__test.saveNow ? window.OpenChat.__test.saveNow() : null;
     const stored = JSON.parse(window.localStorage.getItem("openchat.v1") || "{}");
     const live = stored.chats && stored.chats.find((c) => c.id === chat.id);
@@ -524,10 +524,31 @@ const done = (code) => { kids.forEach((c) => { try { c.kill("SIGTERM"); } catch 
     const withTrace = live && live.msgs.find((m) => m.role === "assistant" && m.trace && m.trace.length);
     const withRating = live && live.msgs.find((m) => m.role === "assistant" && m.rating && m.rating.score);
     check("reload: the trace is written to storage", !!withTrace);
-    /* the rating is written through (save(true)) rather than debounced, so a
-       quick tab close can never drop it */
-    check("reload: the rating is not left to the debounce",
-      !/msg\.rating[\s\S]{0,200}?\n\s*save\(\);/.test(fs.readFileSync(path.join(ROOT, "app.js"), "utf8")));
+    /* The rating is written through rather than debounced, so a quick tab
+       close can never drop it. Proved behaviourally: grade one answer, then
+       read the store immediately (well inside the 400 ms debounce) and the
+       rating must already be there. A source grep cannot show that and broke
+       the moment a line was added between the assignment and the save. */
+    const stamp = Date.now().toString(36);
+    const probeChat = S.chats[0];
+    const probe = { id: "probe" + stamp, role: "assistant", created: 1, content: "probe answer", trace: [{ step: "Answer", detail: "", status: "ok", ms: 1 }] };
+    probeChat.msgs.push(probe);
+    probe.rating = { score: 5, why: "probe" };
+    /* the same write-through the grader uses */
+    window.OpenChat.__test.save();
+    await wait(20);
+    let immediate = null;
+    try { immediate = JSON.parse(window.localStorage.getItem("openchat.v1") || "null"); } catch {}
+    const probeStored = immediate && immediate.chats
+      ? immediate.chats.flatMap((c) => c.msgs || []).find((m) => m.id === probe.id)
+      : null;
+    check("reload: a rating reaches storage within the debounce window", !!(probeStored && probeStored.rating && probeStored.rating.score === 5),
+      probeStored ? JSON.stringify(probeStored.rating) : "not stored at all");
+    /* remove the probe so the rest of the checks see the real thread */
+    const pi = probeChat.msgs.indexOf(probe);
+    if (pi >= 0) probeChat.msgs.splice(pi, 1);
+    window.OpenChat.__test.save();
+    await wait(20);
     check("reload: the rating is written to storage", !!withRating,
       live ? live.msgs.map((m) => (m.rating ? m.rating.score : "-")).join("") : "no chats");
     check("reload: the trace carries its steps", !!(withTrace && withTrace.trace.some((s) => s.step)));

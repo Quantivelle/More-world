@@ -226,6 +226,37 @@ text. A test fills storage with a 6 MB chat and asserts the conversation, its
 ratings, its traces and the settings all survive, that the attachment text is
 what got dropped, and that the payload fits the budget.
 
+## The graph reads prose, not tokens
+
+Files are written in prose, so one subject appears as "margin", "margins" and
+"margin's". Matching them as different words meant the graph missed the thing
+the user was looking for: two documents about margins reported only the generic
+word they also happened to share. A small stemmer folds English inflection
+(`margins`/`margin`, `policies`/`policy`, `analyses`/`analysis`, `running`/`run`)
+while leaving short words alone. It is memoised, because it runs per token.
+
+Topics are then **ranked by how much they explain**: a word in every file is
+the weakest evidence there is, while a word bridging two of five is the pair it
+explains. The list used to sort by raw spread, so the generic word always led.
+The panel now says what each tie means — *in every file* vs *links 2 files* —
+and the lead line names the shared words rather than only counting them.
+
+## "No stars" has three meanings
+
+Grading is opt-in, so an empty space where a rating belongs could mean three
+very different things, and all three used to look identical. The row now says:
+
+| State | What the row shows |
+|---|---|
+| never asked for | nothing |
+| grading running | *Grading…* |
+| the call returned no score | *Not graded* (with the reason on hover) |
+| graded | stars + `N/5` |
+
+Compression gained a switch too, and its saving is reported on the user's row
+(`Context compressed ~6%`) as well as in the trace, so turning it on or off is
+observable rather than a matter of faith.
+
 ## The slides build is part of the path too
 
 Two defects made a deck turn lie about itself:
@@ -270,7 +301,7 @@ draws nothing rather than a misleading badge.
 ## Tests
 
 ```bash
-npm run test:graph        # 153 checks — the three modules in isolation
+npm run test:graph        # 171 checks — the three modules in isolation
 npm run test:graph:e2e    # 115 checks — the real page, real server, real send
 ```
 

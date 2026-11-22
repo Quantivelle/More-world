@@ -344,6 +344,62 @@ const ONE_FILE = [{ name: "solo.pdf", text: "Revenue grew. Enterprise grew. Reve
   check("regression: an empty extraction is named, not left hanging", /No text to compare/.test(appSrc));
 
   /* ============================================================
+     5a2. the graph links spellings of the same subject
+     ============================================================
+     Files are prose: "margin" and "margins" are one subject. Without folding
+     them the graph missed the thing the user was looking for and reported
+     only the generic word instead. */
+  section("graph stemming");
+
+  check("stem: margin and margins are one word", G.fgStem("margins") === G.fgStem("margin"));
+  check("stem: revenue and revenues are one word", G.fgStem("revenues") === G.fgStem("revenue"));
+  check("stem: policies folds to policy", G.fgStem("policies") === "policy");
+  check("stem: analyses folds to analysis", G.fgStem("analyses") === "analysis");
+  check("stem: boxes folds to box", G.fgStem("boxes") === "box");
+  check("stem: running folds to run", G.fgStem("running") === "run");
+  check("stem: status is left alone", G.fgStem("status") === "status");
+  check("stem: short words are untouched", G.fgStem("cost") === "cost" && G.fgStem("data") === "data");
+
+  /* "margin" appears only once per file, so the significance rule (a single
+     mention of a short word is noise) legitimately drops it. Repeat the words
+     so the pair is meaningful, which is what a real document does. */
+  const pluralGraph = G.fgBuild([
+    { name: "q3.pdf", text: "Enterprise margins compressed. Margins fell while revenue revenue grew." },
+    { name: "cost.pdf", text: "Enterprise margin recovery. Margin stabilised and revenue revenue held." },
+  ]);
+  const pluralWords = pluralGraph.topics.map((t) => t.word);
+  check("graph: a plural/singular pair becomes one shared topic",
+    pluralWords.includes("margin") || pluralWords.includes("margins"), JSON.stringify(pluralWords));
+  check("graph: the other pair is found too",
+    pluralWords.includes("revenue") || pluralWords.includes("revenues"), JSON.stringify(pluralWords));
+  check("graph: one mention of a short word stays noise",
+    !G.fgBuild([{ name: "a", text: "budget margin revenue" }, { name: "b", text: "budget margin cost" }])
+      .topics.some((t) => ["budget", "margin", "cost"].includes(t.word)));
+
+  /* ============================================================
+     5a3. the strongest connection is ranked first
+     ============================================================
+     A word in every file is the weakest evidence there is; a word that
+     bridges two of four is the pair it explains. The list used to sort by raw
+     spread, so the generic word always led. */
+  const ranked = G.fgBuild([
+    { name: "a", text: "enterprise revenue revenue revenue margin growth" },
+    { name: "b", text: "enterprise revenue margin margin cost control" },
+    { name: "c", text: "enterprise cost control compliance audit" },
+    { name: "d", text: "enterprise roadmap hiring plan" },
+  ]);
+  check("rank: every topic carries a strength", ranked.topics.every((t) => typeof t.strength === "number"));
+  check("rank: the specific tie outranks the universal word",
+    ranked.topics[0].files.length < ranked.nodes.length,
+    ranked.topics.map((t) => t.word + ":" + t.files.length + "/" + t.strength.toFixed(2)).join(", "));
+  check("rank: a word in every file ranks below a bridging one",
+    (() => {
+      const every = ranked.topics.find((t) => t.files.length === ranked.nodes.length);
+      const some = ranked.topics.find((t) => t.files.length === 2);
+      return !every || !some || some.strength > every.strength;
+    })());
+
+  /* ============================================================
      5b. corrupt input must not crash or leak
      ============================================================
      Trace spans and file entries are stored user data: they can be old,
@@ -447,6 +503,7 @@ const ONE_FILE = [{ name: "solo.pdf", text: "Revenue grew. Enterprise grew. Reve
     const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   ` + lifted("ratingScore") + "\n" + lifted("stars") + "\n" + lifted("evalLabel");
   const build = new Function(evalHelpers + metaHtml + "\n return metaRowHtml;")();
+
   const strip = (h) => h.replace(/<[^>]+>/g, "|").replace(/\|+/g, "|");
   const shapes = {
     full: { id: "a", role: "assistant", created: 0, steps: [1, 2, 3], compressed: { pct: 18 }, trace: [{ step: "x" }], rating: { score: 4, why: "ok" } },
@@ -464,6 +521,18 @@ const ONE_FILE = [{ name: "solo.pdf", text: "Revenue grew. Enterprise grew. Reve
     check("meta (" + label + "): no empty items are emitted", !/class="mi"><span class="msep"[^>]*><\/span><\/span>/.test(html));
     out.push("     " + label + ": " + strip(html));
   }
+
+  /* A blank space where a rating should be is indistinguishable from a
+     broken switch. The row must say which of the three it is. */
+  check("rating: a pending grade says so",
+    /Grading/.test(build({ id: "p", role: "assistant", created: 0, ratingState: "pending" })));
+  check("rating: a failed grade says so",
+    /Not graded/.test(build({ id: "q", role: "assistant", created: 0, ratingState: "unavailable" })));
+  check("rating: an opted-out answer says nothing",
+    !/Grading|Not graded/.test(build({ id: "r", role: "assistant", created: 0 })));
+  check("rating: a landed rating shows stars, not a state note",
+    /★/.test(build({ id: "s", role: "assistant", created: 0, rating: { score: 4 } })) &&
+      !/Grading|Not graded/.test(build({ id: "s", role: "assistant", created: 0, rating: { score: 4 } })));
 
   console.log(out.join("\n"));
   console.log("\n" + pass + " passed, " + fail + " failed");
