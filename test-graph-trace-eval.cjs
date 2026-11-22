@@ -283,6 +283,38 @@ const ONE_FILE = [{ name: "solo.pdf", text: "Revenue grew. Enterprise grew. Reve
     !/function trModule\(\) \{[\s\S]{0,200}function traceSpan\(/.test(appSrc)
   );
 
+  /* Regression: the trace used to be frozen right after the model stopped
+     writing, and the live DOM node was then replaced with a fresh one. That
+     threw away every card and listener the tool phase went on to build, and
+     hid the build work from the trace entirely. The freeze belongs at the
+     end of the turn, and the meta row is repainted in place. */
+  const freezeAt = appSrc.indexOf("assistant.trace = traceFreeze");
+  const buildAt = appSrc.indexOf("runDocOps(docOps");
+  check("regression: the trace is frozen after files are built", freezeAt > buildAt && buildAt > 0, freezeAt + " vs " + buildAt);
+  check("regression: freezing does not replace the live message node", !/assistant\.trace[\s\S]{0,400}replaceWith\(msgNode/.test(appSrc));
+  check("regression: the meta row is painted in place", /function paintMeta\(m\)/.test(appSrc) && /meta\.innerHTML = metaRowHtml\(m\)/.test(appSrc));
+  check("regression: the meta row has one source of truth", (appSrc.match(/Context compressed ~/g) || []).length === 1);
+  check("regression: build work is timed into the trace", /traceSpan\(\s*turnTrace,\s*"Build document"/.test(appSrc) && /traceSpan\(\s*turnTrace,\s*"Build PDF"/.test(appSrc));
+  /* runDocOps swallows its own errors and returns null, so a traceDo() wrapper
+     reported a failed build as "ok". The span must be derived from the RESULT. */
+  check("regression: a failed build is recorded as a failure",
+    /builtDoc && builtDoc\.filename \? "ok" : "fail"/.test(appSrc) &&
+    /builtPdf && builtPdf\.filename \? "ok" : "fail"/.test(appSrc));
+  check("regression: the build span is not wrapped in traceDo", !/traceDo\(turnTrace, "Build/.test(appSrc));
+
+  /* Regression: a late rating repainted the whole thread, which destroyed an
+     answer the user had already started streaming. It must repaint one row. */
+  const rateBody = appSrc.slice(appSrc.indexOf("async function rateAnswer"), appSrc.indexOf("a deck's theme"));
+  check("regression: a rating never rebuilds the thread", !/renderThread\(\)\s*;/.test(rateBody));
+  check("regression: a rating repaints only its own meta row", /paintMeta\(msg\)/.test(rateBody));
+
+  /* Regression: "still reading" was inferred from empty text, so a file that
+     legitimately extracted to nothing claimed to be reading forever. It must
+     be driven by the settled flag on the extraction promise. */
+  check("regression: still-reading uses the settled flag", /item\.ready\.settled !== true/.test(appSrc));
+  check("regression: both extraction paths tag their promise", (appSrc.match(/item\.ready\.settled = true/g) || []).length === 2);
+  check("regression: an empty extraction is named, not left hanging", /No text to compare/.test(appSrc));
+
   console.log(out.join("\n"));
   console.log("\n" + pass + " passed, " + fail + " failed");
   process.exit(fail ? 1 : 0);

@@ -63,6 +63,10 @@ in `fgBuild()` and covered by tests:
   names them instead of calling the documents "unrelated". A set where
   *nothing* could be read says "nothing to compare" rather than pretending the
   files disagree.
+- **Empty files.** "Still being read" is decided by whether the extraction
+  promise has *settled* — not by whether the text is empty. An empty or
+  image-only file that finished extracting used to be reported as "still
+  reading" forever; it is now named as having no text.
 
 It also cannot segment scripts without spaces (Chinese, Japanese, Thai), which
 is a real limitation of a dependency-free tokeniser, so it is reported rather
@@ -85,8 +89,12 @@ Send      to mock/free                                      0 ms
 Answer    1832 chars                                     1240 ms
 ```
 
-Spans are appended where the work happens in `stream()`; the list is capped at
-`TRACE_MAX_SPANS` (60). When the answer finishes the trace is frozen onto the
+Spans are appended where the work happens in `stream()`, **including the tool
+phase**: a turn that builds a Word file, a PDF or slides records a timed
+`Build document` / `Build PDF` / `Build slides` span *after* the model has
+stopped writing. Those helpers catch their own errors and return `null`, so the
+span's status is taken from the **result** — a failed build is recorded as
+`fail`, never as `ok`. The list is capped at `TRACE_MAX_SPANS` (60). When the answer finishes the trace is frozen onto the
 message (`assistant.trace`) as plain data — no timers, no functions — so it
 survives a reload with the rest of the chat. "View trace" under the answer
 opens the existing sheet with the list.
@@ -103,6 +111,12 @@ Three properties are deliberate:
 
 A step that did not run is recorded as `skip` rather than omitted. An empty
 trace is shown as "No trace recorded" rather than an empty box.
+
+**The trace is closed once, at the very end of the turn.** Freezing it earlier
+would miss every file build — and repainting the message by replacing its DOM
+node would throw away the cards and listeners the tool phase had just created.
+The meta row is therefore updated in place (`paintMeta`), from the same
+`metaRowHtml` that a full render uses, so the two can never drift apart.
 
 ## 3. Answer rating
 
@@ -142,12 +156,20 @@ regenerate automatically.
 ## Tests
 
 ```bash
-npm run test:graph        # 85 checks — the three modules in isolation
-npm run test:graph:e2e    # 42 checks — the real page, real server, real send
+npm run test:graph        # 97 checks — the three modules in isolation
+npm run test:graph:e2e    # 69 checks — the real page, real server, real send
 ```
 
-The e2e suite boots `test/mock-model.cjs` and the real `server.js`, attaches
-three documents, opens the graph, sends a summary question, and then verifies
-that the answer carries a trace, that **no** grading call happens while the
-setting is off, that exactly one happens when it is on, and that a grader which
-refuses to commit produces no badge at all.
+The e2e suite boots `test/mock-model.cjs` and the real `server.js`, then:
+
+- attaches files through the **real** `<input type=file>` handler and the real
+  extractor — not a seeded list, because a shortcut is exactly how a broken
+  feature hides;
+- opens the graph and checks the shared topics are the real file names;
+- sends a summary question and verifies the trace, that **no** grading call
+  happens while the setting is off, that exactly one happens when it is on,
+  and that a grader which refuses to commit produces no badge;
+- lands a rating late and proves the answer streaming at that moment is not
+  destroyed;
+- asks for a Word document and checks the card is on screen *and* that the
+  trace contains the timed `Build document` span.

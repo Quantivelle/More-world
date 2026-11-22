@@ -143,12 +143,14 @@
     /* extraction is asynchronous: reading a PDF takes a moment after the file
        is picked. Build against what is actually ready and say how many are
        still being read, instead of claiming there is nothing to compare. */
-    /* item.text is only filled in when extraction resolves, so "has a ready
-       promise but no text yet" is exactly "still being read". Images never
-       produce text, so they are not counted as pending readers. */
+    /* "Still being read" means the extraction promise has not settled yet —
+       NOT that the text is empty. A scan that legitimately produced no text,
+       a declined OCR, or a file still mid-extraction all used to look
+       identical, so the panel claimed to be reading forever. The promise is
+       now tagged when it settles (see attachFile) and that tag is the only
+       signal used here. */
     const stillReading = pending.filter(
-      (item) => item && item.kind !== "image" && item.ready && typeof item.ready.then === "function" &&
-        (item.text == null || !String(item.text).trim())
+      (item) => item && item.kind !== "image" && item.ready && typeof item.ready.then === "function" && item.ready.settled !== true
     );
     const files = pending
       .filter((item) => item && typeof item.text === "string" && item.text.trim())
@@ -159,6 +161,21 @@
         '<div class="fg-empty"><b>Still reading the files</b><span>' + stillReading.length +
           " attachment" + (stillReading.length === 1 ? " is" : "s are") +
           " still being extracted. Open the graph again in a moment.</span></div>"
+      );
+    }
+    /* nothing extractable at all: say which files produced no text and why,
+       rather than showing a generic "not enough files" screen */
+    if (!files.length && pending.length) {
+      const named = pending.filter((item) => item && item.kind !== "image").map((item) => item.name || "file");
+      const images = pending.filter((item) => item && item.kind === "image").length;
+      return openSheet(
+        "File graph",
+        '<div class="fg-empty"><b>No text to compare</b><span>' +
+          (named.length
+            ? "These attachments produced no readable text: <b>" + named.map(esc).join(", ") + "</b>."
+            : "Only images are attached.") +
+          (images ? " " + images + " image" + (images === 1 ? " is" : "s are") + " not text-searchable." : "") +
+          "</span><span>Attach documents that contain text and the graph will show what they share.</span></div>"
       );
     }
     const mod = await fgModule();
@@ -2050,6 +2067,43 @@
     node.replaceWith(fresh);
   }
 
+  /* The meta row is rendered from one place: msgNode() builds it on a full
+     render, and paintMeta() rewrites it in place when something about the
+     turn changes after the node already exists (a trace closing, a rating
+     landing). Keeping both on this function is what stops the two views
+     from drifting apart. */
+  function metaRowHtml(m) {
+    const t = new Date(m.created || Date.now());
+    return (
+      `<span>${m.role === "user" ? "You" : "OpenChat"}</span>` +
+      `<span>·</span><span>${t.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>` +
+      (m.steps && m.steps.length ? `<span>·</span><span>${m.steps.length} steps</span>` : "") +
+      (m.compressed && m.compressed.pct > 0
+        ? `<span>·</span><span class="cmp-note" title="Older turns were shortened for this request; nothing checkable was removed">Context compressed ~${m.compressed.pct}%</span>`
+        : "") +
+      (m.trace && m.trace.length
+        ? `<span>·</span><button type="button" class="trace-link" data-trace="${esc(m.id)}" title="What the app did for this answer">View trace</button>`
+        : "") +
+      (m.rating && m.rating.score
+        ? `<span>·</span><span class="tr-rating s${esc(String(m.rating.score))}" title="Rated ${esc(String(m.rating.score))} of 5${m.rating.why ? " — " + esc(m.rating.why) : ""}">${stars(m.rating.score)}<b>${esc(evalLabel(m.rating.score))}</b></span>`
+        : "") +
+      (m.error ? `<span>·</span><span style="color:var(--err)">failed</span>` : "")
+    );
+  }
+
+  /* Rewrite just the meta row of a message that is already on screen. Never
+     touches the body, the cards or the listeners — a streaming turn must keep
+     every node it built. */
+  function paintMeta(m) {
+    if (!m || !m.id) return;
+    const inner = $("#threadInner");
+    const node = inner && inner.querySelector('[data-id="' + m.id + '"]');
+    if (!node) return;
+    const meta = node.querySelector(".meta");
+    if (!meta) return;
+    meta.innerHTML = metaRowHtml(m);
+  }
+
   /* five glyphs, filled up to the score — no icon font, no images */
   function stars(score) {
     const n = Math.max(0, Math.min(5, Math.round(Number(score) || 0)));
@@ -2117,21 +2171,7 @@
     }
     const meta = document.createElement("div");
     meta.className = "meta";
-    const t = new Date(m.created || Date.now());
-    meta.innerHTML =
-      `<span>${m.role === "user" ? "You" : "OpenChat"}</span>` +
-      `<span>·</span><span>${t.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>` +
-      (m.steps && m.steps.length ? `<span>·</span><span>${m.steps.length} steps</span>` : "") +
-      (m.compressed && m.compressed.pct > 0
-        ? `<span>·</span><span class="cmp-note" title="Older turns were shortened for this request; nothing checkable was removed">Context compressed ~${m.compressed.pct}%</span>`
-        : "") +
-      (m.trace && m.trace.length
-        ? `<span>·</span><button type="button" class="trace-link" data-trace="${esc(m.id)}" title="What the app did for this answer">View trace</button>`
-        : "") +
-      (m.rating && m.rating.score
-        ? `<span>·</span><span class="tr-rating s${esc(String(m.rating.score))}" title="Rated ${esc(String(m.rating.score))} of 5${m.rating.why ? " — " + esc(m.rating.why) : ""}">${stars(m.rating.score)}<b>${esc(evalLabel(m.rating.score))}</b></span>`
-        : "") +
-      (m.error ? `<span>·</span><span style="color:var(--err)">failed</span>` : "");
+    meta.innerHTML = metaRowHtml(m);
     const acts = buildActionRow(m);
     const col = document.createElement("div");
     if (m.role === "assistant") {
@@ -2363,7 +2403,10 @@ Output exactly one line.`;
       if (!msg) return null;
       msg.rating = { score: rating.score, why: rating.why || "" };
       save();
-      if (activeChat() && activeChat().id === live.id) renderThread();
+      /* Update the badge in place. renderThread() would empty and rebuild the
+         whole thread — and if the user has already sent their next question,
+         that rebuild throws away the answer currently streaming into it. */
+      if (activeChat() && activeChat().id === live.id) paintMeta(msg);
       return msg.rating;
     } catch {
       return null;
@@ -2856,6 +2899,21 @@ Never explain. Output only the JSON.`;
       at: now,
       end: now,
     });
+  }
+  /* Time an awaited call and record it as one span. Always awaits, so a
+     caller's control flow is unchanged; a thrown error is recorded and
+     re-thrown, so a failed file build still shows up in the trace. */
+  async function traceDo(trace, step, detail, fn) {
+    if (trApi && trApi.traceDo) return trApi.traceDo(trace, step, detail, fn);
+    const t0 = Date.now();
+    try {
+      const out = await fn();
+      traceSpan(trace, step, detail, "ok", Date.now() - t0);
+      return out;
+    } catch (e) {
+      traceSpan(trace, step, (e && e.message) || "failed", "fail", Date.now() - t0);
+      throw e;
+    }
   }
   function traceFreeze(trace) {
     if (trApi && trApi.traceFreeze) return trApi.traceFreeze(trace);
@@ -3559,18 +3617,10 @@ Never explain. Output only the JSON.`;
       let memChangedHere = false;
       let presentationFailure = "";
       let presentationSeen = false;
-      /* the stream is done: close the trace and freeze it onto the message */
+      /* the model has stopped writing. This is NOT the end of the turn: the
+         tool payload still has to be parsed, files built and cards drawn, so
+         the trace is closed at the very end (see the finally block). */
       traceSpan(turnTrace, "Answer", acc.length + " chars", failed ? "fail" : "ok");
-      assistant.trace = traceFreeze(turnTrace);
-      if (assistant.trace) {
-        const liveNode = $("#threadInner") && $("#threadInner").querySelector('[data-id="' + assistant.id + '"]');
-        if (liveNode) liveNode.replaceWith(msgNode(assistant));
-      }
-      // opt-in, after the answer is already on screen: never on the send path
-      if (!failed && S.settings.evaluate && acc) {
-        const asked = lastUserMsg ? String(lastUserMsg.content || "") : "";
-        rateAnswer(chat, chat.id, assistant.id, asked, acc).catch(() => {});
-      }
       const stopped = ((assistant.steps || []).slice(-1)[0] || {}).kind === "stopped";
       try {
         if (!failed && acc) {
@@ -3647,15 +3697,34 @@ Never explain. Output only the JSON.`;
 
           // the Word file: built in the background on this device. It has
           // its own guard — a failure here must never cost the user their answer
+          /* runDocOps/runPdfOps catch their own failures and return null, so
+             the span must be derived from the RESULT — a traceDo around a
+             function that never throws would report a failed build as "ok". */
           let builtDoc = null;
           if (docOps.length) {
             showDocCreating(assistant, null, chat);
+            const t = Date.now();
             builtDoc = await runDocOps(docOps, chat, assistant, documentSummary);
+            traceSpan(
+              turnTrace,
+              "Build document",
+              builtDoc && builtDoc.filename ? builtDoc.filename : "failed to build",
+              builtDoc && builtDoc.filename ? "ok" : "fail",
+              Date.now() - t
+            );
           }
           let builtPdf = null;
           if (pdfOps.length) {
             if (typeof showPdfCreating === "function") showPdfCreating(assistant, null, chat);
+            const t = Date.now();
             builtPdf = await runPdfOps(pdfOps, chat, assistant, pdfSummary);
+            traceSpan(
+              turnTrace,
+              "Build PDF",
+              builtPdf && builtPdf.filename ? builtPdf.filename : "failed to build",
+              builtPdf && builtPdf.filename ? "ok" : "fail",
+              Date.now() - t
+            );
           }
           // Validate and measure semantic slides now; conversion remains on
           // demand when the user presses Download.
@@ -3663,7 +3732,15 @@ Never explain. Output only the JSON.`;
           if (!stopped && !presentationFailure && pptxOps.length) {
             if (typeof showPptxCreating === "function") showPptxCreating(assistant, null, chat);
             try {
+              const tSlides = Date.now();
               builtPptx = await runPptxOps(pptxOps, chat, assistant, pptxSummary, requestText, afterPptx);
+              traceSpan(
+                turnTrace,
+                "Build slides",
+                builtPptx && builtPptx.filename ? builtPptx.filename : "failed to build",
+                builtPptx && builtPptx.filename ? "ok" : "fail",
+                Date.now() - tSlides
+              );
             } catch (e) {
               presentationFailure = (e && e.message) || "The slide markup could not be processed.";
             }
@@ -3752,6 +3829,20 @@ Never explain. Output only the JSON.`;
         const active = activeChat();
         if (active && active.id === chat.id) setStatus(memChangedHere ? "saved" : "ready");
       }
+      /* the turn is genuinely over now: everything above (tool parsing, file
+         builds, cards) has happened, so this is the honest place to close the
+         trace. The meta row is updated in place — replacing the node here
+         would throw away the cards and listeners the code above just built. */
+      assistant.trace = traceFreeze(turnTrace);
+      paintMeta(assistant);
+
+      /* Opt-in grading, after the answer is final. It is fire-and-forget: the
+         reply is already on screen and must never wait for a second call. */
+      if (!failed && S.settings.evaluate && acc) {
+        const asked = lastUserMsg ? String(lastUserMsg.content || "") : "";
+        rateAnswer(chat, chat.id, assistant.id, asked, acc).catch(() => {});
+      }
+
       chat.updated = Date.now();
       save();
       renderList();
@@ -11020,6 +11111,10 @@ Rules: only save personal, durable facts about the user — never secrets, crede
             if (!pending.includes(item)) return;
             attRowFailed(refs, "image preview unavailable");
             refs.nm.title = "Image preview unavailable";
+          }).finally(() => {
+            /* settled ≠ has text: the graph uses this, not the text, to tell
+               "still being read" apart from "read, produced nothing" */
+            if (item.ready) item.ready.settled = true;
           });
         } else {
           item.ready = extractFile(f).then((ex) => {
@@ -11046,6 +11141,8 @@ Rules: only save personal, durable facts about the user — never secrets, crede
             attRowFailed(refs, shortExtractError(msg));
             refs.nm.title = msg;
             toast(msg);
+          }).finally(() => {
+            if (item.ready) item.ready.settled = true;
           });
         }
       }
@@ -11163,6 +11260,8 @@ Rules: only save personal, durable facts about the user — never secrets, crede
         openGraphView,
         openTracePanel,
         buildTracePanelHtml,
+        paintMeta,
+        metaRowHtml,
         /* graph + trace are exposed so the suites can drive the real
            renderers without fabricating a whole attachment flow */
         seedPending: (items) => {
@@ -11170,7 +11269,9 @@ Rules: only save personal, durable facts about the user — never secrets, crede
           for (const it of items || []) pending.push(it);
           refreshEnvelope();
         },
-        pendingRef: pending,
+        /* a getter, not a captured value: `pending` is reassigned on every
+           removal, so a plain reference would hand callers a stale array */
+        get pending() { return pending; },
         traceStart,
         traceSpan,
         traceFreeze,
