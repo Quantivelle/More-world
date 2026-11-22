@@ -536,6 +536,95 @@ const done = (code) => { kids.forEach((c) => { try { c.kill("SIGTERM"); } catch 
   })();
 
   /* ============================================================
+     3e1. the whole feature is operable from the keyboard
+     ============================================================
+     Escape on the attachment popover used to close it and then force focus
+     into the composer, overriding the return-to-pill behaviour, so a keyboard
+     user lost their place. */
+  OC.__test.seedPending([
+    { name: "k1.txt", size: 9, kind: "file", text: "enterprise revenue" },
+    { name: "k2.txt", size: 9, kind: "file", text: "enterprise cost" },
+  ]);
+  /* start from a known state: an earlier block may have left it open, and a
+     click on the pill toggles, so clicking an already-open popover closes it */
+  const kEnv = doc.querySelector("#envelope");
+  if (kEnv.classList.contains("open")) {
+    doc.activeElement && doc.activeElement.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await wait(60);
+  }
+  const kPill = doc.querySelector("#envelopeBtn");
+  kPill.focus();
+  kPill.dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true }));
+  await wait(80);
+  check("keyboard: the popover opens and moves focus inside",
+    doc.querySelector("#envelope").classList.contains("open") && doc.querySelector("#envelope").contains(doc.activeElement),
+    (doc.activeElement && (doc.activeElement.id || doc.activeElement.tagName)) || "nowhere");
+  const kPillKept = kPill;
+  /* an earlier sheet may still be mounted, and closing a sheet blurs its
+     active element — that would clear the focus this block is proving */
+  doc.querySelector("#sheetWrap").hidden = true;
+  doc.querySelector("#sheetBody").innerHTML = "";
+  doc.activeElement && doc.activeElement.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  await wait(60);
+  const kPill2 = doc.querySelector("#envelopeBtn");
+  if (!doc.querySelector("#envelope").classList.contains("open")) {
+    kPill2.dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true }));
+    await wait(80);
+  }
+  doc.querySelector("#attGraph").focus();
+  doc.activeElement.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  await wait(100);
+  check("keyboard: Escape closes the popover", !doc.querySelector("#envelope").classList.contains("open"));
+  check("keyboard: Escape puts focus back on the pill", doc.activeElement === doc.querySelector("#envelopeBtn"),
+    doc.activeElement && (doc.activeElement.id || doc.activeElement.tagName));
+  check("keyboard: Escape does not steal focus into the composer", doc.activeElement !== doc.querySelector("#input"));
+
+  /* the sheet the trace and graph open into closes on Escape too */
+  OC.__test.openTracePanel([{ step: "Send", detail: "to the model", status: "ok", ms: 4 }]);
+  await wait(80);
+  check("keyboard: the trace sheet opens", !doc.querySelector("#sheetWrap").hidden);
+  window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  await wait(80);
+  check("keyboard: Escape closes the sheet", doc.querySelector("#sheetWrap").hidden);
+  doc.querySelector("#sheetWrap").hidden = true;
+  doc.querySelector("#sheetBody").innerHTML = "";
+
+  /* ============================================================
+     3e2. a deck that is built, and a deck that fails
+     ============================================================
+     A slides build can THROW before it returns anything, and the catch used
+     to swallow it, so the trace showed four steps and no sign the deck was
+     never built. A correct semantic deck was also thrown away: any ```pptx
+     fence counted as the retired format, including the one the retry prompt
+     asks for. */
+  await get(`http://127.0.0.1:${MOCK}/__reply?pptx`);
+  input.value = "Build a deck please.";
+  input.dispatchEvent(new window.Event("input", { bubbles: true }));
+  doc.querySelector("#composer").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  await wait(6000);
+  const deckAns = [...chat.msgs].reverse().find((m) => m.role === "assistant");
+  const deckSpan = deckAns && deckAns.trace && deckAns.trace.find((x) => /slides/i.test(x.step));
+  check("deck: a semantic pptx reply is built, not rejected as retired format", !!deckSpan && deckSpan.status === "ok",
+    deckSpan ? deckSpan.step + ":" + deckSpan.status : "no slides span");
+  check("deck: the span names the file", !!deckSpan && /\.pptx$/.test(String(deckSpan.detail || "")), deckSpan && deckSpan.detail);
+  check("deck: the prose is not duplicated by the retry",
+    !/^(\s*)([\s\S]{10,})\2/.test(String(deckAns.content || "")), JSON.stringify(String(deckAns.content || "").slice(0, 50)));
+
+  /* now a deck the builder rejects: the failure must be visible */
+  await get(`http://127.0.0.1:${MOCK}/__reply?pptx-bad`);
+  input.value = "Build a broken deck.";
+  input.dispatchEvent(new window.Event("input", { bubbles: true }));
+  doc.querySelector("#composer").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  await wait(7000);
+  const badAns = [...chat.msgs].reverse().find((m) => m.role === "assistant");
+  const badSpan = badAns && badAns.trace && badAns.trace.find((x) => /slides/i.test(x.step));
+  check("deck: a slides build that throws is recorded", !!badSpan, badSpan ? JSON.stringify(badSpan) : "no slides span at all");
+  check("deck: it is recorded as failed", !!badSpan && badSpan.status === "fail", badSpan && badSpan.status);
+  check("deck: the span carries the real reason", !!badSpan && /slide|div|presentation/i.test(String(badSpan.detail || "")), badSpan && badSpan.detail);
+  check("deck: the answer survives the failed build", !!badAns && String(badAns.content || "").length > 10);
+  await get(`http://127.0.0.1:${MOCK}/__reply?plain`);
+
+  /* ============================================================
      3f. a full disk never costs the conversation
      ============================================================
      The feature stores the extracted text of every attachment inside the

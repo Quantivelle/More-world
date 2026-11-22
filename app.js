@@ -375,9 +375,20 @@
       closeAttPopover();
     });
     on(document, "keydown", (e) => {
-      if (e.key === "Escape" && envelopeEl() && envelopeEl().classList.contains("open")) {
-        closeAttPopover();
-        $("#input") && $("#input").focus();
+      if (e.key !== "Escape") return;
+      const el = envelopeEl();
+      if (!el || !el.classList.contains("open")) return;
+      /* Decide where focus belongs BEFORE closing: closeAttPopover() moves it
+         to the pill when it was inside, and reading activeElement afterwards
+         would see the pill and think the composer needed it instead. Escape
+         means "get me out of here, put me back" — the pill is that place
+         whenever the popover had focus; the composer is only for the case
+         where focus was elsewhere in the page. */
+      const hadFocusInside = el.contains(document.activeElement);
+      closeAttPopover();
+      if (!hadFocusInside) {
+        const pill = $("#envelopeBtn");
+        if (pill && document.activeElement !== pill) $("#input") && $("#input").focus();
       }
     });
   }
@@ -3328,9 +3339,16 @@ Never explain. Output only the JSON.`;
       let lastTruncatedLength = -1;
       let stalledTruncations = 0;
       let legacyPptxRetries = 0;
+      let retryFromEmpty = false;
       const maxContinuations = 60;
       for (;;) {
         continuationRound++;
+        /* set by the legacy-deck retry, which resends the prose itself */
+        if (retryFromEmpty) {
+          acc = "";
+          suppressToolContent = false;
+          retryFromEmpty = false;
+        }
         const res = await fetch("/api/chat", {
           method: "POST",
           headers: { "content-type": "application/json" },
@@ -3617,9 +3635,15 @@ Never explain. Output only the JSON.`;
         if (legacyPptxDetected && legacyPptxRetries < 1) {
           legacyPptxRetries++;
           const priorProse = pptxCandidate.clean || "";
+          /* an empty acc also means "start over", so the old parse of this
+             reply is not merged into the retry's text below */
           acc = priorProse;
           assistant.content = acc;
           docTurn = false;
+          /* the retry carries priorProse in its own prompt, so the next round
+             must start from empty or the prose lands twice — the reply began
+             "Here is the plan.Here is the plan." */
+          retryFromEmpty = true;
           const live = $("#threadInner").querySelector('[data-id="' + assistant.id + '"]');
           if (live) {
             live.querySelectorAll("[data-pptx-card], [data-pptx-summary]").forEach((el) => el.remove());
@@ -3725,7 +3749,14 @@ Never explain. Output only the JSON.`;
           const parsedPptxResult = typeof extractPptxOps === "function"
             ? extractPptxOps(acc)
             : { ops: [], clean: acc, summary: "", error: "" };
-          const legacyPptxOutput = PPTX_FENCE_RE.test(acc) || parsedPptxResult.ops.length > 0 || !!parsedPptxResult.error;
+          /* A ```pptx fence is what the retry prompt itself asks for, so a
+             fence alone says nothing — a correct semantic deck carries one.
+             The retired format is what the *parser rejects*: bad JSON, an
+             incomplete fence, or a deck with no filename/html. Treating the
+             fence as the signal meant a model that followed the retry
+             instructions to the letter had its deck thrown away and was told
+             it had used the old format. */
+          const legacyPptxOutput = !!parsedPptxResult.error;
           const pptxResult = legacyPptxOutput
             ? {
                 ...parsedPptxResult,
@@ -3829,8 +3860,9 @@ Never explain. Output only the JSON.`;
           let builtPptx = null;
           if (!stopped && !presentationFailure && pptxOps.length) {
             if (typeof showPptxCreating === "function") showPptxCreating(assistant, null, chat);
+            /* declared outside the try so the catch can time the failure */
+            const tSlides = Date.now();
             try {
-              const tSlides = Date.now();
               builtPptx = await runPptxOps(pptxOps, chat, assistant, pptxSummary, requestText, afterPptx);
               traceSpan(
                 turnTrace,
@@ -3841,6 +3873,12 @@ Never explain. Output only the JSON.`;
               );
             } catch (e) {
               presentationFailure = (e && e.message) || "The slide markup could not be processed.";
+              /* runDocOps/runPdfOps record their own spans and report a
+                 failure through their return value, but a slides build can
+                 THROW before it returns anything. The catch used to swallow it
+                 silently, so the trace showed four steps and no sign that the
+                 user's deck was never built. */
+              traceSpan(turnTrace, "Build slides", presentationFailure, "fail", Date.now() - tSlides);
             }
           }
           if (!acc && (builtDoc || builtPdf || builtPptx)) acc = "";

@@ -24,6 +24,29 @@ const PORT = Number(process.env.MOCK_PORT || 5312);
 
 /* a reply that asks the app to build a Word file — the tool phase then runs
    after the model has stopped writing, which is the part a trace can miss */
+/* a deck reply. "pptx-bad" emits markup the slide builder rejects, so the
+   build throws — the one path the trace used to swallow completely. */
+function pptxReply(bad) {
+  const deck = {
+    filename: "q4-plan.pptx",
+    theme: "midnight",
+    slides: [{ title: "Revenue", bullets: ["Grew 34%", "Churn 2.1%"] }],
+  };
+  /* a rejected deck: named like a deck, but its html has no slide markup, so
+     the builder throws instead of returning a file */
+  /* a deck with the right shape but broken slide markup: it extracts cleanly
+     and then the builder rejects it, which is the path that throws */
+  /* a semantic deck: the html is trusted content, so a stray marker only in
+     a string does not trip the legacy-format check */
+  if (!bad) return "Here is the plan.\n\n```pptx\n" +
+    JSON.stringify({ filename: "q4-plan.pptx", theme: "midnight",
+      slides: [{ html: '<div class="slide"><div class="slide-title">Revenue</div><p>Grew 34%</p></div>' }] }) + "\n```\n";
+  if (bad) return "Here is the plan.\n\n```pptx\n" +
+    JSON.stringify({ filename: "q4-plan.pptx", theme: "midnight",
+      slides: [{ html: '<div class="slide"><div class="slide-title">x</div></div>' }] }) + "\n```\n";
+  return "Here is the plan.\n\n```pptx\n" + JSON.stringify(deck) + "\n```\n";
+}
+
 function docReply() {
   const payload = {
     template: "report",
@@ -68,7 +91,13 @@ const server = http.createServer((req, res) => {
       return;
     }
     if (url.startsWith("/__reply")) {
-      replyMode = url.includes("doc") ? "doc" : "plain";
+      replyMode = url.includes("pptx-bad")
+        ? "pptx-bad"
+        : url.includes("pptx")
+        ? "pptx"
+        : url.includes("doc")
+        ? "doc"
+        : "plain";
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ replyMode }));
       return;
@@ -90,6 +119,25 @@ const server = http.createServer((req, res) => {
       const all = JSON.stringify(parsed.messages || []);
       const isTitle = /You name a chat/.test(all);
       const isGrader = /You grade one answer/.test(all);
+      /* a retry asked for "exactly the keys filename and html" — honour it,
+         otherwise the retry loop never terminates in a way that reaches the
+         slide builder */
+      if (!isTitle && !isGrader && /exactly the keys filename and html/.test(all)) {
+        /* right keys, but the html has no root slide div: the builder throws */
+        const broken = replyMode === "pptx-bad";
+        const semantic = "Here is the plan.\n\n```pptx\n" + JSON.stringify(broken ? {
+          filename: "q4-plan.pptx",
+          html: "<p>no slide here</p>",
+        } : {
+          filename: "q4-plan.pptx",
+          html: '<div class="slide"><h1>Revenue</h1><p>Grew 34%</p></div>',
+        }) + "\n```\n";
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: semantic }, finish_reason: "stop" }] })}\n\n`);
+        res.write("data: [DONE]\n\n");
+        res.end();
+        return;
+      }
       const text = isTitle
         ? "Q3 pricing deck for Acme"
         : isGrader
@@ -98,6 +146,10 @@ const server = http.createServer((req, res) => {
           : "SCORE: 4 | WHY: answers well"
         : replyMode === "doc"
         ? docReply()
+        : replyMode === "pptx-bad"
+        ? pptxReply(true)
+        : replyMode === "pptx"
+        ? pptxReply(false)
         : "This is the answer for the project chat. It used the project files.";
       if (failMode) {
         res.writeHead(500, { "content-type": "application/json" });
