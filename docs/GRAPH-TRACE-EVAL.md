@@ -245,7 +245,7 @@ draws nothing rather than a misleading badge.
 ## Tests
 
 ```bash
-npm run test:graph        # 152 checks — the three modules in isolation
+npm run test:graph        # 153 checks — the three modules in isolation
 npm run test:graph:e2e    # 102 checks — the real page, real server, real send
 ```
 

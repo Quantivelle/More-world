@@ -379,6 +379,7 @@ const ONE_FILE = [{ name: "solo.pdf", text: "Revenue grew. Enterprise grew. Reve
   check("trace: valid spans survive untouched",
     JSON.stringify(sanitize([{ step: "Send", detail: "to the model", status: "ok", ms: 12 }])) ===
       JSON.stringify([{ step: "Send", detail: "to the model", status: "ok", ms: 12 }]));
+  check("trace: an absurd number of spans is capped", sanitize(Array.from({ length: 5000 }, (_, i) => ({ step: "s" + i }))).length === 60);
   check("trace: no rendered value can be 'undefined'",
     !sanitize([{ ms: 1 }, { step: {} }]).some((x) => /undefined|\[object Object\]/.test(x.step + x.detail)));
 

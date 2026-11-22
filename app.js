@@ -285,7 +285,11 @@
   function sanitizeSpans(spans) {
     const list = Array.isArray(spans) ? spans : [];
     const out = [];
+    /* the recorder caps a trace at 60 spans; a hand-edited state file may not,
+       and drawing ten thousand rows would freeze the sheet */
+    const MAX = 60;
     for (const s of list) {
+      if (out.length >= MAX) break;
       if (!s || typeof s !== "object" || Array.isArray(s)) continue;
       const step = typeof s.step === "string" && s.step.trim() ? s.step.trim().slice(0, 80) : "step";
       const detail = typeof s.detail === "string" ? s.detail.slice(0, 200) : "";
