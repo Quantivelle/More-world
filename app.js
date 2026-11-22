@@ -1973,10 +1973,22 @@
     parts.push(`${m.role === "user" ? "You" : "OpenChat"}`);
     parts.push(t.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
     if (m.steps && m.steps.length) parts.push(`${m.steps.length} steps`);
-    if (m.structural && m.structural.pct > 0) {
-      parts.push(
-        `<span class="st-note" title="Repeated fields and values were moved into a table header. Every value is still present — verified by decoding it again before sending.">Structural compression: ${m.structural.pct}% saved</span>`
-      );
+    /* Every answer says what happened, including "nothing to compress".
+       Silence was indistinguishable from a broken switch: a turn that had no
+       repetitive payload showed no line at all, so the feature looked dead
+       even when it was working. */
+    if (m.structural) {
+      const pct = Number(m.structural.pct) || 0;
+      if (pct > 0) {
+        const n = Number(m.structural.changed) || 0;
+        parts.push(
+          `<span class="st-note" title="Repeated fields and values were moved into a table header in ${n} earlier message${n === 1 ? "" : "s"}. Every value is still present — the result was decoded and compared to the original before sending.">Compressed ${pct}%</span>`
+        );
+      } else if (m.structural.off) {
+        parts.push('<span class="st-note is-off" title="Structural compression is switched off in Settings">Compression off</span>');
+      } else {
+        parts.push('<span class="st-note is-none" title="Nothing in this request was repetitive enough to tabulate, so every message was sent verbatim">No compression needed</span>');
+      }
     }
     if (m.error) parts.push(`<span style="color:var(--err)">failed</span>`);
     return parts
@@ -2791,21 +2803,16 @@ Never explain. Output only the JSON.`;
        the wire content is value-identical; the system prompt and the last four
        messages never enter it. A message left alone keeps its exact object. */
     let outMessages = messages;
+    /* The outcome is recorded on the ANSWER, not on the question: the response
+       is what the user is reading when they want to know how much of the
+       request went out compressed. A value is always set so the row can say
+       "no compression needed" instead of saying nothing. */
+    let structuralOutcome = S.settings.structural === false ? { pct: 0, changed: 0, off: true } : { pct: 0, changed: 0 };
     try {
       const packed = await stCompressStructural(messages);
       if (packed && packed.changed > 0) {
         outMessages = packed.messages;
-        /* the note belongs to the turn that went out, so it is stored on the
-           asking message and survives a reload with the rest of the chat */
-        const asked = [...(opts.history || chat.msgs || [])].reverse().find((m) => m && m.role === "user");
-        if (asked) {
-          asked.structural = { pct: packed.pct, changed: packed.changed };
-          const live = $("#threadInner") && $("#threadInner").querySelector('[data-id="' + asked.id + '"]');
-          if (live) {
-            const fresh = msgNode(asked);
-            live.replaceWith(fresh);
-          }
-        }
+        structuralOutcome = { pct: packed.pct, changed: packed.changed };
       }
     } catch {
       outMessages = messages;
@@ -2813,6 +2820,8 @@ Never explain. Output only the JSON.`;
 
     const assistant = {
       id: uid(), role: "assistant", content: "", created: Date.now(), model: model || "", steps: [], toolRequestText: requestText,
+      /* shown in the meta row of this answer, and saved with the chat */
+      structural: structuralOutcome,
     };
     // a regenerated answer takes the place of the old one
     if (opts.insertAt != null) chat.msgs.splice(opts.insertAt, 0, assistant);
@@ -3540,6 +3549,15 @@ Never explain. Output only the JSON.`;
         // failed or interrupted build just clears the skeleton away
         refreshDocCard(assistant, liveNode);
       }
+      /* The answer is settled — finished, stopped or failed — so its meta row
+         can be rebuilt in place. This is the only place the compression
+         outcome becomes visible on a fresh turn: the row is drawn before the
+         request goes out and the totals are only known afterwards. Only the
+         meta line is rewritten; replacing the node here would throw away the
+         document cards and listeners built above. */
+      try {
+        paintMeta(assistant);
+      } catch {}
       // A later turn may have started while an async file was being built.
       // Do not clear its busy state or status record when this one finishes.
       if (!streams.has(chat.id)) setBusy(false, chat.id);
