@@ -2598,12 +2598,6 @@ Never explain. Output only the JSON.`;
     if (!mod || typeof mod.ccCompress !== "function") return { messages, report: null, verbatim: {}, original: null };
     return mod.ccCompress(messages, { ...opts2, settings: S.settings });
   }
-  /* restore is a copy of the stored original array (see js/compress.js) */
-  function ccRestore(store) {
-    const list = store && Array.isArray(store.messages) ? store.messages : [];
-    return list.map((m) => ({ ...m }));
-  }
-
   async function stream(chat, opts = {}) {
     const models = S.models;
     const model = opts.model || S.settings.model || (models[0] && models[0].id);
@@ -2709,13 +2703,11 @@ Never explain. Output only the JSON.`;
        prompt and the last few turns never enter the engine at all. The
        originals ride along in `compressedOriginals` for restoration. */
     let wireMessages = messages;
-    let compressionNote = null;
     const lastUserMsg = [...(opts.history || chat.msgs || [])].reverse().find((m) => m && m.role === "user");
     try {
       const packed = await ccCompress(messages);
       if (packed && packed.report) {
         wireMessages = packed.messages;
-        compressionNote = packed.report;
         /* keep the originals for restoration: one entry per turn, newest
            last, capped so a long chat cannot grow the stored state without
            bound. Nothing reads this yet — it is the restore path's input. */
