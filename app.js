@@ -133,214 +133,12 @@
     const pill = $("#envelopeBtn");
     if (pill) pill.setAttribute("aria-expanded", "true");
     /* Move focus into the popover, or a keyboard user can never reach the
-       Graph view button: the pill opens the list and Tab would otherwise
-       walk straight past it. The first focusable row is preferred; with no
-       removable rows yet, the graph button is the only target. */
-    const first = el.querySelector(".att-remove, .att-graph");
+       rows inside it: the pill opens the list and Tab would otherwise walk
+       straight past every remove button. */
+    const first = el.querySelector(".att-remove");
     if (first && typeof first.focus === "function") {
       try { first.focus({ preventScroll: true }); } catch { try { first.focus(); } catch {} }
     }
-  }
-  /* ---------------------------------------------------------
-     graph view — how the pending attachments relate
-     ---------------------------------------------------------
-     Pure keyword co-occurrence, built when the sheet opens so the cost is
-     never on the send path. The rendering is CSS only: no canvas, no WebGL,
-     no library. Each topic is one row naming the files it connects. */
-  async function openGraphView() {
-    /* extraction is asynchronous: reading a PDF takes a moment after the file
-       is picked. Build against what is actually ready and say how many are
-       still being read, instead of claiming there is nothing to compare. */
-    /* "Still being read" means the extraction promise has not settled yet —
-       NOT that the text is empty. A scan that legitimately produced no text,
-       a declined OCR, or a file still mid-extraction all used to look
-       identical, so the panel claimed to be reading forever. The promise is
-       now tagged when it settles (see attachFile) and that tag is the only
-       signal used here. */
-    const stillReading = pending.filter(
-      (item) => item && item.kind !== "image" && item.ready && typeof item.ready.then === "function" && item.ready.settled !== true
-    );
-    const files = pending
-      .filter((item) => item && typeof item.text === "string" && item.text.trim())
-      .map((item) => ({ name: item.name || "file", text: item.text }));
-    if (!files.length && stillReading.length) {
-      return openSheet(
-        "File graph",
-        '<div class="fg-empty"><b>Still reading the files</b><span>' + stillReading.length +
-          " attachment" + (stillReading.length === 1 ? " is" : "s are") +
-          " still being extracted. Open the graph again in a moment.</span></div>"
-      );
-    }
-    /* nothing extractable at all: say which files produced no text and why,
-       rather than showing a generic "not enough files" screen */
-    if (!files.length && pending.length) {
-      const named = pending.filter((item) => item && item.kind !== "image").map((item) => item.name || "file");
-      const images = pending.filter((item) => item && item.kind === "image").length;
-      return openSheet(
-        "File graph",
-        '<div class="fg-empty"><b>No text to compare</b><span>' +
-          (named.length
-            ? "These attachments produced no readable text: <b>" + named.map(esc).join(", ") + "</b>."
-            : "Only images are attached.") +
-          (images ? " " + images + " image" + (images === 1 ? " is" : "s are") + " not text-searchable." : "") +
-          "</span><span>Attach documents that contain text and the graph will show what they share.</span></div>"
-      );
-    }
-    const mod = await fgModule();
-    if (!mod || typeof mod.fgBuild !== "function") return toast("Graph view is unavailable.");
-    showGraphSheet(mod.fgBuild(files));
-  }
-
-  /* The graph a sent message can still open.
-     Sending clears `pending`, so the attachment popover — and the Graph view
-     button with it — disappears exactly when a summary question has been
-     asked and the user wants to see what the documents share. The files ride
-     on the message (`msg.files`), so a sent turn can open the same panel from
-     its own row. */
-  async function openGraphForMessage(msg) {
-    const files = (Array.isArray(msg && msg.files) ? msg.files : [])
-      .filter((f) => f && typeof f.text === "string" && f.text.trim())
-      .map((f) => ({ name: f.name || "file", text: f.text }));
-    if (!files.length) {
-      /* say it on screen as well as in a toast: a toast can be missed, and an
-         empty sheet looks like a broken button */
-      return openSheet(
-        "File graph",
-        '<div class="fg-empty"><b>No file text on this message</b><span>Its attachments produced no readable text, so there is nothing to map.</span></div>'
-      );
-    }
-    const mod = await fgModule();
-    if (!mod || typeof mod.fgBuild !== "function") return toast("Graph view is unavailable.");
-    showGraphSheet(mod.fgBuild(files));
-  }
-
-  /* the panel itself, shared so the live popover and a sent message can never
-     drift into two different renderings */
-  function showGraphSheet(graph) {
-    if (graph.insufficient) {
-      const dups = Number(graph.duplicates) || 0;
-      return openSheet(
-        "File graph",
-        '<div class="fg-empty"><b>Not enough files yet</b>' +
-          "<span>Attach at least two documents with text and the graph will show what they have in common.</span>" +
-          (dups
-            ? "<span>" + dups + " duplicate attachment" + (dups === 1 ? " was" : "s were") +
-              " ignored — the same document only counts once.</span>"
-            : "") +
-          "</div>"
-      );
-    }
-    const unread = Array.isArray(graph.unreadable) ? graph.unreadable : [];
-    const dupNote =
-      graph.duplicates
-        ? '<p class="fg-hint">' + graph.duplicates + " duplicate attachment" + (graph.duplicates === 1 ? " was" : "s were") +
-          " ignored — the same document counts once.</p>"
-        : "";
-    const unreadNote = unread.length
-      ? '<p class="fg-hint">Not read by the graph: <b>' + unread.map(esc).join(", ") +
-        "</b>. Their text has no word boundaries this graph can split on (for example a language without spaces, or an image-only scan).</p>"
-      : "";
-    const topics = graph.topics.slice(0, 14);
-    const chip = (name) => '<span class="fg-file">' + esc(name) + "</span>";
-    const total = graph.nodes.length || 1;
-    /* Say what the tie MEANS, not just that it exists: a word in every file is
-       the weakest evidence there is, a word that bridges two of five is the
-       pair it explains. Without this the list reads as arbitrary. */
-    const scope = (n) =>
-      n >= total
-        ? "in every file"
-        : n === 2
-          ? "links 2 files"
-          : "in " + n + " of " + total;
-    const rows = topics.length
-      ? topics
-          .map(
-            (t) =>
-              '<div class="fg-topic">' +
-              '<div class="fg-topic-head"><span class="fg-word">' + esc(t.word) + "</span>" +
-              '<span class="fg-count">' + scope(t.files.length) + "</span></div>" +
-              '<div class="fg-files">' + t.files.map(chip).join("") + "</div>" +
-              "</div>"
-          )
-          .join("")
-      : unread.length
-        ? '<div class="fg-empty"><b>Nothing to compare yet</b><span>No keywords could be read from these files, so there is nothing to match.</span></div>'
-        : '<div class="fg-empty"><b>No shared topics found</b><span>The files read as unrelated — nothing in common surfaced.</span></div>';
-    const top = graph.edges[0];
-    const lead = top
-      ? '<p class="fg-lead">Closest pair: <b>' + esc(top.a) + "</b> and <b>" + esc(top.b) + "</b> share " +
-        top.weight + " topic" + (top.weight === 1 ? "" : "s") +
-        (top.shared && top.shared.length
-          ? " — " + top.shared.slice(0, 4).map((w) => "<b>" + esc(w) + "</b>").join(", ") + "."
-          : ".") +
-        "</p>"
-      : "";
-    openSheet(
-      "File graph",
-      lead +
-        dupNote +
-        unreadNote +
-        '<p class="fg-hint">Topics found in more than one file. Built on this device from the extracted text — nothing was uploaded.</p>' +
-        '<div class="fg-topics">' + rows + "</div>" +
-        '<p class="fg-note">' + graph.nodes.length + " files · " + graph.topics.length + " shared topic" +
-        (graph.topics.length === 1 ? "" : "s") + "</p>"
-    );
-  }
-
-  /* ---------------------------------------------------------
-     trace panel — what the app did for this answer
-     ---------------------------------------------------------
-     A frozen span list is stored on the assistant message, so the panel is
-     a pure render: no work on the send path beyond the appends themselves. */
-  /* Stored traces are user data and can be old, hand-edited or truncated, so
-     the panel renders defensively: a span that is not an object is dropped, and
-     a missing step name or duration becomes "step"/0 instead of leaking
-     "undefined" or "[object Object]" onto the screen. */
-  function sanitizeSpans(spans) {
-    const list = Array.isArray(spans) ? spans : [];
-    const out = [];
-    /* the recorder caps a trace at 60 spans; a hand-edited state file may not,
-       and drawing ten thousand rows would freeze the sheet */
-    const MAX = 60;
-    for (const s of list) {
-      if (out.length >= MAX) break;
-      if (!s || typeof s !== "object" || Array.isArray(s)) continue;
-      const step = typeof s.step === "string" && s.step.trim() ? s.step.trim().slice(0, 80) : "step";
-      const detail = typeof s.detail === "string" ? s.detail.slice(0, 200) : "";
-      const status = s.status === "fail" || s.status === "skip" ? s.status : "ok";
-      const n = Number(s.ms);
-      out.push({ step, detail, status, ms: Number.isFinite(n) && n >= 0 ? Math.round(n) : 0 });
-    }
-    return out;
-  }
-
-  function buildTracePanelHtml(spans) {
-    const list = sanitizeSpans(spans);
-    if (!list.length) {
-      return '<div class="tr-empty"><b>No trace recorded</b><span>This answer did not take any traceable steps.</span></div>';
-    }
-    const total = list.reduce((n, s) => n + s.ms, 0);
-    return (
-      '<div class="tr-list">' +
-      list
-        .map(
-          (s) =>
-            '<div class="tr-row">' +
-            '<span class="tr-dot ' + (s.status === "fail" ? "is-fail" : s.status === "skip" ? "is-skip" : "is-ok") + '" aria-hidden="true"></span>' +
-            '<span class="tr-main"><span class="tr-step">' + esc(s.step) + "</span>" +
-            (s.detail ? '<span class="tr-detail">' + esc(s.detail) + "</span>" : "") + "</span>" +
-            '<span class="tr-ms">' + s.ms + " ms</span>" +
-            "</div>"
-        )
-        .join("") +
-      "</div>" +
-      '<p class="tr-note">' + list.length + " step" + (list.length === 1 ? "" : "s") + " · " + total +
-      " ms total. Everything here ran on this device or through your own key.</p>"
-    );
-  }
-
-  function openTracePanel(spans) {
-    openSheet("What happened", buildTracePanelHtml(spans));
   }
 
   function closeAttPopover() {
@@ -373,15 +171,6 @@
     if (!btn || btn.dataset.bound) return;
     btn.dataset.bound = "1";
     on(btn, "click", toggleAttPopover);
-    /* the graph lives in the popover, so opening it never costs a render */
-    const graphBtn = $("#attGraph");
-    if (graphBtn && !graphBtn.dataset.bound) {
-      graphBtn.dataset.bound = "1";
-      on(graphBtn, "click", () => {
-        closeAttPopover();
-        openGraphView().catch(() => toast("Graph view is unavailable."));
-      });
-    }
     on(document, "click", (e) => {
       const el = envelopeEl();
       if (!el || !el.classList.contains("open")) return;
@@ -558,7 +347,6 @@
     web: true, // the web tool is linked to the background search system by default
     webAuto: false, // auto-accept website permissions (Settings)
     think: false,
-    evaluate: false,
     model: "",
     memory: "",
     collapsed: false, // the sidebar starts open on desktop
@@ -588,7 +376,6 @@
     st.web = boolean(st.web, defaults.web);
     st.webAuto = boolean(st.webAuto, defaults.webAuto);
     st.think = boolean(st.think, defaults.think);
-    st.evaluate = boolean(st.evaluate, defaults.evaluate);
     st.collapsed = boolean(st.collapsed, defaults.collapsed);
     st.sidebarHiddenV2 = boolean(st.sidebarHiddenV2, defaults.sidebarHiddenV2);
     st.model = typeof st.model === "string" ? st.model : "";
@@ -974,22 +761,21 @@
         } catch (e) {
           /* The browser's own quota is full. Give back the least valuable
              things first, and keep going until SOMETHING is stored: a failed
-             save loses the settings, the projects and every rating along with
+             save loses the settings, the projects and every turn along with
              the conversation. Shrinking used to stop at one chat, so a single
              large conversation (a few attachments store 120k characters of
              text each) saved nothing at all. */
           /* Ordered least-destructive first. The big thing a chat carries is
              the extracted text of its attachments (up to 120k characters
-             each), and it is the least missed: it is only used to redraw a
-             graph on a message that is already answered. Everything a user
-             actually reads — turns, traces, ratings, settings, projects —
-             is kept ahead of it. */
+             each), and it is the least missed: it only ever fed the file
+             tools. Everything a user actually reads — turns, settings,
+             projects — is kept ahead of it. */
           const anchor = payload.chats.slice(-1);
           const newest = anchor.map((c) => ({ ...c, msgs: (c.msgs || []).slice(-40) }));
           const attempts = [
             () => payload.chats.slice(-Math.max(1, Math.ceil(payload.chats.length / 2))),
             () => newest,
-            /* drop the attachment text, keep every turn, trace and rating */
+            /* drop the attachment text, keep every turn */
             () => newest.map((c) => ({ ...c, msgs: c.msgs.map((m) => ({ ...m, files: undefined, attachments: undefined })) })),
             () => newest.map((c) => ({ ...c, msgs: c.msgs.slice(-16).map((m) => ({ ...m, files: undefined, attachments: undefined, content: String(m.content || "").slice(0, 12000) })) })),
             () => newest.map((c) => ({ ...c, msgs: c.msgs.slice(-4).map((m) => ({ ...m, files: undefined, attachments: undefined, content: String(m.content || "").slice(0, 4000) })) })),
@@ -2174,9 +1960,8 @@
 
   /* The meta row is rendered from one place: msgNode() builds it on a full
      render, and paintMeta() rewrites it in place when something about the
-     turn changes after the node already exists (a trace closing, a rating
-     landing). Keeping both on this function is what stops the two views
-     from drifting apart. */
+     turn changes after the node already exists. Keeping both on this
+     function is what stops the two views from drifting apart. */
   function metaRowHtml(m) {
     const t = new Date(m.created || Date.now());
     /* The row is a wrapping flex line. A separator and its value are ONE
@@ -2186,40 +1971,6 @@
     parts.push(`${m.role === "user" ? "You" : "OpenChat"}`);
     parts.push(t.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
     if (m.steps && m.steps.length) parts.push(`${m.steps.length} steps`);
-    if (m.compressed && m.compressed.pct > 0) {
-      parts.push(
-        `<span class="cmp-note" title="Older turns were shortened for this request; nothing checkable was removed">Context compressed ~${m.compressed.pct}%</span>`
-      );
-    }
-    if (m.role === "user" && Array.isArray(m.files) && m.files.some((f) => f && typeof f.text === "string" && f.text.trim())) {
-      parts.push(
-        `<button type="button" class="trace-link fg-link" data-fg="${esc(m.id)}" title="What these files share">Graph</button>`
-      );
-    }
-    if (m.trace && m.trace.length) {
-      parts.push(
-        `<button type="button" class="trace-link" data-trace="${esc(m.id)}" title="What the app did for this answer">View trace</button>`
-      );
-    }
-    /* an off-scale rating (0, 99, null, "abc") draws no stars at all rather
-       than a full row of them with no number beside it */
-    const rating = m.rating ? ratingScore(m.rating.score) : null;
-    /* Grading is opt-in, so "no stars" has three very different meanings:
-       not asked for, still running, or it ran and could not. Saying which one
-       is the difference between a working switch and one that looks broken. */
-    if (rating === null && m.ratingState === "pending") {
-      parts.push('<span class="tr-rating is-pending" title="Grading this answer">Grading…</span>');
-    } else if (rating === null && m.ratingState === "unavailable") {
-      parts.push(
-        '<span class="tr-rating is-unavailable" title="The grading call did not return a score. The answer itself is unaffected.">Not graded</span>'
-      );
-    }
-    if (rating !== null) {
-      const why = m.rating && m.rating.why ? " — " + esc(String(m.rating.why).slice(0, 300)) : "";
-      parts.push(
-        `<span class="tr-rating s${rating}" title="Rated ${rating} of 5${why}">${stars(rating)}<b>${rating}/5</b></span>`
-      );
-    }
     if (m.error) parts.push(`<span style="color:var(--err)">failed</span>`);
     return parts
       .map((p, i) => `<span class="mi">${i ? '<span class="msep" aria-hidden="true">·</span>' : ""}${p}</span>`)
@@ -2237,31 +1988,6 @@
     const meta = node.querySelector(".meta");
     if (!meta) return;
     meta.innerHTML = metaRowHtml(m);
-  }
-
-  /* A stored rating is user data: the model may have answered "4.4", a
-     hand-edited state file may hold 99, null or a string. Normalise once, in
-     one place, so the stars and the number beside them can never disagree —
-     they used to (99 drew five lit stars and no label, 4.4 claimed "4.4/5"
-     on a 1-5 scale). Returns null when the score is not on the scale. */
-  function ratingScore(score) {
-    const n = Number(score);
-    if (!Number.isFinite(n) || n < 1 || n > 5) return null;
-    return Math.round(n);
-  }
-
-  /* five glyphs, filled up to the score — no icon font, no images */
-  function stars(score) {
-    const n = ratingScore(score) || 0;
-    let out = "";
-    for (let i = 0; i < 5; i++) out += '<i class="' + (i < n ? "on" : "off") + '">★</i>';
-    return out;
-  }
-
-  /* the rating label, kept local so msgNode never awaits a module */
-  function evalLabel(score) {
-    const n = ratingScore(score);
-    return n === null ? "" : n + "/5";
   }
 
   function msgNode(m, opts = {}) {
@@ -2485,87 +2211,6 @@ Output exactly one line.`;
       return title;
     } catch {
       return "";
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
-  /* ---------------------------------------------------------
-     answer rating — opt-in, one extra call
-     ---------------------------------------------------------
-     Off by default: this is a second round trip per answer, and nobody
-     should pay that in latency or tokens without asking for it. It runs
-     after the reply is already on screen, so it never delays the answer. */
-  async function rateAnswer(chat, chatIdAtCall, assistantId, question, answer) {
-    if (!S.settings.evaluate) return null;
-    const model = S.settings.model || (S.models[0] && S.models[0].id) || "";
-    if (!model || !String(answer || "").trim()) return null;
-    /* there is an answer to grade, so the row can honestly say "grading…"
-       until this settles one way or the other */
-    const pendingMsg = ((S.chats.find((c) => c.id === chatIdAtCall) || {}).msgs || []).find((m) => m.id === assistantId);
-    if (pendingMsg) {
-      pendingMsg.ratingState = "pending";
-      if (activeChat() && activeChat().id === chatIdAtCall) paintMeta(pendingMsg);
-    }
-    let ev = null;
-    try {
-      ev = await evModule();
-    } catch {
-      return null;
-    }
-    if (!ev || !ev.evalMessages || !ev.evalParse) return null;
-    /* the module returns the message array directly */
-    const payload = ev.evalMessages({
-      question: String(question || ""),
-      answer: String(answer || ""),
-      context: "",
-    });
-    if (!Array.isArray(payload) || !payload.length) return null;
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => {
-      try {
-        ctrl.abort();
-      } catch {}
-    }, 20000);
-    try {
-      const res = await fetch("/api/chat", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ model, messages: payload, temperature: 0.1, max_tokens: 24, web: false, chatId: chat.id || "" }),
-        signal: ctrl.signal,
-      });
-      if (!res.ok) return null;
-      const body = await res.text();
-      let raw = "";
-      for (const line of body.split("\n")) {
-        if (!line.startsWith("data:")) continue;
-        const part = line.slice(5).trim();
-        if (!part || part === "[DONE]") continue;
-        try {
-          const j = JSON.parse(part);
-          const delta = j.choices && j.choices[0] && j.choices[0].delta;
-          if (delta && delta.content) raw += delta.content;
-        } catch {}
-      }
-      const rating = ev.evalParse(raw);
-      if (!rating) return null;
-      // the chat may have been closed or switched while the call ran
-      const live = S.chats.find((c) => c.id === chatIdAtCall);
-      const msg = live && (live.msgs || []).find((m) => m.id === assistantId);
-      if (!msg) return null;
-      msg.rating = { score: rating.score, why: rating.why || "" };
-      msg.ratingState = "done";
-      /* write through: this lands seconds after the turn's own save, so a
-         debounced save could be dropped by a quick tab close and the rating
-         would never survive a reload */
-      save(true);
-      /* Update the badge in place. renderThread() would empty and rebuild the
-         whole thread — and if the user has already sent their next question,
-         that rebuild throws away the answer currently streaming into it. */
-      if (activeChat() && activeChat().id === live.id) paintMeta(msg);
-      return msg.rating;
-    } catch {
-      return null;
     } finally {
       clearTimeout(timer);
     }
@@ -3011,73 +2656,6 @@ Never explain. Output only the JSON.`;
     );
   }
 
-  /* ---------------------------------------------------------
-     context compression — a lazy bridge to js/compress.js
-     ---------------------------------------------------------
-     The module owns the compressor and the fact guard; this wrapper only
-     keeps one import promise and returns the pass-through shape when
-     the module is unavailable, so a missing file can never break a send.
-     The compressor is synchronous — it is pure string work, no engine. */
-  /* ---------------------------------------------------------
-     graph / trace / evaluation — lazy bridges to their modules
-     ---------------------------------------------------------
-     Each keeps one import promise and degrades to a no-op when the module
-     is missing, so none of them can ever break a send. */
-  let fgModulePromise = null;
-  function fgModule() {
-    if (!fgModulePromise) fgModulePromise = import("./js/graph.js").catch(() => null);
-    return fgModulePromise;
-  }
-  let trModulePromise = null;
-  function trModule() {
-    if (!trModulePromise) trModulePromise = import("./js/trace.js").catch(() => null);
-    return trModulePromise;
-  }
-  /* The trace is written from the synchronous send path, so the module is
-     preloaded at boot and reached through sync shims. If the import has not
-     landed yet (or fails) the shim records a compatible span itself, so a
-     trace is never silently dropped. */
-  let trApi = null;
-  function traceStart() {
-    if (trApi && trApi.traceStart) return trApi.traceStart();
-    return { spans: [], t0: Date.now(), _local: true };
-  }
-  function traceSpan(trace, step, detail, status, ms) {
-    if (trApi && trApi.traceSpan) return trApi.traceSpan(trace, step, detail, status, ms);
-    if (!trace || !Array.isArray(trace.spans) || trace.spans.length >= 60) return;
-    const now = Date.now();
-    const last = trace.spans.length ? trace.spans[trace.spans.length - 1].end : trace.t0;
-    trace.spans.push({
-      step: String(step || "step").slice(0, 40),
-      detail: String(detail || "").slice(0, 160),
-      status: status === "fail" || status === "skip" ? status : "ok",
-      ms: Number.isFinite(ms) ? Math.max(0, Math.round(ms)) : Math.max(0, now - last),
-      at: now,
-      end: now,
-    });
-  }
-  function traceFreeze(trace) {
-    if (trApi && trApi.traceFreeze) return trApi.traceFreeze(trace);
-    if (!trace || !Array.isArray(trace.spans)) return null;
-    return trace.spans.map((sp) => ({ step: sp.step, detail: sp.detail, status: sp.status, ms: sp.ms }));
-  }
-  trModule().then((m) => { if (m) trApi = m; });
-  let evModulePromise = null;
-  function evModule() {
-    if (!evModulePromise) evModulePromise = import("./js/evaluate.js").catch(() => null);
-    return evModulePromise;
-  }
-
-  let ccModulePromise = null;
-  function ccModule() {
-    if (!ccModulePromise) ccModulePromise = import("./js/compress.js").catch(() => null);
-    return ccModulePromise;
-  }
-  async function ccCompress(messages, opts2 = {}) {
-    const mod = await ccModule();
-    if (!mod || typeof mod.ccCompress !== "function") return { messages, report: null, verbatim: {}, original: null };
-    return mod.ccCompress(messages, { ...opts2, settings: S.settings });
-  }
   async function stream(chat, opts = {}) {
     const models = S.models;
     const model = opts.model || S.settings.model || (models[0] && models[0].id);
@@ -3177,51 +2755,6 @@ Never explain. Output only the JSON.`;
     // stored in the chat, the user never typed it
     if (opts.trigger) messages.push({ role: "user", content: opts.trigger });
 
-    /* Offer the history to the compression layer. It only accepts a message
-       when no checkable fact (money, ids, dates, emails, headings, acronyms)
-       would be lost, so the wire format stays fact-identical; the system
-       prompt and the last few turns never enter the engine at all. The
-       originals ride along in `compressedOriginals` for restoration. */
-    /* a trace for this turn: real spans, appended where the work happens */
-    const turnTrace = traceStart();
-    traceSpan(turnTrace, "Prepare", messages.length + " messages · " + messages.reduce((n, m) => n + String(m.content || "").length, 0) + " chars", "ok", 0);
-
-    let wireMessages = messages;
-    const lastUserMsg = [...(opts.history || chat.msgs || [])].reverse().find((m) => m && m.role === "user");
-    try {
-      const packed = await ccCompress(messages);
-      if (packed && packed.report) {
-        wireMessages = packed.messages;
-        traceSpan(turnTrace, "Compress", packed.report.changed + " turn(s) shortened · " + packed.report.pct + "% saved", "ok");
-        /* keep the originals for restoration: one entry per turn, newest
-           last, capped so a long chat cannot grow the stored state without
-           bound. Nothing reads this yet — it is the restore path's input. */
-        chat.compressedOriginals = (Array.isArray(chat.compressedOriginals) ? chat.compressedOriginals : []).slice(-9);
-        chat.compressedOriginals.push({
-          at: Date.now(),
-          ratio: packed.report.ratio,
-          pct: packed.report.pct,
-          /* the full original array: restoring is a copy, not a merge */
-          messages: packed.original,
-          verbatim: packed.verbatim,
-        });
-        /* the indicator is per turn and describes what just went out */
-        if (lastUserMsg) {
-          lastUserMsg.compressed = { pct: packed.report.pct, ratio: packed.report.ratio };
-          /* repaint just that bubble so the meta row picks the note up */
-          const live = $("#threadInner") && $("#threadInner").querySelector('[data-id="' + lastUserMsg.id + '"]');
-          if (live) {
-            const fresh = msgNode(lastUserMsg);
-            live.replaceWith(fresh);
-          }
-        }
-      } else {
-        traceSpan(turnTrace, "Compress", "nothing needed shortening", "skip", 0);
-      }
-    } catch {
-      traceSpan(turnTrace, "Compress", "skipped", "skip", 0);
-    }
-    traceSpan(turnTrace, "Send", "to " + (model || "the model"), "ok", 0);
 
     const assistant = {
       id: uid(), role: "assistant", content: "", created: Date.now(), model: model || "", steps: [], toolRequestText: requestText,
@@ -3365,8 +2898,8 @@ Never explain. Output only the JSON.`;
          written so far. Re-sending the earlier continuations as well would
          grow the request quadratically and a long task would die of its own
          context, so the base is kept fixed. */
-      const baseMsgs = wireMessages;
-      let msgs = wireMessages;
+      const baseMsgs = messages;
+      let msgs = messages;
       let continuationRound = 0;
       let lastTruncatedLength = -1;
       let stalledTruncations = 0;
@@ -3772,9 +3305,7 @@ Never explain. Output only the JSON.`;
       let presentationFailure = "";
       let presentationSeen = false;
       /* the model has stopped writing. This is NOT the end of the turn: the
-         tool payload still has to be parsed, files built and cards drawn, so
-         the trace is closed at the very end (see the finally block). */
-      traceSpan(turnTrace, "Answer", acc.length + " chars", failed ? "fail" : "ok");
+         tool payload still has to be parsed, files built and cards drawn. */
       const stopped = ((assistant.steps || []).slice(-1)[0] || {}).kind === "stopped";
       try {
         if (!failed && acc) {
@@ -3858,59 +3389,27 @@ Never explain. Output only the JSON.`;
 
           // the Word file: built in the background on this device. It has
           // its own guard — a failure here must never cost the user their answer
-          /* runDocOps/runPdfOps catch their own failures and return null, so
-             the span must be derived from the RESULT — a traceDo around a
-             function that never throws would report a failed build as "ok". */
           let builtDoc = null;
           if (docOps.length) {
             showDocCreating(assistant, null, chat);
-            const t = Date.now();
             builtDoc = await runDocOps(docOps, chat, assistant, documentSummary);
-            traceSpan(
-              turnTrace,
-              "Build document",
-              builtDoc && builtDoc.filename ? builtDoc.filename : "failed to build",
-              builtDoc && builtDoc.filename ? "ok" : "fail",
-              Date.now() - t
-            );
           }
           let builtPdf = null;
           if (pdfOps.length) {
             if (typeof showPdfCreating === "function") showPdfCreating(assistant, null, chat);
-            const t = Date.now();
             builtPdf = await runPdfOps(pdfOps, chat, assistant, pdfSummary);
-            traceSpan(
-              turnTrace,
-              "Build PDF",
-              builtPdf && builtPdf.filename ? builtPdf.filename : "failed to build",
-              builtPdf && builtPdf.filename ? "ok" : "fail",
-              Date.now() - t
-            );
           }
           // Validate and measure semantic slides now; conversion remains on
           // demand when the user presses Download.
           let builtPptx = null;
           if (!stopped && !presentationFailure && pptxOps.length) {
             if (typeof showPptxCreating === "function") showPptxCreating(assistant, null, chat);
-            /* declared outside the try so the catch can time the failure */
-            const tSlides = Date.now();
             try {
               builtPptx = await runPptxOps(pptxOps, chat, assistant, pptxSummary, requestText, afterPptx);
-              traceSpan(
-                turnTrace,
-                "Build slides",
-                builtPptx && builtPptx.filename ? builtPptx.filename : "failed to build",
-                builtPptx && builtPptx.filename ? "ok" : "fail",
-                Date.now() - tSlides
-              );
             } catch (e) {
+              /* a slides build can THROW before it returns anything, so the
+                 failure is recorded here — never swallowed. */
               presentationFailure = (e && e.message) || "The slide markup could not be processed.";
-              /* runDocOps/runPdfOps record their own spans and report a
-                 failure through their return value, but a slides build can
-                 THROW before it returns anything. The catch used to swallow it
-                 silently, so the trace showed four steps and no sign that the
-                 user's deck was never built. */
-              traceSpan(turnTrace, "Build slides", presentationFailure, "fail", Date.now() - tSlides);
             }
           }
           if (!acc && (builtDoc || builtPdf || builtPptx)) acc = "";
@@ -3997,33 +3496,6 @@ Never explain. Output only the JSON.`;
         const active = activeChat();
         if (active && active.id === chat.id) setStatus(memChangedHere ? "saved" : "ready");
       }
-      /* the turn is genuinely over now: everything above (tool parsing, file
-         builds, cards) has happened, so this is the honest place to close the
-         trace. The meta row is updated in place — replacing the node here
-         would throw away the cards and listeners the code above just built. */
-      assistant.trace = traceFreeze(turnTrace);
-      paintMeta(assistant);
-
-      /* Opt-in grading, after the answer is final. It is fire-and-forget: the
-         reply is already on screen and must never wait for a second call. */
-      if (!failed && S.settings.evaluate && acc) {
-        const asked = lastUserMsg ? String(lastUserMsg.content || "") : "";
-        /* Grading is opt-in and fire-and-forget, but a silent failure is
-           indistinguishable from "the switch does nothing". Mark the answer as
-           pending so the row says so, then settle it to a rating, a reason, or
-           nothing — never to silence. */
-        rateAnswer(chat, chat.id, assistant.id, asked, acc)
-          .then((rating) => {
-            if (rating) return;
-            const live = S.chats.find((c) => c.id === chat.id);
-            const msg = live && (live.msgs || []).find((m) => m.id === assistant.id);
-            if (!msg) return;
-            msg.ratingState = "unavailable";
-            if (activeChat() && activeChat().id === live.id) paintMeta(msg);
-          })
-          .catch(() => {});
-      }
-
       chat.updated = Date.now();
       save();
       renderList();
@@ -5205,14 +4677,6 @@ Never explain. Output only the JSON.`;
          <div class="lbl"><b>Extended thinking</b><small>Reason before answering</small></div>
          <div class="switch" role="switch" id="swThink" aria-checked="${st.think}"></div>
        </div>
-       <div class="rowset">
-         <div class="lbl"><b>Rate answers</b><small>One extra call per answer, scored 1–5</small></div>
-         <div class="switch" role="switch" id="swEval" aria-checked="${st.evaluate}"></div>
-       </div>
-       <div class="rowset">
-         <div class="lbl"><b>Shorten old turns</b><small>Trim repeated detail from older messages before sending; checkable facts are never dropped</small></div>
-         <div class="switch" role="switch" id="swCompress" aria-checked="${st.compress !== false}"></div>
-       </div>
         <div class="rowset">
           <div class="lbl"><b>Model</b><small>${S.settings.model ? esc(S.settings.model) : "Automatic (first free model)"}</small></div>
           <button class="btn ghost" id="btnSheetModel">Change</button>
@@ -5292,8 +4756,6 @@ Never explain. Output only the JSON.`;
         bindSwitch("#swWeb", "web");
         bindSwitch("#swWebAuto", "webAuto");
         bindSwitch("#swThink", "think");
-        bindSwitch("#swEval", "evaluate");
-        bindSwitch("#swCompress", "compress");
         on($("#btnSheetModel"), "click", () => sheetModels());
         on($("#btnAbout"), "click", () => sheetAbout());
         on($("#btnExport"), "click", exportAll);
@@ -11132,25 +10594,6 @@ Rules: only save personal, durable facts about the user — never secrets, crede
         return;
       }
 
-      // "Graph": what the files on this message share
-      const fgLink = e.target.closest("[data-fg]");
-      if (fgLink) {
-        const fgChat = activeChat();
-        const fgMsg = fgChat && (fgChat.msgs || []).find((x) => x.id === fgLink.getAttribute("data-fg"));
-        if (fgMsg) openGraphForMessage(fgMsg).catch(() => toast("Graph view is unavailable."));
-        return;
-      }
-
-      // "View trace": open the frozen spans for this answer
-      const trLink = e.target.closest("[data-trace]");
-      if (trLink) {
-        const id = trLink.getAttribute("data-trace");
-        const trChat = activeChat();
-        const trMsg = trChat && (trChat.msgs || []).find((x) => x.id === id);
-        openTracePanel(trMsg ? trMsg.trace : null);
-        return;
-      }
-
       // the document card: download the .docx or open its full preview
       const docMsgAt = (ev) => {
         const card = ev.target.closest("[data-doc-card]");
@@ -11307,7 +10750,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
             attRowFailed(refs, "image preview unavailable");
             refs.nm.title = "Image preview unavailable";
           }).finally(() => {
-            /* settled ≠ has text: the graph uses this, not the text, to tell
+            /* settled ≠ has text: this flag, not the text, is what tells
                "still being read" apart from "read, produced nothing" */
             if (item.ready) item.ready.settled = true;
           });
@@ -11452,15 +10895,10 @@ Rules: only save personal, durable facts about the user — never secrets, crede
         renderAll,
         renderProjectBar,
         updateChatCtxChip,
-        openGraphView,
-        openTracePanel,
-        buildTracePanelHtml,
-        sanitizeSpans,
         paintMeta,
         metaRowHtml,
-        openGraphForMessage,
-        /* graph + trace are exposed so the suites can drive the real
-           renderers without fabricating a whole attachment flow */
+        /* `pending` is exposed so a suite can drive the real attachment
+           renderer without fabricating a whole upload flow */
         seedPending: (items) => {
           pending.length = 0;
           for (const it of items || []) pending.push(it);
@@ -11469,9 +10907,6 @@ Rules: only save personal, durable facts about the user — never secrets, crede
         /* a getter, not a captured value: `pending` is reassigned on every
            removal, so a plain reference would hand callers a stale array */
         get pending() { return pending; },
-        traceStart,
-        traceSpan,
-        traceFreeze,
         /* force a synchronous write-through save; used by the storage tests */
         save: () => save(true),
       },
