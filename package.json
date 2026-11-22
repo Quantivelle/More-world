@@ -6,7 +6,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "check": "node --check app.js && node --check server.js && node --check sw.js && node --check docx.js && node --check pdf.js && node --check webdecide.js && node --check websearch.js && node --check webstate.js && node --check tools/build-templates.js && node --check tools/generate_pdf_templates.js && node --check tools/verify-templates.js && node --check tools/verify-ppt-app.mjs && node --check test-pptx-pipeline.cjs && node --check js/extract-reader.js && node --check js/extract-pdf.js && node --check js/extract-office.js && node --check js/extract-text.js && node --check js/extract-text-worker.js && node --check js/extract-image.js && node --check js/extract-sniff.js && node --check js/extract-queue.js && node --check js/extract.js && node --check static-resolve.cjs && node --check test-extract.cjs && node --check test-projects.cjs && node --check test/mock-model.cjs && node test-doc-pipeline.cjs && node test-pptx-pipeline.cjs && node test-extract.cjs && node test-vendored-routes.cjs",
+    "check": "node --check app.js && node --check server.js && node --check sw.js && node --check docx.js && node --check pdf.js && node --check webdecide.js && node --check websearch.js && node --check webstate.js && node --check tools/build-templates.js && node --check tools/generate_pdf_templates.js && node --check tools/verify-templates.js && node --check tools/verify-ppt-app.mjs && node --check test-pptx-pipeline.cjs && node --check js/extract-reader.js && node --check js/extract-pdf.js && node --check js/extract-office.js && node --check js/extract-text.js && node --check js/extract-text-worker.js && node --check js/extract-image.js && node --check js/extract-sniff.js && node --check js/extract-queue.js && node --check js/extract.js && node --check static-resolve.cjs && node --check test-extract.cjs && node --check test-projects.cjs && node --check test-compress.cjs && node --check test-compress-e2e.cjs && node --check js/compress.js && node --check test/mock-model.cjs && node test-doc-pipeline.cjs && node test-pptx-pipeline.cjs && node test-extract.cjs && node test-compress.cjs && node test-vendored-routes.cjs",
     "build:templates": "node tools/build-templates.js",
     "verify:templates": "node tools/verify-templates.js",
     "generate:pdf-templates": "node tools/generate_pdf_templates.js",
@@ -14,6 +14,8 @@
     "test:pptx": "node test-pptx-pipeline.cjs",
     "test:extract": "node test-extract.cjs",
     "test:projects": "node test-projects.cjs",
+    "test:compress": "node test-compress.cjs",
+    "test:compress:e2e": "node test-compress-e2e.cjs",
     "test:all": "npm run check && npm run test:projects"
   },
   "engines": {

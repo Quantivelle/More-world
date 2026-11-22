@@ -1964,6 +1964,9 @@
       `<span>${m.role === "user" ? "You" : "OpenChat"}</span>` +
       `<span>·</span><span>${t.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>` +
       (m.steps && m.steps.length ? `<span>·</span><span>${m.steps.length} steps</span>` : "") +
+      (m.compressed && m.compressed.pct > 0
+        ? `<span>·</span><span class="cmp-note" title="Older turns were shortened for this request; nothing checkable was removed">Context compressed ~${m.compressed.pct}%</span>`
+        : "") +
       (m.error ? `<span>·</span><span style="color:var(--err)">failed</span>` : "");
     const acts = buildActionRow(m);
     const col = document.createElement("div");
@@ -2578,6 +2581,23 @@ Never explain. Output only the JSON.`;
     );
   }
 
+  /* ---------------------------------------------------------
+     context compression — a lazy bridge to js/compress.js
+     ---------------------------------------------------------
+     The module owns the compressor and the fact guard; this wrapper only
+     keeps one import promise and returns the pass-through shape when
+     the module is unavailable, so a missing file can never break a send.
+     The compressor is synchronous — it is pure string work, no engine. */
+  let ccModulePromise = null;
+  function ccModule() {
+    if (!ccModulePromise) ccModulePromise = import("./js/compress.js").catch(() => null);
+    return ccModulePromise;
+  }
+  async function ccCompress(messages, opts2 = {}) {
+    const mod = await ccModule();
+    if (!mod || typeof mod.ccCompress !== "function") return { messages, report: null, verbatim: {}, original: null };
+    return mod.ccCompress(messages, { ...opts2, settings: S.settings });
+  }
   async function stream(chat, opts = {}) {
     const models = S.models;
     const model = opts.model || S.settings.model || (models[0] && models[0].id);
@@ -2676,6 +2696,42 @@ Never explain. Output only the JSON.`;
     // a transient trigger (the assistant answering on its own) — it is not
     // stored in the chat, the user never typed it
     if (opts.trigger) messages.push({ role: "user", content: opts.trigger });
+
+    /* Offer the history to the compression layer. It only accepts a message
+       when no checkable fact (money, ids, dates, emails, headings, acronyms)
+       would be lost, so the wire format stays fact-identical; the system
+       prompt and the last few turns never enter the engine at all. The
+       originals ride along in `compressedOriginals` for restoration. */
+    let wireMessages = messages;
+    const lastUserMsg = [...(opts.history || chat.msgs || [])].reverse().find((m) => m && m.role === "user");
+    try {
+      const packed = await ccCompress(messages);
+      if (packed && packed.report) {
+        wireMessages = packed.messages;
+        /* keep the originals for restoration: one entry per turn, newest
+           last, capped so a long chat cannot grow the stored state without
+           bound. Nothing reads this yet — it is the restore path's input. */
+        chat.compressedOriginals = (Array.isArray(chat.compressedOriginals) ? chat.compressedOriginals : []).slice(-9);
+        chat.compressedOriginals.push({
+          at: Date.now(),
+          ratio: packed.report.ratio,
+          pct: packed.report.pct,
+          /* the full original array: restoring is a copy, not a merge */
+          messages: packed.original,
+          verbatim: packed.verbatim,
+        });
+        /* the indicator is per turn and describes what just went out */
+        if (lastUserMsg) {
+          lastUserMsg.compressed = { pct: packed.report.pct, ratio: packed.report.ratio };
+          /* repaint just that bubble so the meta row picks the note up */
+          const live = $("#threadInner") && $("#threadInner").querySelector('[data-id="' + lastUserMsg.id + '"]');
+          if (live) {
+            const fresh = msgNode(lastUserMsg);
+            live.replaceWith(fresh);
+          }
+        }
+      }
+    } catch {}
 
     const assistant = {
       id: uid(), role: "assistant", content: "", created: Date.now(), model: model || "", steps: [], toolRequestText: requestText,
@@ -2819,8 +2875,8 @@ Never explain. Output only the JSON.`;
          written so far. Re-sending the earlier continuations as well would
          grow the request quadratically and a long task would die of its own
          context, so the base is kept fixed. */
-      const baseMsgs = messages;
-      let msgs = messages;
+      const baseMsgs = wireMessages;
+      let msgs = wireMessages;
       let continuationRound = 0;
       let lastTruncatedLength = -1;
       let stalledTruncations = 0;

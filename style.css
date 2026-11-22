@@ -1671,3 +1671,9 @@ input[type=range]{width:100%;height:22px;margin:0;accent-color:var(--brand);curs
   .pj-body.is-files{overflow-y:auto}
   .pj-body.is-files .pj-file-list{max-height:min(46dvh,320px)}
 }
+
+/* ---------- context compression: one quiet word in the message meta ----------
+   Deliberately not a badge. It sits with the timestamp, in the faint tone the
+   meta row already uses, and never draws the eye away from the answer. */
+.cmp-note{color:var(--faint);cursor:help;border-bottom:1px dotted var(--line-2)}
+.msg:hover .cmp-note{color:var(--muted)}
