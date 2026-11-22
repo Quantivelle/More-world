@@ -1,0 +1,153 @@
+# File Graph, Trace and Answer Rating
+
+Three small features that make the app explain itself. All three are
+first-party, MIT, dependency-free, and run entirely in the browser. Nothing in
+this document sends user content anywhere new.
+
+| Feature | Where it lives | What it costs |
+| --- | --- | --- |
+| **File graph** | `js/graph.js`, "Graph view" in the attachment popover | ~44 ms for 3 documents, built only when opened |
+| **Trace** | `js/trace.js`, "View trace" under an answer | a few dozen object pushes, < 1 ms |
+| **Rating** | `js/evaluate.js`, opt-in switch in Settings | **one extra model call per answer** — off by default |
+
+## A note on Map-Reduce
+
+This work was planned as an integration with an existing Map-Reduce retriever.
+**There is no retriever in this repository.** `js/retriever.js` has never
+existed, and no branch, commit or pull request in the project's history
+contains a Map-Reduce implementation.
+
+That matters for what the graph is *for*. The app does not retrieve a subset of
+documents per question: `projectContextBlock()` already sends every project
+file, up to `PROJ_CONTEXT_BUDGET` (60,000 chars) with `PROJ_FILE_TEXT_CAP`
+(16,000) per file. So the graph is not a budget or retrieval mechanism. It is
+an **explanation** aid — a way to see what the attached documents have in
+common before asking a summary question.
+
+## 1. File graph
+
+`fgBuild(files)` returns plain data:
+
+```js
+{
+  keywords: [{ word, weight, files }],  // every keyword and where it appears
+  nodes:    [{ id, name, size }],       // one per file with text
+  edges:    [{ a, b, weight }],         // shared-keyword count, strongest first
+  topics:   [{ word, files }],          // keywords found in 2+ files, ranked
+  insufficient: false
+}
+```
+
+Keywords are scored by where they appear — a heading counts 6, a `Label:`
+prefix 5, an ACRONYM 4, a repeated prose word 1. Words shorter than
+`FG_MIN_WORD` (4) are ignored, the list is capped at `FG_MAX_KEYWORDS` (18),
+and **a graph needs at least `FG_MIN_FILES` (2) documents**: with one file
+`insufficient` is `true` and the panel says so instead of drawing a meaningless
+picture.
+
+No canvas, no WebGL, no layout algorithm and no library. The panel is a
+ranked list of shared topics, each naming the files it ties together, plus the
+closest pair. It is built lazily — opening the popover costs nothing, and the
+work happens only when the button is pressed.
+
+### What the graph refuses to claim
+
+Two failure modes are worse than having no graph at all, and both are handled
+in `fgBuild()` and covered by tests:
+
+- **The same document attached twice.** It is counted once (`duplicates`
+  reports how many were dropped). Without that, the graph drew an edge from a
+  file to itself and called it a shared topic between two documents.
+- **Text with no word boundaries** — a language that does not space its words,
+  or an image-only scan. Those files are listed as `unreadable`, and the panel
+  names them instead of calling the documents "unrelated". A set where
+  *nothing* could be read says "nothing to compare" rather than pretending the
+  files disagree.
+
+It also cannot segment scripts without spaces (Chinese, Japanese, Thai), which
+is a real limitation of a dependency-free tokeniser, so it is reported rather
+than papered over.
+
+**Why not a visual node map?** A force-directed drawing needs a canvas or SVG
+layout pass, is unreadable at 40 files on a small screen, and cannot be
+verified by a test. A ranked list of topics answers the question the graph was
+for ("what do these documents share?") and is text, so it is testable.
+
+## 2. Trace
+
+A turn records what it actually did. Each span is
+`{ step, detail, status, ms }`, where `status` is `ok`, `skip` or `fail`:
+
+```
+Prepare   4 messages · 900 chars                            0 ms
+Compress  2 turn(s) shortened · 18% saved                   9 ms
+Send      to mock/free                                      0 ms
+Answer    1832 chars                                     1240 ms
+```
+
+Spans are appended where the work happens in `stream()`; the list is capped at
+`TRACE_MAX_SPANS` (60). When the answer finishes the trace is frozen onto the
+message (`assistant.trace`) as plain data — no timers, no functions — so it
+survives a reload with the rest of the chat. "View trace" under the answer
+opens the existing sheet with the list.
+
+Three properties are deliberate:
+
+1. **It is not telemetry.** Nothing is sent, logged or stored outside the
+   chat's own saved state, and nothing is reported to the model.
+2. **It is free.** The spans are array pushes on the send path; the panel is a
+   render. There is no timer, no polling and no instrumentation library.
+3. **It never blocks a send.** The trace helpers are synchronous shims that
+   fall back to an internal recorder if `js/trace.js` has not loaded yet, so a
+   slow or failed import degrades instead of breaking the turn.
+
+A step that did not run is recorded as `skip` rather than omitted. An empty
+trace is shown as "No trace recorded" rather than an empty box.
+
+## 3. Answer rating
+
+The grader asks for one line:
+
+```
+SCORE: <1-5> | WHY: <three words or fewer>
+```
+
+`evalParse()` accepts `SCORE: 4`, `score: 4 | why: ok` and a bare `4/5`. It
+**returns `null`** for anything else — a refusal, an empty reply, a 0 or a 6.
+A missing rating is always better than a confidently wrong one, and the tests
+cover the refusal path end to end.
+
+### Why it is opt-in
+
+An automatic grader is a **third model call per answer** (the app already makes
+a task-extraction call and sometimes a title call). On a free model that is a
+rate-limit regression; on a paid key it is a cost regression. So it is behind
+`S.settings.evaluate`, **default `false`**, surfaced as *Rate answers* in
+Settings.
+
+When enabled it runs *after* the answer is already on screen, so it never adds
+latency to the reply the user is reading. It uses `max_tokens: 24`,
+`temperature: 0.1` and a 20-second abort. Low scores are shown as a red `1/5`
+or `2/5` badge so a weak answer is visible at a glance; the app does not
+regenerate automatically.
+
+## Turning things off
+
+| Want | Do |
+| --- | --- |
+| No graphs | don't press "Graph view" — nothing runs until you do |
+| No ratings | leave *Rate answers* off (the default) |
+| No traces | nothing to disable: traces are local, free, and never leave the chat |
+
+## Tests
+
+```bash
+npm run test:graph        # 85 checks — the three modules in isolation
+npm run test:graph:e2e    # 42 checks — the real page, real server, real send
+```
+
+The e2e suite boots `test/mock-model.cjs` and the real `server.js`, attaches
+three documents, opens the graph, sends a summary question, and then verifies
+that the answer carries a trace, that **no** grading call happens while the
+setting is off, that exactly one happens when it is on, and that a grader which
+refuses to commit produces no badge at all.

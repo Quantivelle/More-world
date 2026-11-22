@@ -1,0 +1,292 @@
+#!/usr/bin/env node
+/* ============================================================
+   Graph, trace and evaluation — the tests
+   ============================================================
+   Run: npm run test:graph
+
+   Covers the three features a planner asked for on top of the existing
+   attachment pipeline:
+
+     graph  keyword co-occurrence across attached files, as plain data
+     trace  an in-memory log of what one answer actually did
+     eval   a 1-5 quality rating from one extra model call (opt-in)
+
+   The hard requirements the tests defend: graph and trace must stay under
+   50ms, nothing may touch the network or a canvas, and a missing rating is
+   always preferred to a wrong one.
+*/
+const path = require("path");
+const { pathToFileURL } = require("url");
+const fs = require("fs");
+
+const ROOT = __dirname;
+const url = (f) => pathToFileURL(path.join(ROOT, "js", f)).href;
+
+let pass = 0;
+let fail = 0;
+const out = [];
+function check(name, ok, extra = "") {
+  if (ok) pass += 1;
+  else fail += 1;
+  out.push((ok ? "ok   " : "FAIL ") + name + (ok || !extra ? "" : " — " + extra));
+}
+function section(title) {
+  out.push("\n— " + title + " " + "—".repeat(Math.max(0, 58 - title.length)));
+}
+
+/* ---- fixtures ------------------------------------------------------- */
+
+const FILES = [
+  {
+    name: "q3-report.pdf",
+    text: [
+      "Quarterly Business Review — Q3",
+      "Revenue: enterprise segment grew 34% to $12.4M across the northern region.",
+      "Enterprise churn fell to 2.1% after the onboarding programme shipped.",
+      "Segment outlook: enterprise renewal pipeline is $8.2M for Q4.",
+    ].join("\n"),
+  },
+  {
+    name: "cost-review.pdf",
+    text: [
+      "Cost Review — FY25",
+      "Enterprise infrastructure spend reached $3.1M, up 9% year over year.",
+      "Segment costs per enterprise account fell 4% after vendor consolidation.",
+      "Revenue per enterprise seat improved from $410 to $455.",
+    ].join("\n"),
+  },
+  {
+    name: "board-minutes.pdf",
+    text: [
+      "Board Minutes — October",
+      "Revenue is tracking ahead of plan; enterprise bookings exceed forecast.",
+      "The board asked for a segment-level view of enterprise margins in Q4.",
+      "Action: prepare enterprise pricing review before the January meeting.",
+    ].join("\n"),
+  },
+];
+
+const ONE_FILE = [{ name: "solo.pdf", text: "Revenue grew. Enterprise grew. Revenue again." }];
+
+(async () => {
+  const G = await import(url("graph.js"));
+  const T = await import(url("trace.js"));
+  const E = await import(url("evaluate.js"));
+
+  /* ============================================================
+     1. graph — shape, topics, and the ties between files
+     ============================================================ */
+  section("graph");
+
+  const g = G.fgBuild(FILES);
+  check("graph: returns an object", g && typeof g === "object");
+  check("graph: no throw on empty input", (() => { try { G.fgBuild([]); return true; } catch { return false; } })());
+  check("graph: empty input is reported as insufficient", G.fgBuild([]).insufficient === true);
+  check("graph: one file is insufficient (a graph needs two)", G.fgBuild(ONE_FILE).insufficient === true);
+  check("graph: three files produce a graph", g.insufficient === false);
+
+  check("graph: every topic names the files it ties", Array.isArray(g.topics) && g.topics.length > 0);
+  const ent = g.topics.find((t) => t.word === "enterprise");
+  check("graph: 'enterprise' is a shared topic", !!ent, "topics=" + g.topics.map((t) => t.word).join(","));
+  check("graph: 'enterprise' ties all three files", !!ent && ent.files.length === 3, ent ? ent.files.join("+") : "none");
+  const rev = g.topics.find((t) => t.word === "revenue");
+  check("graph: 'revenue' is also shared", !!rev && rev.files.length >= 2);
+  check("graph: topics are sorted by how much they tie", g.topics.every((t, i, a) => i === 0 || a[i - 1].files.length >= t.files.length));
+
+  check("graph: topics only list keywords seen in 2+ files", g.topics.every((t) => t.files.length >= 2));
+  check("graph: node list covers the files", Array.isArray(g.nodes) && g.nodes.length >= 2);
+  check("graph: edge weights are positive", Array.isArray(g.edges) && g.edges.every((e) => e.weight >= 1));
+  check("graph: edges name two real files", g.edges.every((e) => FILES.some((f) => f.name === e.a) && FILES.some((f) => f.name === e.b)));
+  check("graph: no self-edges", g.edges.every((e) => e.a !== e.b));
+
+  /* stopwords and noise must never become topics */
+  const noisy = G.fgKeywordsOf("The and for with that this from have will your about their there which would could should been they were");
+  check("graph: stopwords are filtered out", noisy.length === 0, noisy.join(","));
+  check("graph: short words are filtered out", !G.fgKeywordsOf("cat dog sun run").includes("cat"));
+
+  /* a document attached twice is one document — it must never produce an
+     edge from a file to itself, or a "shared topic" with itself */
+  const dupe = G.fgBuild([FILES[0], FILES[0]]);
+  check("graph: an exact duplicate is deduplicated", dupe.insufficient === true && dupe.duplicates === 1, JSON.stringify({ ins: dupe.insufficient, dup: dupe.duplicates }));
+  const sameName = G.fgBuild([
+    { name: "same.pdf", text: "revenue growth enterprise margin" },
+    { name: "same.pdf", text: "cost control headcount enterprise" },
+  ]);
+  check("graph: same-named but different files are both kept", sameName.nodes.length === 2 && !sameName.insufficient);
+  check("graph: no edge ever joins a file to itself", sameName.edges.every((e) => e.aId !== e.bId), JSON.stringify(sameName.edges));
+  check("graph: three files never self-pair", G.fgBuild(FILES).edges.every((e) => e.aId !== e.bId));
+
+  /* a script the tokeniser cannot segment must be reported, not treated as
+     evidence that the documents are unrelated */
+  const unread = G.fgBuild([
+    { name: "scan.pdf", text: "企业营收增长 企业营收" },
+    { name: "real.pdf", text: "revenue growth enterprise" },
+    { name: "two.pdf", text: "revenue growth enterprise" },
+  ]);
+  check("graph: an unreadable file is named", Array.isArray(unread.unreadable) && unread.unreadable.includes("scan.pdf"), JSON.stringify(unread.unreadable));
+  check("graph: readable files still produce topics", unread.topics.length > 0);
+  check("graph: a fully unreadable set is not called 'unrelated'", (() => {
+    const all = G.fgBuild([{ name: "a.pdf", text: "企业营收 企业营收" }, { name: "b.pdf", text: "企业营收 企业营收" }]);
+    return all.topics.length === 0 && all.unreadable.length === 2;
+  })());
+
+  /* a heading outranks a word repeated in prose */
+  const weighted = G.fgKeywordsOf("Quarterly Revenue Summary\n\nrevenue revenue revenue");
+  check("graph: a heading word outranks repeated prose", weightOf(weighted, "quarterly") >= weightOf(weighted, "revenue"), JSON.stringify(weighted));
+
+  function weightOf(list, w) {
+    const hit = (list || []).find((x) => (typeof x === "string" ? x === w : x.word === w));
+    return hit ? (typeof hit === "string" ? 1 : hit.weight) : 0;
+  }
+
+  /* ============================================================
+     2. graph — the performance requirement
+     ============================================================ */
+  section("graph perf (≤50ms)");
+
+  const big = Array.from({ length: 40 }, (_, i) => ({
+    name: "file-" + i + ".pdf",
+    text: FILES.map((f) => f.text).join("\n").repeat(6),
+  }));
+  const t0 = Date.now();
+  const gb = G.fgBuild(big);
+  const graphMs = Date.now() - t0;
+  check("graph perf: 40 large files build under 50ms", graphMs <= 50, graphMs + "ms");
+  check("graph perf: the big build still finds topics", gb.topics.length > 0);
+
+  /* ============================================================
+     3. trace — the step log
+     ============================================================ */
+  section("trace");
+
+  const tr = T.traceStart();
+  check("trace: starts empty", tr.spans.length === 0);
+  T.traceSpan(tr, "Prepare", "3 messages", "ok", 4);
+  T.traceSpan(tr, "Compress", "2 turns shortened", "ok", 12);
+  T.traceSpan(tr, "Send", "to the model", "ok", 0);
+  T.traceSpan(tr, "Answer", "1800 chars", "ok", 940);
+  check("trace: records every span", tr.spans.length === 4);
+  check("trace: spans carry step, detail, status, ms", tr.spans.every((s) => typeof s.step === "string" && typeof s.detail === "string" && ["ok", "skip", "fail"].includes(s.status) && Number.isFinite(s.ms)));
+  check("trace: an unknown status becomes ok", (() => { const t = T.traceStart(); T.traceSpan(t, "x", "", "banana", 1); return t.spans[0].status === "ok"; })());
+  check("trace: total adds the spans", T.traceTotal(tr) === 956, String(T.traceTotal(tr)));
+  check("trace: the summary reads as plain English", /4 steps · 956 ms/.test(T.traceSummary(tr)), T.traceSummary(tr));
+
+  /* the real send path may omit ms; the span then measures itself */
+  const timed = T.traceStart();
+  await new Promise((r) => setTimeout(r, 12));
+  T.traceSpan(timed, "Auto", "");
+  check("trace: omitted ms is measured, not zero", timed.spans[0].ms >= 8, timed.spans[0].ms + "ms");
+
+  /* traceDo times a real call */
+  const done = T.traceStart();
+  await T.traceDo(done, "Compress", "engine", async () => { await new Promise((r) => setTimeout(r, 8)); return 1; });
+  check("traceDo: records a completed span", done.spans.length === 1 && done.spans[0].status === "ok");
+  check("traceDo: measures the call", done.spans[0].ms >= 4, done.spans[0].ms + "ms");
+
+  const boom = T.traceStart();
+  let threw = false;
+  try { await T.traceDo(boom, "Fail", "x", async () => { throw new Error("nope"); }); } catch { threw = true; }
+  check("traceDo: rethrows so callers still behave", threw);
+  check("traceDo: records the failure", boom.spans.length === 1 && boom.spans[0].status === "fail");
+
+  /* the cap protects a runaway loop */
+  const flood = T.traceStart();
+  for (let i = 0; i < 200; i++) T.traceSpan(flood, "s" + i, "", "ok", 1);
+  check("trace: spans are capped", flood.spans.length === T.TRACE_MAX_SPANS, String(flood.spans.length));
+
+  /* freezing is what gets stored on the message, and it must be plain data */
+  const frozen = T.traceFreeze(tr);
+  check("trace: freeze keeps the steps", Array.isArray(frozen) && frozen.length === 4);
+  check("trace: freeze drops internal timers", frozen.every((s) => !("at" in s) && !("end" in s)));
+  check("trace: freeze of an empty trace is null", T.traceFreeze(T.traceStart()) === null);
+  check("trace: freeze never throws on junk", T.traceFreeze(null) === null && T.traceFreeze({}) === null);
+  check("trace: frozen data is JSON-safe", (() => { try { JSON.parse(JSON.stringify(frozen)); return true; } catch { return false; } })());
+
+  const tf0 = Date.now();
+  const spanTr = T.traceStart();
+  for (let i = 0; i < 60; i++) T.traceSpan(spanTr, "s", "d", "ok", 1);
+  const traceMs = Date.now() - tf0;
+  check("trace perf: 60 spans under 50ms", traceMs <= 50, traceMs + "ms");
+
+  /* ============================================================
+     4. evaluation — the rubric and the parser
+     ============================================================ */
+  section("evaluation");
+
+  const msgs = E.evalMessages({ question: "How did enterprise revenue move?", answer: "It grew 34% to $12.4M.", context: "Q3 review" });
+  check("eval: builds a two-message request", Array.isArray(msgs) && msgs.length === 2);
+  check("eval: the rubric is the system turn", msgs[0].role === "system" && /1 to 5/.test(msgs[0].content));
+  check("eval: the question reaches the grader", /How did enterprise revenue move\?/.test(msgs[1].content));
+  check("eval: the answer reaches the grader", /\$12\.4M/.test(msgs[1].content));
+  check("eval: context is optional", E.evalMessages({ question: "q", answer: "a" })[1].content.includes("QUESTION:"));
+
+  const longCtx = E.evalMessages({ question: "q", answer: "a", context: "x".repeat(50000) });
+  check("eval: context is capped", longCtx[1].content.length < 20000, String(longCtx[1].content.length));
+
+  check("eval: parses the canonical line", (() => { const r = E.evalParse("SCORE: 5 | WHY: fully answers"); return r && r.score === 5 && r.why === "fully answers"; })());
+  check("eval: parses a lowercase score", E.evalParse("score: 3 | why: partial").score === 3);
+  check("eval: parses a bare n/5", E.evalParse("4/5 good").score === 4);
+  check("eval: parses 1 and 5 as the bounds", E.evalParse("SCORE: 1 | WHY: wrong").score === 1 && E.evalParse("SCORE: 5 | WHY: complete").score === 5);
+  check("eval: refuses 0", E.evalParse("SCORE: 0 | WHY: bad") === null);
+  check("eval: refuses 6", E.evalParse("SCORE: 6 | WHY: great") === null);
+  check("eval: refuses a refusal", E.evalParse("I cannot grade this") === null);
+  check("eval: refuses empty output", E.evalParse("") === null && E.evalParse(null) === null);
+  check("eval: refuses prose with no score", E.evalParse("The answer looks fine to me overall.") === null);
+
+  /* why must stay short and clean, since it rides in a tooltip */
+  const why = E.evalParse("SCORE: 4 | WHY: " + "very long reason ".repeat(10));
+  check("eval: the reason is truncated", why && why.why.length <= 40, why ? String(why.why.length) : "null");
+  check("eval: trailing punctuation is stripped", E.evalParse("SCORE: 4 | WHY: mostly right.").why === "mostly right");
+
+  check("eval: labels 1..5", [1, 2, 3, 4, 5].every((n) => E.evalLabel(n) === n + "/5"));
+  check("eval: labels junk as empty", E.evalLabel(0) === "" && E.evalLabel(9) === "" && E.evalLabel("x") === "");
+
+  /* ============================================================
+     5. the constraints a reviewer cares about
+     ============================================================ */
+  section("constraints");
+
+  const src = (f) => fs.readFileSync(path.join(ROOT, "js", f), "utf8");
+  /* comments are allowed to name the things we refuse to use — only real
+     code counts, so strip block and line comments before scanning */
+  const codeOnly = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
+  for (const f of ["graph.js", "trace.js", "evaluate.js"]) {
+    const s = src(f);
+    const code = codeOnly(s);
+    check("constraint: " + f + " imports nothing", !/\bimport\s+[^(]/.test(code) && !/require\s*\(/.test(code));
+    check("constraint: " + f + " has no network call", !/\bfetch\s*\(|XMLHttpRequest|WebSocket/.test(code));
+    check("constraint: " + f + " uses no canvas or WebGL", !/getContext|WebGL|<canvas|OffscreenCanvas/i.test(code));
+    check("constraint: " + f + " ships the MIT header", /First-party, MIT/.test(s));
+  }
+  const evalSrc = src("evaluate.js");
+  check("constraint: evaluation documents why it is opt-in", /opt-in/.test(evalSrc));
+
+  const appSrc = fs.readFileSync(path.join(ROOT, "app.js"), "utf8");
+  check("wiring: evaluation is off unless the user turns it on", /evaluate:\s*false/.test(appSrc));
+  check("wiring: the rating call is guarded by the setting", /S\.settings\.evaluate/.test(appSrc));
+  check("wiring: the trace is frozen onto the message", /assistant\.trace\s*=\s*traceFreeze/.test(appSrc));
+  check("wiring: the graph opens from the attachment popover", /attGraph/.test(appSrc));
+  check("wiring: the trace panel renders the frozen spans", /function buildTracePanelHtml/.test(appSrc));
+
+  /* the trace shims are called from the synchronous send path, so they must
+     sit at app scope. A stray brace once nested them inside trModule() and
+     `node --check` still passed — this catches that class of bug. */
+  const bridgeBlock = appSrc.slice(appSrc.indexOf("let fgModulePromise"), appSrc.indexOf("let ccModulePromise"));
+  const depth = [...bridgeBlock].reduce((d, c) => d + (c === "{" ? 1 : c === "}" ? -1 : 0), 0);
+  check("wiring: the bridge block closes cleanly", depth === 0, "depth " + depth);
+  check(
+    "wiring: trace shims are declared at app scope",
+    /^  function traceStart\(\)/m.test(appSrc) && /^  function traceSpan\(/m.test(appSrc) && /^  function traceFreeze\(/m.test(appSrc)
+  );
+  check(
+    "wiring: trace shims are not nested inside a bridge",
+    !/function trModule\(\) \{[\s\S]{0,200}function traceSpan\(/.test(appSrc)
+  );
+
+  console.log(out.join("\n"));
+  console.log("\n" + pass + " passed, " + fail + " failed");
+  process.exit(fail ? 1 : 0);
+})().catch((e) => {
+  console.log("THROW: " + (e && e.stack));
+  process.exit(1);
+});
