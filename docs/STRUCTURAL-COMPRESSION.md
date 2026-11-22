@@ -84,6 +84,25 @@ message went out at 3 463 chars, the meta row read
 messages were byte-identical, and `INV-*` / date values were all still on the
 wire. Switching it off put the raw JSON back.
 
+## Where the level is shown
+
+Every answer's meta row states the outcome, because silence is
+indistinguishable from a broken switch:
+
+| row text | meaning |
+|---|---|
+| `Compressed 57%` | one or more earlier messages went out as a table; hover for how many |
+| `No compression needed` | the request had nothing repetitive to tabulate, so everything was sent verbatim |
+| `Compression off` | the switch in Settings is off |
+
+It is stored on the **assistant** message (`m.structural`), not the question,
+and the row is repainted when the turn settles — finished, stopped or failed —
+so it appears without a reload and survives one.
+
+This was a real bug: the first version recorded the saving on the *asking* user
+message and repainted it before the answer streamed, so the next render threw
+it away. Users could not see the level on any response.
+
 ## What it does not do
 
 - It does not read meaning. It cannot tell which records matter; it keeps all
