@@ -347,6 +347,7 @@
     web: true, // the web tool is linked to the background search system by default
     webAuto: false, // auto-accept website permissions (Settings)
     think: false,
+    structural: true,
     model: "",
     memory: "",
     collapsed: false, // the sidebar starts open on desktop
@@ -376,6 +377,7 @@
     st.web = boolean(st.web, defaults.web);
     st.webAuto = boolean(st.webAuto, defaults.webAuto);
     st.think = boolean(st.think, defaults.think);
+    st.structural = boolean(st.structural, defaults.structural);
     st.collapsed = boolean(st.collapsed, defaults.collapsed);
     st.sidebarHiddenV2 = boolean(st.sidebarHiddenV2, defaults.sidebarHiddenV2);
     st.model = typeof st.model === "string" ? st.model : "";
@@ -1971,6 +1973,11 @@
     parts.push(`${m.role === "user" ? "You" : "OpenChat"}`);
     parts.push(t.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
     if (m.steps && m.steps.length) parts.push(`${m.steps.length} steps`);
+    if (m.structural && m.structural.pct > 0) {
+      parts.push(
+        `<span class="st-note" title="Repeated fields and values were moved into a table header. Every value is still present — verified by decoding it again before sending.">Structural compression: ${m.structural.pct}% saved</span>`
+      );
+    }
     if (m.error) parts.push(`<span style="color:var(--err)">failed</span>`);
     return parts
       .map((p, i) => `<span class="mi">${i ? '<span class="msep" aria-hidden="true">·</span>' : ""}${p}</span>`)
@@ -2656,6 +2663,30 @@ Never explain. Output only the JSON.`;
     );
   }
 
+  /* ---------------------------------------------------------
+     structural compression — a lazy bridge to js/structure.js
+     ---------------------------------------------------------
+     The module owns the codec and its own verification; this wrapper only
+     keeps one import promise and returns the pass-through shape when the
+     module is unavailable, so a missing file can never break a send.
+     Compression is synchronous — pure string work, no engine, no wasm. */
+  let stModulePromise = null;
+  function stModule() {
+    if (!stModulePromise) stModulePromise = import("./js/structure.js").catch(() => null);
+    return stModulePromise;
+  }
+  async function stCompressStructural(messages) {
+    if (S.settings.structural === false) return { messages, changed: 0, pct: 0 };
+    const mod = await stModule();
+    if (!mod || typeof mod.stCompress !== "function") return { messages, changed: 0, pct: 0 };
+    try {
+      return mod.stCompress(messages, { recency: 4 });
+    } catch {
+      /* a codec failure must never cost the user their message */
+      return { messages, changed: 0, pct: 0 };
+    }
+  }
+
   async function stream(chat, opts = {}) {
     const models = S.models;
     const model = opts.model || S.settings.model || (models[0] && models[0].id);
@@ -2755,6 +2786,30 @@ Never explain. Output only the JSON.`;
     // stored in the chat, the user never typed it
     if (opts.trigger) messages.push({ role: "user", content: opts.trigger });
 
+    /* Offer the history to the structural codec. It only re-encodes a message
+       when the result VERIFIES by round-trip and is at least 6% shorter, so
+       the wire content is value-identical; the system prompt and the last four
+       messages never enter it. A message left alone keeps its exact object. */
+    let outMessages = messages;
+    try {
+      const packed = await stCompressStructural(messages);
+      if (packed && packed.changed > 0) {
+        outMessages = packed.messages;
+        /* the note belongs to the turn that went out, so it is stored on the
+           asking message and survives a reload with the rest of the chat */
+        const asked = [...(opts.history || chat.msgs || [])].reverse().find((m) => m && m.role === "user");
+        if (asked) {
+          asked.structural = { pct: packed.pct, changed: packed.changed };
+          const live = $("#threadInner") && $("#threadInner").querySelector('[data-id="' + asked.id + '"]');
+          if (live) {
+            const fresh = msgNode(asked);
+            live.replaceWith(fresh);
+          }
+        }
+      }
+    } catch {
+      outMessages = messages;
+    }
 
     const assistant = {
       id: uid(), role: "assistant", content: "", created: Date.now(), model: model || "", steps: [], toolRequestText: requestText,
@@ -2898,8 +2953,8 @@ Never explain. Output only the JSON.`;
          written so far. Re-sending the earlier continuations as well would
          grow the request quadratically and a long task would die of its own
          context, so the base is kept fixed. */
-      const baseMsgs = messages;
-      let msgs = messages;
+      const baseMsgs = outMessages;
+      let msgs = outMessages;
       let continuationRound = 0;
       let lastTruncatedLength = -1;
       let stalledTruncations = 0;
@@ -4677,6 +4732,10 @@ Never explain. Output only the JSON.`;
          <div class="lbl"><b>Extended thinking</b><small>Reason before answering</small></div>
          <div class="switch" role="switch" id="swThink" aria-checked="${st.think}"></div>
        </div>
+       <div class="rowset">
+         <div class="lbl"><b>Structural compression</b><small>Send repeated fields as a table. Every value is kept and verified</small></div>
+         <div class="switch" role="switch" id="swStructural" aria-checked="${st.structural !== false}"></div>
+       </div>
         <div class="rowset">
           <div class="lbl"><b>Model</b><small>${S.settings.model ? esc(S.settings.model) : "Automatic (first free model)"}</small></div>
           <button class="btn ghost" id="btnSheetModel">Change</button>
@@ -4756,6 +4815,7 @@ Never explain. Output only the JSON.`;
         bindSwitch("#swWeb", "web");
         bindSwitch("#swWebAuto", "webAuto");
         bindSwitch("#swThink", "think");
+        bindSwitch("#swStructural", "structural");
         on($("#btnSheetModel"), "click", () => sheetModels());
         on($("#btnAbout"), "click", () => sheetAbout());
         on($("#btnExport"), "click", exportAll);

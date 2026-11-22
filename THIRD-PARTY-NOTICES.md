@@ -70,3 +70,14 @@ covered by the PDFium notices.
 - LiteRT.js: Apache-2.0, Copyright 2024-2026 Google
 - PP-OCRv6-Small-LiteRT: Apache-2.0, converted from PaddlePaddle PP-OCRv6 Small
   (Apache-2.0) — see `tools/litert-ocr/NOTICE`
+
+## Evaluated and not included
+
+`@llmtrim/js` (MPL-2.0) was evaluated for structural compression and not
+adopted, so no copy of it is vendored here. Measured on 0.13.4: 3.21 MB of
+WebAssembly (1.11 MB gzipped), no reduction on JSON carried in a `user` message
+(the only shape this app sends), a default preset that truncated an invoice
+document to 1 of 40 lines, and a `toolout` stage that rewrote source code into
+placeholder form. Its effective path is agent tool-calls, which this app does
+not use. The useful part — tabulating records — is implemented first-party in
+`js/structure.js`; see `docs/STRUCTURAL-COMPRESSION.md`.
