@@ -8,7 +8,7 @@
    network-first, and are cached at runtime subject to a size cap. OCR model
    files are fetched on first OCR use from the CDN, which is never cached by
    this worker. */
-const CACHE = "openchat-v52";
+const CACHE = "openchat-v53";
 const ASSETS = [
   "./",
   "./index.html",
@@ -30,6 +30,16 @@ const ASSETS = [
   "./js/extract-text-worker.js",
   "./js/extract-image.js",
   "./js/extract.js",
+  /* the compression layer and its vendored engine: small (about 90 KB) and
+     needed on the very first send, so they belong in the shell cache */
+  "./js/compress.js",
+  "./vendor/context-compression-engine/index.js",
+  "./vendor/context-compression-engine/compress.js",
+  "./vendor/context-compression-engine/classify.js",
+  "./vendor/context-compression-engine/dedup.js",
+  "./vendor/context-compression-engine/expand.js",
+  "./vendor/context-compression-engine/summarizer.js",
+  "./vendor/context-compression-engine/types.js",
   "./templates/catalog.json",
   "./templates/pdf_catalog.json",
 ];

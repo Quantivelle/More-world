@@ -7,6 +7,7 @@ Per-directory licenses and notices ship alongside each tool.
 
 | Library | Version | License | Source |
 | --- | --- | --- | --- |
+| context-compression-engine | 1.0.0 | **AGPL-3.0-only** ⚠ | https://github.com/SimplyLiz/ContextCompressionEngine |
 | clawpdf | 0.3.2 | MIT | https://github.com/openclaw/clawpdf |
 | PDFium (vendored by clawpdf) | 7902 | BSD-3-Clause (PDFium Authors) + Apache-2.0 (included components) | https://github.com/paulocoutinhox/pdfium-lib/releases/tag/7902 — canonical license: https://pdfium.googlesource.com/pdfium/+/refs/heads/main/LICENSE |
 | officeParser | 8.9.0 | MIT | https://github.com/harshankur/officeParser |
@@ -70,3 +71,15 @@ covered by the PDFium notices.
 - LiteRT.js: Apache-2.0, Copyright 2024-2026 Google
 - PP-OCRv6-Small-LiteRT: Apache-2.0, converted from PaddlePaddle PP-OCRv6 Small
   (Apache-2.0) — see `tools/litert-ocr/NOTICE`
+
+## context-compression-engine — AGPL-3.0-only ⚠
+
+`vendor/context-compression-engine/` vendors **context-compression-engine 1.0.0**
+(AGPL-3.0-only) verbatim from the published package `dist/`, with its `LICENSE`
+alongside. It is loaded at runtime by `js/compress.js`.
+
+**This licence does not match this project's MIT licence.** Shipping AGPL code
+inside an MIT project is a conflict that must be resolved before public release
+— relicense the project, get a different licence from the author, or replace the
+engine. Recorded in `docs/CONTEXT-COMPRESSION.md` as well so the decision is not
+lost. The vendored copy is otherwise unmodified.
