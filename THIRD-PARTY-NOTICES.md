@@ -70,11 +70,3 @@ covered by the PDFium notices.
 - LiteRT.js: Apache-2.0, Copyright 2024-2026 Google
 - PP-OCRv6-Small-LiteRT: Apache-2.0, converted from PaddlePaddle PP-OCRv6 Small
   (Apache-2.0) — see `tools/litert-ocr/NOTICE`
-
-## No third-party compression component
-
-An earlier draft vendored `context-compression-engine` (AGPL-3.0-only) for
-context compression. It was removed because that licence cannot be combined with
-this project's MIT licence. The compressor is now first-party code in
-`js/compress.js` — no dependencies, no vendored engine. See
-`docs/CONTEXT-COMPRESSION.md`.
