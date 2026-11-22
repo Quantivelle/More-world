@@ -56,7 +56,9 @@ try {
 const STARTED_AT = new Date().toISOString();
 const PORT = Number(process.env.PORT || 5173);
 const HOST = process.env.HOST || "127.0.0.1";
-const OR = "https://openrouter.ai/api/v1";
+/* OR_BASE lets a test (or a private gateway) point the proxy at another
+   OpenAI-compatible endpoint without touching the shipped default. */
+const OR = process.env.OR_BASE || "https://openrouter.ai/api/v1";
 const MIME = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
