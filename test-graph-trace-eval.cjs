@@ -379,8 +379,47 @@ const ONE_FILE = [{ name: "solo.pdf", text: "Revenue grew. Enterprise grew. Reve
   check("trace: valid spans survive untouched",
     JSON.stringify(sanitize([{ step: "Send", detail: "to the model", status: "ok", ms: 12 }])) ===
       JSON.stringify([{ step: "Send", detail: "to the model", status: "ok", ms: 12 }]));
+  check("trace: an absurd number of spans is capped", sanitize(Array.from({ length: 5000 }, (_, i) => ({ step: "s" + i }))).length === 60);
   check("trace: no rendered value can be 'undefined'",
     !sanitize([{ ms: 1 }, { step: {} }]).some((x) => /undefined|\[object Object\]/.test(x.step + x.detail)));
+
+  /* ============================================================
+     5c. a rating is either honest or absent
+     ============================================================
+     The stars and the number beside them must never disagree, and a score
+     that is not on the 1-5 scale must draw nothing at all. They used to:
+     99 drew five lit stars with no label, "4.4" claimed "4.4/5". */
+  section("ratings");
+
+  const lifted = (name) => {
+    const start = appSrc.indexOf("  function " + name + "(");
+    if (start < 0) return null;
+    let i = appSrc.indexOf("{", start), depth = 0, end = -1;
+    for (; i < appSrc.length; i++) {
+      if (appSrc[i] === "{") depth++;
+      else if (appSrc[i] === "}") { depth--; if (depth === 0) { end = i + 1; break; } }
+    }
+    return appSrc.slice(start, end);
+  };
+  const ratingNs = new Function(
+    lifted("ratingScore") + "\n" + lifted("stars") + "\n" + lifted("evalLabel") +
+      "\n return { ratingScore, stars, evalLabel };"
+  )();
+  const lit = (s) => (ratingNs.stars(s).match(/class="on"/g) || []).length;
+
+  for (const n of [1, 2, 3, 4, 5]) {
+    check("rating " + n + ": stars match the label", lit(n) === n && ratingNs.evalLabel(n) === n + "/5");
+  }
+  check("rating: a string score is read", lit("4") === 4 && ratingNs.evalLabel("4") === "4/5");
+  check("rating: 4.4 rounds to four stars and says 4/5", lit("4.4") === 4 && ratingNs.evalLabel("4.4") === "4/5");
+  check("rating: 4.6 rounds to five stars and says 5/5", lit("4.6") === 5 && ratingNs.evalLabel("4.6") === "5/5");
+  for (const bad of [0, -3, 99, "abc", null, undefined, NaN, Infinity, -Infinity]) {
+    check("rating: " + String(bad) + " is not drawn",
+      ratingNs.ratingScore(bad) === null && lit(bad) === 0 && ratingNs.evalLabel(bad) === "",
+      String(bad));
+  }
+  check("rating: stars never exceed five", [9, 99, 1e9].every((v) => lit(v) <= 5));
+  check("rating: the label is never a decimal", !/[.]/.test([1, "4.4", "4.6", 5].map((v) => ratingNs.evalLabel(v)).join("")));
 
   /* ============================================================
      6. the meta row structure, from the real renderer
@@ -406,9 +445,7 @@ const ONE_FILE = [{ name: "solo.pdf", text: "Revenue grew. Enterprise grew. Reve
   })();
   const evalHelpers = `
     const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-    const stars = (n) => Array.from({ length: 5 }, (_, i) => '<i class="' + (i < n ? "on" : "off") + '">*</i>').join("");
-    const evalLabel = (n) => n + "/5";
-  `;
+  ` + lifted("ratingScore") + "\n" + lifted("stars") + "\n" + lifted("evalLabel");
   const build = new Function(evalHelpers + metaHtml + "\n return metaRowHtml;")();
   const strip = (h) => h.replace(/<[^>]+>/g, "|").replace(/\|+/g, "|");
   const shapes = {

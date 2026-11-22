@@ -206,6 +206,34 @@ can come back old, truncated or hand-edited. Nothing renders them raw:
 - A message with no readable file text opens a sheet that says so, rather than
   an empty panel or only a toast that can be missed.
 
+## What a full disk costs
+
+Trace and file text are stored inside the chat, so a few long attachments can
+fill the browser's storage on their own. Saving used to stop shrinking at one
+chat, which meant a *single* oversized conversation saved **nothing** — the
+settings, the projects and every rating went with it.
+
+The save now gives things back in order of how little they are missed:
+
+1. the oldest chats,
+2. old turns inside the newest chat,
+3. the extracted text of attachments (only ever used to redraw a graph on an
+   already-answered message),
+4. finally, older message bodies.
+
+Turns, traces, ratings, settings and projects are kept ahead of attachment
+text. A test fills storage with a 6 MB chat and asserts the conversation, its
+ratings, its traces and the settings all survive, that the attachment text is
+what got dropped, and that the payload fits the budget.
+
+## A rating is either honest or absent
+
+`ratingScore()` normalises a stored score once, in one place, so the stars and
+the number beside them can never disagree. Before this they could: `99` drew a
+full row of lit stars with no label at all, and `"4.4"` claimed "4.4/5" on a
+1-5 scale. Anything not on the scale (0, 99, null, `"abc"`, `Infinity`) now
+draws nothing rather than a misleading badge.
+
 ## Turning things off
 
 | Want | Do |
@@ -217,8 +245,8 @@ can come back old, truncated or hand-edited. Nothing renders them raw:
 ## Tests
 
 ```bash
-npm run test:graph        # 133 checks — the three modules in isolation
-npm run test:graph:e2e    # 93 checks — the real page, real server, real send
+npm run test:graph        # 153 checks — the three modules in isolation
+npm run test:graph:e2e    # 102 checks — the real page, real server, real send
 ```
 
 The e2e suite boots `test/mock-model.cjs` and the real `server.js`, then:
