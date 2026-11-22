@@ -107,6 +107,10 @@
   function refreshEnvelope() {
     const el = envelopeEl();
     if (!el) return;
+    /* binding lives here as well as in attachFile(): the envelope can become
+       visible through a restored draft or a seeded list, and a button with no
+       handler looks enabled but does nothing */
+    ensureEnvelope();
     const n = pending.length;
     el.hidden = n === 0;
     if (!n) { closeAttPopover(); return; }
@@ -129,6 +133,134 @@
     const pill = $("#envelopeBtn");
     if (pill) pill.setAttribute("aria-expanded", "true");
   }
+  /* ---------------------------------------------------------
+     graph view — how the pending attachments relate
+     ---------------------------------------------------------
+     Pure keyword co-occurrence, built when the sheet opens so the cost is
+     never on the send path. The rendering is CSS only: no canvas, no WebGL,
+     no library. Each topic is one row naming the files it connects. */
+  async function openGraphView() {
+    /* extraction is asynchronous: reading a PDF takes a moment after the file
+       is picked. Build against what is actually ready and say how many are
+       still being read, instead of claiming there is nothing to compare. */
+    /* item.text is only filled in when extraction resolves, so "has a ready
+       promise but no text yet" is exactly "still being read". Images never
+       produce text, so they are not counted as pending readers. */
+    const stillReading = pending.filter(
+      (item) => item && item.kind !== "image" && item.ready && typeof item.ready.then === "function" &&
+        (item.text == null || !String(item.text).trim())
+    );
+    const files = pending
+      .filter((item) => item && typeof item.text === "string" && item.text.trim())
+      .map((item) => ({ name: item.name || "file", text: item.text }));
+    if (!files.length && stillReading.length) {
+      return openSheet(
+        "File graph",
+        '<div class="fg-empty"><b>Still reading the files</b><span>' + stillReading.length +
+          " attachment" + (stillReading.length === 1 ? " is" : "s are") +
+          " still being extracted. Open the graph again in a moment.</span></div>"
+      );
+    }
+    const mod = await fgModule();
+    if (!mod || typeof mod.fgBuild !== "function") return toast("Graph view is unavailable.");
+    const graph = mod.fgBuild(files);
+
+    if (graph.insufficient) {
+      const dups = Number(graph.duplicates) || 0;
+      return openSheet(
+        "File graph",
+        '<div class="fg-empty"><b>Not enough files yet</b>' +
+          "<span>Attach at least two documents with text and the graph will show what they have in common.</span>" +
+          (dups
+            ? "<span>" + dups + " duplicate attachment" + (dups === 1 ? " was" : "s were") +
+              " ignored — the same document only counts once.</span>"
+            : "") +
+          "</div>"
+      );
+    }
+
+    /* honesty first: say which documents this tokeniser could not read,
+       rather than implying they are simply unrelated */
+    const unread = Array.isArray(graph.unreadable) ? graph.unreadable : [];
+    const dupNote = graph.duplicates
+      ? '<p class="fg-hint">' + graph.duplicates + " duplicate attachment" + (graph.duplicates === 1 ? " was" : "s were") +
+        " ignored — the same document counts once.</p>"
+      : "";
+    const unreadNote = unread.length
+      ? '<p class="fg-hint">Not read by the graph: <b>' + unread.map(esc).join(", ") +
+        "</b>. Their text has no word boundaries this graph can split on (for example a language without spaces, or an image-only scan).</p>"
+      : "";
+
+    const topics = graph.topics.slice(0, 14);
+    const chip = (name) => '<span class="fg-file">' + esc(name) + "</span>";
+    const rows = topics.length
+      ? topics
+          .map(
+            (t) =>
+              '<div class="fg-topic">' +
+              '<div class="fg-topic-head"><span class="fg-word">' + esc(t.word) + "</span>" +
+              '<span class="fg-count">' + t.files.length + " files</span></div>" +
+              '<div class="fg-files">' + t.files.map(chip).join("") + "</div>" +
+              "</div>"
+          )
+          .join("")
+      : unread.length
+        ? '<div class="fg-empty"><b>Nothing to compare yet</b><span>No keywords could be read from these files, so there is nothing to match.</span></div>'
+        : '<div class="fg-empty"><b>No shared topics found</b><span>The files read as unrelated — nothing in common surfaced.</span></div>';
+
+    /* the strongest pair, if any */
+    const top = graph.edges[0];
+    const lead = top
+      ? '<p class="fg-lead">Closest pair: <b>' + esc(top.a) + "</b> and <b>" + esc(top.b) + "</b> share " +
+        top.weight + " topic" + (top.weight === 1 ? "" : "s") + ".</p>"
+      : "";
+
+    openSheet(
+      "File graph",
+      lead +
+        dupNote +
+        unreadNote +
+        '<p class="fg-hint">Topics found in more than one file. Built on this device from the extracted text — nothing was uploaded.</p>' +
+        '<div class="fg-topics">' + rows + "</div>" +
+        '<p class="fg-note">' + graph.nodes.length + " files · " + graph.topics.length + " shared topic" +
+        (graph.topics.length === 1 ? "" : "s") + "</p>"
+    );
+  }
+
+  /* ---------------------------------------------------------
+     trace panel — what the app did for this answer
+     ---------------------------------------------------------
+     A frozen span list is stored on the assistant message, so the panel is
+     a pure render: no work on the send path beyond the appends themselves. */
+  function buildTracePanelHtml(spans) {
+    const list = Array.isArray(spans) ? spans : [];
+    if (!list.length) {
+      return '<div class="tr-empty"><b>No trace recorded</b><span>This answer did not take any traceable steps.</span></div>';
+    }
+    const total = list.reduce((n, s) => n + (Number(s.ms) || 0), 0);
+    return (
+      '<div class="tr-list">' +
+      list
+        .map(
+          (s) =>
+            '<div class="tr-row">' +
+            '<span class="tr-dot ' + (s.status === "fail" ? "is-fail" : s.status === "skip" ? "is-skip" : "is-ok") + '" aria-hidden="true"></span>' +
+            '<span class="tr-main"><span class="tr-step">' + esc(s.step) + "</span>" +
+            (s.detail ? '<span class="tr-detail">' + esc(s.detail) + "</span>" : "") + "</span>" +
+            '<span class="tr-ms">' + (Number(s.ms) || 0) + " ms</span>" +
+            "</div>"
+        )
+        .join("") +
+      "</div>" +
+      '<p class="tr-note">' + list.length + " step" + (list.length === 1 ? "" : "s") + " · " + total +
+      " ms total. Everything here ran on this device or through your own key.</p>"
+    );
+  }
+
+  function openTracePanel(spans) {
+    openSheet("What happened", buildTracePanelHtml(spans));
+  }
+
   function closeAttPopover() {
     const el = envelopeEl();
     if (!el) return;
@@ -150,6 +282,15 @@
     if (!btn || btn.dataset.bound) return;
     btn.dataset.bound = "1";
     on(btn, "click", toggleAttPopover);
+    /* the graph lives in the popover, so opening it never costs a render */
+    const graphBtn = $("#attGraph");
+    if (graphBtn && !graphBtn.dataset.bound) {
+      graphBtn.dataset.bound = "1";
+      on(graphBtn, "click", () => {
+        closeAttPopover();
+        openGraphView().catch(() => toast("Graph view is unavailable."));
+      });
+    }
     on(document, "click", (e) => {
       const el = envelopeEl();
       if (!el || !el.classList.contains("open")) return;
@@ -315,6 +456,7 @@
     web: true, // the web tool is linked to the background search system by default
     webAuto: false, // auto-accept website permissions (Settings)
     think: false,
+    evaluate: false,
     model: "",
     memory: "",
     collapsed: false, // the sidebar starts open on desktop
@@ -344,6 +486,7 @@
     st.web = boolean(st.web, defaults.web);
     st.webAuto = boolean(st.webAuto, defaults.webAuto);
     st.think = boolean(st.think, defaults.think);
+    st.evaluate = boolean(st.evaluate, defaults.evaluate);
     st.collapsed = boolean(st.collapsed, defaults.collapsed);
     st.sidebarHiddenV2 = boolean(st.sidebarHiddenV2, defaults.sidebarHiddenV2);
     st.model = typeof st.model === "string" ? st.model : "";
@@ -1907,6 +2050,21 @@
     node.replaceWith(fresh);
   }
 
+  /* five glyphs, filled up to the score — no icon font, no images */
+  function stars(score) {
+    const n = Math.max(0, Math.min(5, Math.round(Number(score) || 0)));
+    let out = "";
+    for (let i = 0; i < 5; i++) out += '<i class="' + (i < n ? "on" : "off") + '">★</i>';
+    return out;
+  }
+
+  /* the rating label, kept local so msgNode never awaits a module */
+  function evalLabel(score) {
+    const n = Number(score);
+    if (!(n >= 1 && n <= 5)) return "";
+    return n + "/5";
+  }
+
   function msgNode(m, opts = {}) {
     const wrap = document.createElement("div");
     wrap.className = "msg " + m.role;
@@ -1966,6 +2124,12 @@
       (m.steps && m.steps.length ? `<span>·</span><span>${m.steps.length} steps</span>` : "") +
       (m.compressed && m.compressed.pct > 0
         ? `<span>·</span><span class="cmp-note" title="Older turns were shortened for this request; nothing checkable was removed">Context compressed ~${m.compressed.pct}%</span>`
+        : "") +
+      (m.trace && m.trace.length
+        ? `<span>·</span><button type="button" class="trace-link" data-trace="${esc(m.id)}" title="What the app did for this answer">View trace</button>`
+        : "") +
+      (m.rating && m.rating.score
+        ? `<span>·</span><span class="tr-rating s${esc(String(m.rating.score))}" title="Rated ${esc(String(m.rating.score))} of 5${m.rating.why ? " — " + esc(m.rating.why) : ""}">${stars(m.rating.score)}<b>${esc(evalLabel(m.rating.score))}</b></span>`
         : "") +
       (m.error ? `<span>·</span><span style="color:var(--err)">failed</span>` : "");
     const acts = buildActionRow(m);
@@ -2136,6 +2300,73 @@ Output exactly one line.`;
       return title;
     } catch {
       return "";
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /* ---------------------------------------------------------
+     answer rating — opt-in, one extra call
+     ---------------------------------------------------------
+     Off by default: this is a second round trip per answer, and nobody
+     should pay that in latency or tokens without asking for it. It runs
+     after the reply is already on screen, so it never delays the answer. */
+  async function rateAnswer(chat, chatIdAtCall, assistantId, question, answer) {
+    if (!S.settings.evaluate) return null;
+    const model = S.settings.model || (S.models[0] && S.models[0].id) || "";
+    if (!model || !String(answer || "").trim()) return null;
+    let ev = null;
+    try {
+      ev = await evModule();
+    } catch {
+      return null;
+    }
+    if (!ev || !ev.evalMessages || !ev.evalParse) return null;
+    /* the module returns the message array directly */
+    const payload = ev.evalMessages({
+      question: String(question || ""),
+      answer: String(answer || ""),
+      context: "",
+    });
+    if (!Array.isArray(payload) || !payload.length) return null;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => {
+      try {
+        ctrl.abort();
+      } catch {}
+    }, 20000);
+    try {
+      const res = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model, messages: payload, temperature: 0.1, max_tokens: 24, web: false, chatId: chat.id || "" }),
+        signal: ctrl.signal,
+      });
+      if (!res.ok) return null;
+      const body = await res.text();
+      let raw = "";
+      for (const line of body.split("\n")) {
+        if (!line.startsWith("data:")) continue;
+        const part = line.slice(5).trim();
+        if (!part || part === "[DONE]") continue;
+        try {
+          const j = JSON.parse(part);
+          const delta = j.choices && j.choices[0] && j.choices[0].delta;
+          if (delta && delta.content) raw += delta.content;
+        } catch {}
+      }
+      const rating = ev.evalParse(raw);
+      if (!rating) return null;
+      // the chat may have been closed or switched while the call ran
+      const live = S.chats.find((c) => c.id === chatIdAtCall);
+      const msg = live && (live.msgs || []).find((m) => m.id === assistantId);
+      if (!msg) return null;
+      msg.rating = { score: rating.score, why: rating.why || "" };
+      save();
+      if (activeChat() && activeChat().id === live.id) renderThread();
+      return msg.rating;
+    } catch {
+      return null;
     } finally {
       clearTimeout(timer);
     }
@@ -2588,6 +2819,56 @@ Never explain. Output only the JSON.`;
      keeps one import promise and returns the pass-through shape when
      the module is unavailable, so a missing file can never break a send.
      The compressor is synchronous — it is pure string work, no engine. */
+  /* ---------------------------------------------------------
+     graph / trace / evaluation — lazy bridges to their modules
+     ---------------------------------------------------------
+     Each keeps one import promise and degrades to a no-op when the module
+     is missing, so none of them can ever break a send. */
+  let fgModulePromise = null;
+  function fgModule() {
+    if (!fgModulePromise) fgModulePromise = import("./js/graph.js").catch(() => null);
+    return fgModulePromise;
+  }
+  let trModulePromise = null;
+  function trModule() {
+    if (!trModulePromise) trModulePromise = import("./js/trace.js").catch(() => null);
+    return trModulePromise;
+  }
+  /* The trace is written from the synchronous send path, so the module is
+     preloaded at boot and reached through sync shims. If the import has not
+     landed yet (or fails) the shim records a compatible span itself, so a
+     trace is never silently dropped. */
+  let trApi = null;
+  function traceStart() {
+    if (trApi && trApi.traceStart) return trApi.traceStart();
+    return { spans: [], t0: Date.now(), _local: true };
+  }
+  function traceSpan(trace, step, detail, status, ms) {
+    if (trApi && trApi.traceSpan) return trApi.traceSpan(trace, step, detail, status, ms);
+    if (!trace || !Array.isArray(trace.spans) || trace.spans.length >= 60) return;
+    const now = Date.now();
+    const last = trace.spans.length ? trace.spans[trace.spans.length - 1].end : trace.t0;
+    trace.spans.push({
+      step: String(step || "step").slice(0, 40),
+      detail: String(detail || "").slice(0, 160),
+      status: status === "fail" || status === "skip" ? status : "ok",
+      ms: Number.isFinite(ms) ? Math.max(0, Math.round(ms)) : Math.max(0, now - last),
+      at: now,
+      end: now,
+    });
+  }
+  function traceFreeze(trace) {
+    if (trApi && trApi.traceFreeze) return trApi.traceFreeze(trace);
+    if (!trace || !Array.isArray(trace.spans)) return null;
+    return trace.spans.map((sp) => ({ step: sp.step, detail: sp.detail, status: sp.status, ms: sp.ms }));
+  }
+  trModule().then((m) => { if (m) trApi = m; });
+  let evModulePromise = null;
+  function evModule() {
+    if (!evModulePromise) evModulePromise = import("./js/evaluate.js").catch(() => null);
+    return evModulePromise;
+  }
+
   let ccModulePromise = null;
   function ccModule() {
     if (!ccModulePromise) ccModulePromise = import("./js/compress.js").catch(() => null);
@@ -2702,12 +2983,17 @@ Never explain. Output only the JSON.`;
        would be lost, so the wire format stays fact-identical; the system
        prompt and the last few turns never enter the engine at all. The
        originals ride along in `compressedOriginals` for restoration. */
+    /* a trace for this turn: real spans, appended where the work happens */
+    const turnTrace = traceStart();
+    traceSpan(turnTrace, "Prepare", messages.length + " messages · " + messages.reduce((n, m) => n + String(m.content || "").length, 0) + " chars", "ok", 0);
+
     let wireMessages = messages;
     const lastUserMsg = [...(opts.history || chat.msgs || [])].reverse().find((m) => m && m.role === "user");
     try {
       const packed = await ccCompress(messages);
       if (packed && packed.report) {
         wireMessages = packed.messages;
+        traceSpan(turnTrace, "Compress", packed.report.changed + " turn(s) shortened · " + packed.report.pct + "% saved", "ok");
         /* keep the originals for restoration: one entry per turn, newest
            last, capped so a long chat cannot grow the stored state without
            bound. Nothing reads this yet — it is the restore path's input. */
@@ -2730,8 +3016,13 @@ Never explain. Output only the JSON.`;
             live.replaceWith(fresh);
           }
         }
+      } else {
+        traceSpan(turnTrace, "Compress", "nothing needed shortening", "skip", 0);
       }
-    } catch {}
+    } catch {
+      traceSpan(turnTrace, "Compress", "skipped", "skip", 0);
+    }
+    traceSpan(turnTrace, "Send", "to " + (model || "the model"), "ok", 0);
 
     const assistant = {
       id: uid(), role: "assistant", content: "", created: Date.now(), model: model || "", steps: [], toolRequestText: requestText,
@@ -3268,6 +3559,18 @@ Never explain. Output only the JSON.`;
       let memChangedHere = false;
       let presentationFailure = "";
       let presentationSeen = false;
+      /* the stream is done: close the trace and freeze it onto the message */
+      traceSpan(turnTrace, "Answer", acc.length + " chars", failed ? "fail" : "ok");
+      assistant.trace = traceFreeze(turnTrace);
+      if (assistant.trace) {
+        const liveNode = $("#threadInner") && $("#threadInner").querySelector('[data-id="' + assistant.id + '"]');
+        if (liveNode) liveNode.replaceWith(msgNode(assistant));
+      }
+      // opt-in, after the answer is already on screen: never on the send path
+      if (!failed && S.settings.evaluate && acc) {
+        const asked = lastUserMsg ? String(lastUserMsg.content || "") : "";
+        rateAnswer(chat, chat.id, assistant.id, asked, acc).catch(() => {});
+      }
       const stopped = ((assistant.steps || []).slice(-1)[0] || {}).kind === "stopped";
       try {
         if (!failed && acc) {
@@ -4630,6 +4933,10 @@ Never explain. Output only the JSON.`;
          <div class="lbl"><b>Extended thinking</b><small>Reason before answering</small></div>
          <div class="switch" role="switch" id="swThink" aria-checked="${st.think}"></div>
        </div>
+       <div class="rowset">
+         <div class="lbl"><b>Rate answers</b><small>One extra call per answer, scored 1–5</small></div>
+         <div class="switch" role="switch" id="swEval" aria-checked="${st.evaluate}"></div>
+       </div>
         <div class="rowset">
           <div class="lbl"><b>Model</b><small>${S.settings.model ? esc(S.settings.model) : "Automatic (first free model)"}</small></div>
           <button class="btn ghost" id="btnSheetModel">Change</button>
@@ -4709,6 +5016,7 @@ Never explain. Output only the JSON.`;
         bindSwitch("#swWeb", "web");
         bindSwitch("#swWebAuto", "webAuto");
         bindSwitch("#swThink", "think");
+        bindSwitch("#swEval", "evaluate");
         on($("#btnSheetModel"), "click", () => sheetModels());
         on($("#btnAbout"), "click", () => sheetAbout());
         on($("#btnExport"), "click", exportAll);
@@ -10547,6 +10855,16 @@ Rules: only save personal, durable facts about the user — never secrets, crede
         return;
       }
 
+      // "View trace": open the frozen spans for this answer
+      const trLink = e.target.closest("[data-trace]");
+      if (trLink) {
+        const id = trLink.getAttribute("data-trace");
+        const trChat = activeChat();
+        const trMsg = trChat && (trChat.msgs || []).find((x) => x.id === id);
+        openTracePanel(trMsg ? trMsg.trace : null);
+        return;
+      }
+
       // the document card: download the .docx or open its full preview
       const docMsgAt = (ev) => {
         const card = ev.target.closest("[data-doc-card]");
@@ -10842,6 +11160,20 @@ Rules: only save personal, durable facts about the user — never secrets, crede
         renderAll,
         renderProjectBar,
         updateChatCtxChip,
+        openGraphView,
+        openTracePanel,
+        buildTracePanelHtml,
+        /* graph + trace are exposed so the suites can drive the real
+           renderers without fabricating a whole attachment flow */
+        seedPending: (items) => {
+          pending.length = 0;
+          for (const it of items || []) pending.push(it);
+          refreshEnvelope();
+        },
+        pendingRef: pending,
+        traceStart,
+        traceSpan,
+        traceFreeze,
       },
     };
     // browser-local file-extraction tools (clawpdf / officeParser / native

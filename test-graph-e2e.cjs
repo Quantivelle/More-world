@@ -1,0 +1,286 @@
+/* ============================================================
+   Graph, trace and evaluation — end to end, on the real app
+   ============================================================
+   Run: npm run test:graph:e2e   (needs jsdom)
+
+   Boots the mock model and the real server, drives the real page, and asks
+   the acceptance question the hard way: attach three documents, open the
+   graph, send a summary question, then look at what the answer actually
+   carries — a trace, and (only when the user opted in) a rating.
+
+   Nothing here is a unit test of a helper: every assertion reads the DOM
+   the user would see, or the request the mock model actually received.
+*/
+let JSDOM;
+try { ({ JSDOM } = require("jsdom")); }
+catch { console.log("skip  test-graph-e2e — jsdom is not installed"); console.log("      npm install --no-save jsdom@24"); process.exit(0); }
+const fs = require("fs"), path = require("path"), http = require("http");
+const { spawn } = require("child_process");
+const ROOT = __dirname;
+const APP = Number(process.env.GT_APP_PORT || 5431), MOCK = Number(process.env.GT_MOCK_PORT || 5432);
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function get(url) {
+  return new Promise((res, rej) => {
+    const r = http.request(url, (x) => { let b = ""; x.on("data", (c) => (b += c)); x.on("end", () => res(b)); });
+    r.on("error", rej); r.end();
+  });
+}
+
+const kids = [];
+const boot = (args, env) => {
+  const c = spawn(process.execPath, args, { cwd: ROOT, env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] });
+  c.stdout.on("data", () => {}); c.stderr.on("data", () => {});
+  kids.push(c);
+};
+const done = (code) => { kids.forEach((c) => { try { c.kill("SIGTERM"); } catch {} }); process.exit(code); };
+
+(async () => {
+  boot([path.join(ROOT, "test", "mock-model.cjs")], { MOCK_PORT: String(MOCK) });
+  for (let i = 0; i < 80; i++) { try { if ((await get(`http://127.0.0.1:${MOCK}/models`)).includes("mock")) break; } catch {} await wait(100); }
+  boot([path.join(ROOT, "server.js")], { PORT: String(APP), HOST: "127.0.0.1", OR_BASE: `http://127.0.0.1:${MOCK}`, OPENROUTER_API_KEY: "k" });
+  for (let i = 0; i < 80; i++) { try { if ((await get(`http://127.0.0.1:${APP}/healthz`)).length) break; } catch {} await wait(100); }
+
+  const BASE = `http://127.0.0.1:${APP}`;
+  const html = await get(BASE + "/");
+  const dom = new JSDOM(html, { url: BASE + "/", runScripts: "outside-only", pretendToBeVisual: true });
+  const { window } = dom, doc = window.document;
+  window.TextDecoder = require("util").TextDecoder;
+  window.TextEncoder = require("util").TextEncoder;
+  window.AbortController = AbortController;
+  window.ReadableStream = globalThis.ReadableStream;
+  window.Blob = globalThis.Blob; window.File = globalThis.File;
+  window.matchMedia = (q) => ({ matches: /min-width:860px/.test(q), addEventListener() {}, removeEventListener() {} });
+  window.URL.createObjectURL = () => "blob:x"; window.URL.revokeObjectURL = () => {};
+  window.fetch = (u, o) => fetch(String(u).startsWith("http") ? String(u) : BASE + String(u), o);
+
+  let src = fs.readFileSync(path.join(ROOT, "app.js"), "utf8");
+  /* jsdom resolves dynamic import() against Node's cwd, not the page URL.
+     Point every lazy bridge at a file:// URL; the modules themselves are the
+     real ones in js/. */
+  for (const f of ["graph", "trace", "evaluate", "compress"]) {
+    src = src.split(`import("./js/${f}.js")`).join(`import("file://${ROOT}/js/${f}.js")`);
+  }
+  src = src.replace('const mod = await import("./js/extract.js");',
+    'const mod = { routeForFile: async () => ({toolId:"extract-text"}), extractAny: async (f) => ({kind:"txt",text: await (typeof f.text==="function"?f.text():Promise.resolve("")), title:f.name, meta:{tool:"extract-text",truncated:false}}) };');
+  window.eval(src);
+  await wait(900);
+
+  const OC = window.OpenChat, S = OC.S;
+  S.models = [{ id: "mock/free", name: "Mock", ctx: 128000 }];
+  S.settings.model = "mock/free";
+
+  const out = [];
+  let fails = 0;
+  const check = (n, ok, extra = "") => { if (!ok) fails++; out.push((ok ? "ok   " : "FAIL ") + n + (ok ? "" : " — " + extra)); };
+  const click = (el) => el.dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true }));
+
+  /* ---- the three documents from the acceptance test ------------------ */
+  const FILES = [
+    { name: "q3-report.pdf", text: "Quarterly Business Review — Q3\nRevenue: enterprise segment grew 34% to $12.4M across the northern region.\nEnterprise churn fell to 2.1% after the onboarding programme shipped.\nSegment outlook: enterprise renewal pipeline is $8.2M for Q4." },
+    { name: "cost-review.pdf", text: "Cost Review — FY25\nEnterprise infrastructure spend reached $3.1M, up 9% year over year.\nSegment costs per enterprise account fell 4% after vendor consolidation.\nRevenue per enterprise seat improved from $410 to $455." },
+    { name: "board-minutes.pdf", text: "Board Minutes — October\nRevenue is tracking ahead of plan; enterprise bookings exceed forecast.\nThe board asked for a segment-level view of enterprise margins in Q4.\nAction: prepare enterprise pricing review before the January meeting." },
+  ].map((f) => ({ ...f, size: f.text.length, kind: "file", text: null, _text: f.text }));
+
+  const chat = { id: "g1", title: "Board pack", created: Date.now(), updated: Date.now(), project: null, msgs: [] };
+  S.chats.push(chat);
+  S.activeChatId = chat.id;
+  OC.__test.renderAll();
+  await wait(120);
+
+  /* attach them the way the app does: pending + envelope */
+  chat.msgs.push({
+    id: "u1", role: "user", created: Date.now(),
+    content: "Summarise what these three documents say about the enterprise segment.",
+    files: FILES.map((f) => ({ name: f.name, size: f.size, text: f._text })),
+  });
+  OC.__test.seedPending(FILES.map((f) => ({ name: f.name, size: f.size, kind: "file", text: f._text })));
+  OC.__test.renderAll();
+  await wait(120);
+
+  /* ============================================================
+     1. graph view — the real button, the real panel
+     ============================================================ */
+  const gbtn = doc.querySelector("#attGraph");
+  check("the graph button is bound", !!gbtn && gbtn.dataset.bound === "1");
+  const t0 = Date.now();
+  if (gbtn) click(gbtn);
+  let opened = 0;
+  for (let i = 0; i < 120; i++) {
+    if (doc.querySelector(".fg-topic") || doc.querySelector(".fg-empty")) break;
+    await wait(25);
+    opened = Date.now() - t0;
+  }
+  const gtxt = doc.body.textContent.replace(/\s+/g, " ");
+  check("the graph panel opens", !!doc.querySelector(".fg-topics") || !!doc.querySelector(".fg-empty"));
+  check("three files produce topics", doc.querySelectorAll(".fg-topic").length >= 2, String(doc.querySelectorAll(".fg-topic").length));
+  check("the shared keyword is shown", /enterprise/i.test(gtxt));
+  check("each topic names its files", doc.querySelectorAll(".fg-file").length >= 6, String(doc.querySelectorAll(".fg-file").length));
+  check("the closest pair is named", /Closest pair:/.test(gtxt));
+  check("the graph says it stayed on device", /on this device|nothing was uploaded/i.test(gtxt));
+  const footer = (gtxt.match(/\d+ files · \d+ shared topic/) || [""])[0];
+  check("the footer counts files and topics", !!footer, footer);
+  out.push("     graph ready in " + (opened || "?") + " ms");
+
+  /* the panel must be honest about what it could not read, and about
+     duplicates, instead of implying the documents are unrelated */
+  /* the fixtures keep their text in _text (it also rides on the message);
+     the envelope wants `text`, exactly like a real extraction result */
+  const pend = (files) => files.map((f) => ({ name: f.name, size: (f._text || f.text || "").length, kind: "file", text: f._text != null ? f._text : f.text }));
+  const reopen = async (files, sel) => {
+    const w = doc.querySelector("#sheetWrap");
+    if (w) w.hidden = true;
+    const b = doc.querySelector("#sheetBody");
+    if (b) b.innerHTML = "";
+    OC.__test.seedPending(pend(files));
+    click(doc.querySelector("#attGraph"));
+    for (let i = 0; i < 120; i++) { if (doc.querySelector(sel)) break; await wait(25); }
+    return doc.body.textContent.replace(/\s+/g, " ");
+  };
+  const dupOnly = await reopen([FILES[0], FILES[0]], ".fg-empty");
+  check("a document attached twice is called out, not counted twice", /duplicate attachment/i.test(dupOnly), dupOnly.slice(-160));
+  const withDup = await reopen([FILES[0], FILES[1], FILES[0]], ".fg-topic");
+  check("duplicates are ignored in a mixed set", /duplicate attachment/i.test(withDup));
+  check("the duplicate does not invent a topic with itself", !/same file|itself/i.test(withDup));
+  const cjk = await reopen([
+    { ...FILES[0], name: "scan.pdf", _text: "企业营收增长 企业营收" },
+    { ...FILES[1], name: "real.pdf" },
+    { ...FILES[2], name: "two.pdf" },
+  ], ".fg-topic");
+  check("a file the graph cannot read is named", /Not read by the graph:/.test(cjk));
+  check("the unreadable file is not silently called unrelated", !/read as unrelated/.test(cjk));
+  /* pressing the button mid-extraction must not claim the files are unrelated */
+  const waiting = await (async () => {
+    const w = doc.querySelector("#sheetWrap"); if (w) w.hidden = true;
+    const b = doc.querySelector("#sheetBody"); if (b) b.innerHTML = "";
+    OC.__test.seedPending([
+      { name: "slow.pdf", size: 900, kind: "file", text: null, ready: new Promise(() => {}) },
+      { name: "slow2.pdf", size: 900, kind: "file", text: null, ready: new Promise(() => {}) },
+    ]);
+    click(doc.querySelector("#attGraph"));
+    for (let i = 0; i < 120; i++) { if (doc.querySelector(".fg-empty")) break; await wait(25); }
+    return doc.body.textContent.replace(/\s+/g, " ");
+  })();
+  check("a mid-extraction graph says it is still reading", /Still reading the files/.test(waiting), waiting.slice(-140));
+  check("a mid-extraction graph does not call the files unrelated", !/read as unrelated/i.test(waiting));
+
+  const allCJK = await reopen([
+    { ...FILES[0], name: "x.pdf", _text: "企业营收增长" },
+    { ...FILES[1], name: "y.pdf", _text: "企业营收增长" },
+  ], ".fg-empty");
+  check("a fully unreadable set says there is nothing to compare", /Nothing to compare yet/.test(allCJK));
+  /* restore the real three for the send below */
+  await reopen(FILES, ".fg-topic");
+
+  /* close the sheet before the send */
+  const closer = doc.querySelector("[data-sheet-close]") || doc.querySelector(".sheet .x, .sheet-close");
+  if (closer) click(closer);
+  else doc.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape" }));
+  await wait(150);
+
+  /* ============================================================
+     2. send — trace on the real path, rating only when opted in
+     ============================================================ */
+  await get(`http://127.0.0.1:${MOCK}/__reset`);
+  const input = doc.querySelector("#input");
+  input.value = "Summarise what these three documents say about the enterprise segment.";
+  input.dispatchEvent(new window.Event("input", { bubbles: true }));
+  doc.querySelector("#composer").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  await wait(3000);
+
+  const answer = [...chat.msgs].reverse().find((m) => m.role === "assistant");
+  check("the answer arrived", !!answer && String(answer.content || "").length > 0);
+  check("the answer carries a trace", !!answer && Array.isArray(answer.trace) && answer.trace.length > 0,
+    answer && answer.trace ? String(answer.trace.length) : "none");
+  if (answer && answer.trace) {
+    out.push("     trace: " + answer.trace.map((s) => s.step + " " + s.ms + "ms").join(" → "));
+    check("the trace names the steps it took", answer.trace.some((s) => /Prepare|Compress|Send|Answer/.test(s.step)));
+    check("every trace step has a status", answer.trace.every((s) => ["ok", "skip", "fail"].includes(s.status)));
+    check("the trace totals a real duration", answer.trace.every((s) => Number.isFinite(s.ms) && s.ms >= 0));
+  }
+  const tlink = doc.querySelector("[data-trace]");
+  check("the answer shows a View trace link", !!tlink);
+  if (tlink) {
+    click(tlink);
+    for (let i = 0; i < 80; i++) { if (doc.querySelector(".tr-row")) break; await wait(25); }
+    check("the trace panel lists the steps", doc.querySelectorAll(".tr-row").length >= 2, String(doc.querySelectorAll(".tr-row").length));
+    const ttxt = doc.body.textContent.replace(/\s+/g, " ");
+    check("the trace panel totals the time", /\d+ steps · \d+ ms total/.test(ttxt), (ttxt.match(/\d+ steps[^.]*/) || [""])[0]);
+    check("the trace panel says it stayed local", /on this device|your own key/i.test(ttxt));
+    const c2 = doc.querySelector("[data-sheet-close]") || doc.querySelector(".sheet .x, .sheet-close");
+    if (c2) click(c2); else doc.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape" }));
+    await wait(150);
+  }
+
+  /* rating is opt-in: with the default settings no grader call may happen */
+  const seen1 = JSON.parse(await get(`http://127.0.0.1:${MOCK}/__seen`));
+  check("evaluation is off by default in the settings", S.settings.evaluate === false, String(S.settings.evaluate));
+  check("no grading call is made unless the user opts in", !seen1.some((c) => /grade one answer/i.test(JSON.stringify(c.messages))),
+    "calls=" + seen1.length);
+  const before = seen1.length;
+
+  /* ============================================================
+     3. opt in, send again, expect exactly one extra tiny call
+     ============================================================ */
+  S.settings.evaluate = true;
+  await get(`http://127.0.0.1:${MOCK}/__reset`);
+  input.value = "And what is the single biggest risk?";
+  input.dispatchEvent(new window.Event("input", { bubbles: true }));
+  doc.querySelector("#composer").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  await wait(3500);
+
+  const seen2 = JSON.parse(await get(`http://127.0.0.1:${MOCK}/__seen`));
+  const grader = seen2.find((c) => /grade one answer/i.test(JSON.stringify(c.messages)));
+  check("opting in triggers one grading call", !!grader, "calls=" + seen2.length + " (was " + before + ")");
+  if (grader) {
+    check("the grader is asked for a 1-5 score", /1 to 5/.test(JSON.stringify(grader.messages)));
+    check("the grader sees the question", /biggest risk/i.test(JSON.stringify(grader.messages)));
+  }
+  const rated = [...chat.msgs].reverse().find((m) => m.role === "assistant" && m.rating);
+  check("the answer stores its rating", !!rated && rated.rating.score >= 1 && rated.rating.score <= 5,
+    rated ? JSON.stringify(rated.rating) : "no rating");
+  const badge = doc.querySelector(".tr-rating");
+  check("the rating is drawn next to the answer", !!badge, badge ? badge.textContent : "none");
+  if (badge) {
+    check("the badge shows five stars", badge.querySelectorAll("i").length === 5);
+    check("the badge fills the right number", badge.querySelectorAll("i.on").length === Number(rated.rating.score),
+      badge.querySelectorAll("i.on").length + " filled vs " + (rated && rated.rating.score));
+    check("the badge names the score", new RegExp(rated.rating.score + "/5").test(badge.textContent), badge.textContent);
+  }
+
+  /* ============================================================
+     3b. a grader that will not commit must not produce a badge
+     ============================================================ */
+  await get(`http://127.0.0.1:${MOCK}/__grader?bad`);
+  await get(`http://127.0.0.1:${MOCK}/__reset`);
+  const ratedBefore = chat.msgs.filter((m) => m.rating).length;
+  input.value = "One more question, then stop.";
+  input.dispatchEvent(new window.Event("input", { bubbles: true }));
+  doc.querySelector("#composer").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  await wait(3500);
+
+  const seen3 = JSON.parse(await get(`http://127.0.0.1:${MOCK}/__seen`));
+  check("the ungradeable turn still made its grading call", seen3.some((c) => /grade one answer/i.test(JSON.stringify(c.messages))), "calls=" + seen3.length);
+  const ratedAfter = chat.msgs.filter((m) => m.rating).length;
+  check("a refusal is not turned into a score", ratedAfter === ratedBefore, "ratings " + ratedBefore + " → " + ratedAfter);
+  const lastAns = [...chat.msgs].reverse().find((m) => m.role === "assistant");
+  check("the ungraded answer simply carries no rating", !!lastAns && !lastAns.rating, lastAns ? JSON.stringify(lastAns.rating) : "no answer");
+  await get(`http://127.0.0.1:${MOCK}/__grader`);
+
+  /* ============================================================
+     4. the UI is still intact
+     ============================================================ */
+  const thread = doc.querySelector("#threadInner");
+  const asks = thread.querySelectorAll(".msg").length;
+  check("the thread still renders every message", asks >= 4, String(asks));
+  check("the composer is still usable", !!doc.querySelector("#input") && !doc.querySelector("#input").disabled);
+  check("the attachment row is still there", !!doc.querySelector("#attList"));
+  check("nothing threw during the run", !window.OpenChat.extractError);
+
+  console.log(out.join("\n"));
+  console.log("\n" + (out.length - fails) + " passed, " + fails + " failed");
+  done(fails ? 1 : 0);
+})().catch((e) => {
+  console.log("THROW: " + (e && e.stack));
+  done(1);
+});

@@ -34,6 +34,7 @@
 <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5"/></symbol>
 <symbol id="i-pdf" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5"/><path d="M9 12.5h6M9 16h4"/></symbol>
 <symbol id="i-word" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5"/><path d="M9 12.5h6M9 15.5h6M9 18.5h3.5"/></symbol>
+<symbol id="i-graph" viewBox="0 0 24 24"><circle cx="12" cy="5" r="2.2"/><circle cx="5.5" cy="18" r="2.2"/><circle cx="18.5" cy="18" r="2.2"/><path d="M10.6 7.1 6.9 15.9M13.4 7.1l3.7 8.8M7.7 18h8.6"/></symbol>
 <symbol id="i-slides" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M10 8.5v4.5l4-2.25Z"/><path d="M8.5 20.5h7"/><path d="M12 17v3.5"/></symbol>
 <symbol id="i-sheet" viewBox="0 0 24 24"><rect x="4" y="4.5" width="16" height="15" rx="2.5"/><path d="M4 9.5h16M4 14.5h16M9.5 4.5v15M14.5 4.5v15"/></symbol>
 <symbol id="i-txt" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5"/><path d="M9 13h6"/></symbol>
@@ -154,6 +155,11 @@
         </button>
         <div class="att-popover" id="attPopover" role="menu" aria-label="Attached files">
           <div class="att-list" id="attList"></div>
+          <div class="att-graph-row">
+            <button type="button" class="att-graph" id="attGraph" aria-label="Show how the attached files relate">
+              <svg class="ic sm"><use href="#i-graph"/></svg><span>Graph view</span>
+            </button>
+          </div>
         </div>
       </div>
       <form class="composer" id="composer" action="javascript:void(0)" onsubmit="event.preventDefault()" autocomplete="off">
