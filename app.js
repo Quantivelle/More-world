@@ -132,6 +132,14 @@
     el.setAttribute("aria-expanded", "true");
     const pill = $("#envelopeBtn");
     if (pill) pill.setAttribute("aria-expanded", "true");
+    /* Move focus into the popover, or a keyboard user can never reach the
+       Graph view button: the pill opens the list and Tab would otherwise
+       walk straight past it. The first focusable row is preferred; with no
+       removable rows yet, the graph button is the only target. */
+    const first = el.querySelector(".att-remove, .att-graph");
+    if (first && typeof first.focus === "function") {
+      try { first.focus({ preventScroll: true }); } catch { try { first.focus(); } catch {} }
+    }
   }
   /* ---------------------------------------------------------
      graph view — how the pending attachments relate
@@ -143,12 +151,14 @@
     /* extraction is asynchronous: reading a PDF takes a moment after the file
        is picked. Build against what is actually ready and say how many are
        still being read, instead of claiming there is nothing to compare. */
-    /* item.text is only filled in when extraction resolves, so "has a ready
-       promise but no text yet" is exactly "still being read". Images never
-       produce text, so they are not counted as pending readers. */
+    /* "Still being read" means the extraction promise has not settled yet —
+       NOT that the text is empty. A scan that legitimately produced no text,
+       a declined OCR, or a file still mid-extraction all used to look
+       identical, so the panel claimed to be reading forever. The promise is
+       now tagged when it settles (see attachFile) and that tag is the only
+       signal used here. */
     const stillReading = pending.filter(
-      (item) => item && item.kind !== "image" && item.ready && typeof item.ready.then === "function" &&
-        (item.text == null || !String(item.text).trim())
+      (item) => item && item.kind !== "image" && item.ready && typeof item.ready.then === "function" && item.ready.settled !== true
     );
     const files = pending
       .filter((item) => item && typeof item.text === "string" && item.text.trim())
@@ -161,10 +171,52 @@
           " still being extracted. Open the graph again in a moment.</span></div>"
       );
     }
+    /* nothing extractable at all: say which files produced no text and why,
+       rather than showing a generic "not enough files" screen */
+    if (!files.length && pending.length) {
+      const named = pending.filter((item) => item && item.kind !== "image").map((item) => item.name || "file");
+      const images = pending.filter((item) => item && item.kind === "image").length;
+      return openSheet(
+        "File graph",
+        '<div class="fg-empty"><b>No text to compare</b><span>' +
+          (named.length
+            ? "These attachments produced no readable text: <b>" + named.map(esc).join(", ") + "</b>."
+            : "Only images are attached.") +
+          (images ? " " + images + " image" + (images === 1 ? " is" : "s are") + " not text-searchable." : "") +
+          "</span><span>Attach documents that contain text and the graph will show what they share.</span></div>"
+      );
+    }
     const mod = await fgModule();
     if (!mod || typeof mod.fgBuild !== "function") return toast("Graph view is unavailable.");
-    const graph = mod.fgBuild(files);
+    showGraphSheet(mod.fgBuild(files));
+  }
 
+  /* The graph a sent message can still open.
+     Sending clears `pending`, so the attachment popover — and the Graph view
+     button with it — disappears exactly when a summary question has been
+     asked and the user wants to see what the documents share. The files ride
+     on the message (`msg.files`), so a sent turn can open the same panel from
+     its own row. */
+  async function openGraphForMessage(msg) {
+    const files = (Array.isArray(msg && msg.files) ? msg.files : [])
+      .filter((f) => f && typeof f.text === "string" && f.text.trim())
+      .map((f) => ({ name: f.name || "file", text: f.text }));
+    if (!files.length) {
+      /* say it on screen as well as in a toast: a toast can be missed, and an
+         empty sheet looks like a broken button */
+      return openSheet(
+        "File graph",
+        '<div class="fg-empty"><b>No file text on this message</b><span>Its attachments produced no readable text, so there is nothing to map.</span></div>'
+      );
+    }
+    const mod = await fgModule();
+    if (!mod || typeof mod.fgBuild !== "function") return toast("Graph view is unavailable.");
+    showGraphSheet(mod.fgBuild(files));
+  }
+
+  /* the panel itself, shared so the live popover and a sent message can never
+     drift into two different renderings */
+  function showGraphSheet(graph) {
     if (graph.insufficient) {
       const dups = Number(graph.duplicates) || 0;
       return openSheet(
@@ -178,19 +230,16 @@
           "</div>"
       );
     }
-
-    /* honesty first: say which documents this tokeniser could not read,
-       rather than implying they are simply unrelated */
     const unread = Array.isArray(graph.unreadable) ? graph.unreadable : [];
-    const dupNote = graph.duplicates
-      ? '<p class="fg-hint">' + graph.duplicates + " duplicate attachment" + (graph.duplicates === 1 ? " was" : "s were") +
-        " ignored — the same document counts once.</p>"
-      : "";
+    const dupNote =
+      graph.duplicates
+        ? '<p class="fg-hint">' + graph.duplicates + " duplicate attachment" + (graph.duplicates === 1 ? " was" : "s were") +
+          " ignored — the same document counts once.</p>"
+        : "";
     const unreadNote = unread.length
       ? '<p class="fg-hint">Not read by the graph: <b>' + unread.map(esc).join(", ") +
         "</b>. Their text has no word boundaries this graph can split on (for example a language without spaces, or an image-only scan).</p>"
       : "";
-
     const topics = graph.topics.slice(0, 14);
     const chip = (name) => '<span class="fg-file">' + esc(name) + "</span>";
     const rows = topics.length
@@ -207,14 +256,11 @@
       : unread.length
         ? '<div class="fg-empty"><b>Nothing to compare yet</b><span>No keywords could be read from these files, so there is nothing to match.</span></div>'
         : '<div class="fg-empty"><b>No shared topics found</b><span>The files read as unrelated — nothing in common surfaced.</span></div>';
-
-    /* the strongest pair, if any */
     const top = graph.edges[0];
     const lead = top
       ? '<p class="fg-lead">Closest pair: <b>' + esc(top.a) + "</b> and <b>" + esc(top.b) + "</b> share " +
         top.weight + " topic" + (top.weight === 1 ? "" : "s") + ".</p>"
       : "";
-
     openSheet(
       "File graph",
       lead +
@@ -232,12 +278,30 @@
      ---------------------------------------------------------
      A frozen span list is stored on the assistant message, so the panel is
      a pure render: no work on the send path beyond the appends themselves. */
-  function buildTracePanelHtml(spans) {
+  /* Stored traces are user data and can be old, hand-edited or truncated, so
+     the panel renders defensively: a span that is not an object is dropped, and
+     a missing step name or duration becomes "step"/0 instead of leaking
+     "undefined" or "[object Object]" onto the screen. */
+  function sanitizeSpans(spans) {
     const list = Array.isArray(spans) ? spans : [];
+    const out = [];
+    for (const s of list) {
+      if (!s || typeof s !== "object" || Array.isArray(s)) continue;
+      const step = typeof s.step === "string" && s.step.trim() ? s.step.trim().slice(0, 80) : "step";
+      const detail = typeof s.detail === "string" ? s.detail.slice(0, 200) : "";
+      const status = s.status === "fail" || s.status === "skip" ? s.status : "ok";
+      const n = Number(s.ms);
+      out.push({ step, detail, status, ms: Number.isFinite(n) && n >= 0 ? Math.round(n) : 0 });
+    }
+    return out;
+  }
+
+  function buildTracePanelHtml(spans) {
+    const list = sanitizeSpans(spans);
     if (!list.length) {
       return '<div class="tr-empty"><b>No trace recorded</b><span>This answer did not take any traceable steps.</span></div>';
     }
-    const total = list.reduce((n, s) => n + (Number(s.ms) || 0), 0);
+    const total = list.reduce((n, s) => n + s.ms, 0);
     return (
       '<div class="tr-list">' +
       list
@@ -247,7 +311,7 @@
             '<span class="tr-dot ' + (s.status === "fail" ? "is-fail" : s.status === "skip" ? "is-skip" : "is-ok") + '" aria-hidden="true"></span>' +
             '<span class="tr-main"><span class="tr-step">' + esc(s.step) + "</span>" +
             (s.detail ? '<span class="tr-detail">' + esc(s.detail) + "</span>" : "") + "</span>" +
-            '<span class="tr-ms">' + (Number(s.ms) || 0) + " ms</span>" +
+            '<span class="tr-ms">' + s.ms + " ms</span>" +
             "</div>"
         )
         .join("") +
@@ -264,10 +328,19 @@
   function closeAttPopover() {
     const el = envelopeEl();
     if (!el) return;
+    const wasOpen = el.classList.contains("open");
     el.classList.remove("open");
     el.removeAttribute("aria-expanded");
     const pill = $("#envelopeBtn");
-    if (pill) pill.setAttribute("aria-expanded", "false");
+    if (pill) {
+      pill.setAttribute("aria-expanded", "false");
+      /* only pull focus back if it was inside the popover — otherwise this
+         steals focus from the composer on every unrelated click */
+      const a = document.activeElement;
+      if (wasOpen && a && el.contains(a) && typeof pill.focus === "function") {
+        try { pill.focus({ preventScroll: true }); } catch {}
+      }
+    }
   }
   function toggleAttPopover() {
     const el = envelopeEl();
@@ -2050,6 +2123,59 @@
     node.replaceWith(fresh);
   }
 
+  /* The meta row is rendered from one place: msgNode() builds it on a full
+     render, and paintMeta() rewrites it in place when something about the
+     turn changes after the node already exists (a trace closing, a rating
+     landing). Keeping both on this function is what stops the two views
+     from drifting apart. */
+  function metaRowHtml(m) {
+    const t = new Date(m.created || Date.now());
+    /* The row is a wrapping flex line. A separator and its value are ONE
+       item, because as separate flex items a "·" can wrap onto a line of its
+       own. `parts` keeps the first entry bare and prefixes the rest. */
+    const parts = [];
+    parts.push(`${m.role === "user" ? "You" : "OpenChat"}`);
+    parts.push(t.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
+    if (m.steps && m.steps.length) parts.push(`${m.steps.length} steps`);
+    if (m.compressed && m.compressed.pct > 0) {
+      parts.push(
+        `<span class="cmp-note" title="Older turns were shortened for this request; nothing checkable was removed">Context compressed ~${m.compressed.pct}%</span>`
+      );
+    }
+    if (m.role === "user" && Array.isArray(m.files) && m.files.some((f) => f && typeof f.text === "string" && f.text.trim())) {
+      parts.push(
+        `<button type="button" class="trace-link fg-link" data-fg="${esc(m.id)}" title="What these files share">Graph</button>`
+      );
+    }
+    if (m.trace && m.trace.length) {
+      parts.push(
+        `<button type="button" class="trace-link" data-trace="${esc(m.id)}" title="What the app did for this answer">View trace</button>`
+      );
+    }
+    if (m.rating && m.rating.score) {
+      parts.push(
+        `<span class="tr-rating s${esc(String(m.rating.score))}" title="Rated ${esc(String(m.rating.score))} of 5${m.rating.why ? " — " + esc(m.rating.why) : ""}">${stars(m.rating.score)}<b>${esc(evalLabel(m.rating.score))}</b></span>`
+      );
+    }
+    if (m.error) parts.push(`<span style="color:var(--err)">failed</span>`);
+    return parts
+      .map((p, i) => `<span class="mi">${i ? '<span class="msep" aria-hidden="true">·</span>' : ""}${p}</span>`)
+      .join("");
+  }
+
+  /* Rewrite just the meta row of a message that is already on screen. Never
+     touches the body, the cards or the listeners — a streaming turn must keep
+     every node it built. */
+  function paintMeta(m) {
+    if (!m || !m.id) return;
+    const inner = $("#threadInner");
+    const node = inner && inner.querySelector('[data-id="' + m.id + '"]');
+    if (!node) return;
+    const meta = node.querySelector(".meta");
+    if (!meta) return;
+    meta.innerHTML = metaRowHtml(m);
+  }
+
   /* five glyphs, filled up to the score — no icon font, no images */
   function stars(score) {
     const n = Math.max(0, Math.min(5, Math.round(Number(score) || 0)));
@@ -2117,21 +2243,7 @@
     }
     const meta = document.createElement("div");
     meta.className = "meta";
-    const t = new Date(m.created || Date.now());
-    meta.innerHTML =
-      `<span>${m.role === "user" ? "You" : "OpenChat"}</span>` +
-      `<span>·</span><span>${t.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>` +
-      (m.steps && m.steps.length ? `<span>·</span><span>${m.steps.length} steps</span>` : "") +
-      (m.compressed && m.compressed.pct > 0
-        ? `<span>·</span><span class="cmp-note" title="Older turns were shortened for this request; nothing checkable was removed">Context compressed ~${m.compressed.pct}%</span>`
-        : "") +
-      (m.trace && m.trace.length
-        ? `<span>·</span><button type="button" class="trace-link" data-trace="${esc(m.id)}" title="What the app did for this answer">View trace</button>`
-        : "") +
-      (m.rating && m.rating.score
-        ? `<span>·</span><span class="tr-rating s${esc(String(m.rating.score))}" title="Rated ${esc(String(m.rating.score))} of 5${m.rating.why ? " — " + esc(m.rating.why) : ""}">${stars(m.rating.score)}<b>${esc(evalLabel(m.rating.score))}</b></span>`
-        : "") +
-      (m.error ? `<span>·</span><span style="color:var(--err)">failed</span>` : "");
+    meta.innerHTML = metaRowHtml(m);
     const acts = buildActionRow(m);
     const col = document.createElement("div");
     if (m.role === "assistant") {
@@ -2362,8 +2474,14 @@ Output exactly one line.`;
       const msg = live && (live.msgs || []).find((m) => m.id === assistantId);
       if (!msg) return null;
       msg.rating = { score: rating.score, why: rating.why || "" };
-      save();
-      if (activeChat() && activeChat().id === live.id) renderThread();
+      /* write through: this lands seconds after the turn's own save, so a
+         debounced save could be dropped by a quick tab close and the rating
+         would never survive a reload */
+      save(true);
+      /* Update the badge in place. renderThread() would empty and rebuild the
+         whole thread — and if the user has already sent their next question,
+         that rebuild throws away the answer currently streaming into it. */
+      if (activeChat() && activeChat().id === live.id) paintMeta(msg);
       return msg.rating;
     } catch {
       return null;
@@ -3559,18 +3677,10 @@ Never explain. Output only the JSON.`;
       let memChangedHere = false;
       let presentationFailure = "";
       let presentationSeen = false;
-      /* the stream is done: close the trace and freeze it onto the message */
+      /* the model has stopped writing. This is NOT the end of the turn: the
+         tool payload still has to be parsed, files built and cards drawn, so
+         the trace is closed at the very end (see the finally block). */
       traceSpan(turnTrace, "Answer", acc.length + " chars", failed ? "fail" : "ok");
-      assistant.trace = traceFreeze(turnTrace);
-      if (assistant.trace) {
-        const liveNode = $("#threadInner") && $("#threadInner").querySelector('[data-id="' + assistant.id + '"]');
-        if (liveNode) liveNode.replaceWith(msgNode(assistant));
-      }
-      // opt-in, after the answer is already on screen: never on the send path
-      if (!failed && S.settings.evaluate && acc) {
-        const asked = lastUserMsg ? String(lastUserMsg.content || "") : "";
-        rateAnswer(chat, chat.id, assistant.id, asked, acc).catch(() => {});
-      }
       const stopped = ((assistant.steps || []).slice(-1)[0] || {}).kind === "stopped";
       try {
         if (!failed && acc) {
@@ -3647,15 +3757,34 @@ Never explain. Output only the JSON.`;
 
           // the Word file: built in the background on this device. It has
           // its own guard — a failure here must never cost the user their answer
+          /* runDocOps/runPdfOps catch their own failures and return null, so
+             the span must be derived from the RESULT — a traceDo around a
+             function that never throws would report a failed build as "ok". */
           let builtDoc = null;
           if (docOps.length) {
             showDocCreating(assistant, null, chat);
+            const t = Date.now();
             builtDoc = await runDocOps(docOps, chat, assistant, documentSummary);
+            traceSpan(
+              turnTrace,
+              "Build document",
+              builtDoc && builtDoc.filename ? builtDoc.filename : "failed to build",
+              builtDoc && builtDoc.filename ? "ok" : "fail",
+              Date.now() - t
+            );
           }
           let builtPdf = null;
           if (pdfOps.length) {
             if (typeof showPdfCreating === "function") showPdfCreating(assistant, null, chat);
+            const t = Date.now();
             builtPdf = await runPdfOps(pdfOps, chat, assistant, pdfSummary);
+            traceSpan(
+              turnTrace,
+              "Build PDF",
+              builtPdf && builtPdf.filename ? builtPdf.filename : "failed to build",
+              builtPdf && builtPdf.filename ? "ok" : "fail",
+              Date.now() - t
+            );
           }
           // Validate and measure semantic slides now; conversion remains on
           // demand when the user presses Download.
@@ -3663,7 +3792,15 @@ Never explain. Output only the JSON.`;
           if (!stopped && !presentationFailure && pptxOps.length) {
             if (typeof showPptxCreating === "function") showPptxCreating(assistant, null, chat);
             try {
+              const tSlides = Date.now();
               builtPptx = await runPptxOps(pptxOps, chat, assistant, pptxSummary, requestText, afterPptx);
+              traceSpan(
+                turnTrace,
+                "Build slides",
+                builtPptx && builtPptx.filename ? builtPptx.filename : "failed to build",
+                builtPptx && builtPptx.filename ? "ok" : "fail",
+                Date.now() - tSlides
+              );
             } catch (e) {
               presentationFailure = (e && e.message) || "The slide markup could not be processed.";
             }
@@ -3752,6 +3889,20 @@ Never explain. Output only the JSON.`;
         const active = activeChat();
         if (active && active.id === chat.id) setStatus(memChangedHere ? "saved" : "ready");
       }
+      /* the turn is genuinely over now: everything above (tool parsing, file
+         builds, cards) has happened, so this is the honest place to close the
+         trace. The meta row is updated in place — replacing the node here
+         would throw away the cards and listeners the code above just built. */
+      assistant.trace = traceFreeze(turnTrace);
+      paintMeta(assistant);
+
+      /* Opt-in grading, after the answer is final. It is fire-and-forget: the
+         reply is already on screen and must never wait for a second call. */
+      if (!failed && S.settings.evaluate && acc) {
+        const asked = lastUserMsg ? String(lastUserMsg.content || "") : "";
+        rateAnswer(chat, chat.id, assistant.id, asked, acc).catch(() => {});
+      }
+
       chat.updated = Date.now();
       save();
       renderList();
@@ -10855,6 +11006,15 @@ Rules: only save personal, durable facts about the user — never secrets, crede
         return;
       }
 
+      // "Graph": what the files on this message share
+      const fgLink = e.target.closest("[data-fg]");
+      if (fgLink) {
+        const fgChat = activeChat();
+        const fgMsg = fgChat && (fgChat.msgs || []).find((x) => x.id === fgLink.getAttribute("data-fg"));
+        if (fgMsg) openGraphForMessage(fgMsg).catch(() => toast("Graph view is unavailable."));
+        return;
+      }
+
       // "View trace": open the frozen spans for this answer
       const trLink = e.target.closest("[data-trace]");
       if (trLink) {
@@ -11020,6 +11180,10 @@ Rules: only save personal, durable facts about the user — never secrets, crede
             if (!pending.includes(item)) return;
             attRowFailed(refs, "image preview unavailable");
             refs.nm.title = "Image preview unavailable";
+          }).finally(() => {
+            /* settled ≠ has text: the graph uses this, not the text, to tell
+               "still being read" apart from "read, produced nothing" */
+            if (item.ready) item.ready.settled = true;
           });
         } else {
           item.ready = extractFile(f).then((ex) => {
@@ -11046,6 +11210,8 @@ Rules: only save personal, durable facts about the user — never secrets, crede
             attRowFailed(refs, shortExtractError(msg));
             refs.nm.title = msg;
             toast(msg);
+          }).finally(() => {
+            if (item.ready) item.ready.settled = true;
           });
         }
       }
@@ -11163,6 +11329,10 @@ Rules: only save personal, durable facts about the user — never secrets, crede
         openGraphView,
         openTracePanel,
         buildTracePanelHtml,
+        sanitizeSpans,
+        paintMeta,
+        metaRowHtml,
+        openGraphForMessage,
         /* graph + trace are exposed so the suites can drive the real
            renderers without fabricating a whole attachment flow */
         seedPending: (items) => {
@@ -11170,7 +11340,9 @@ Rules: only save personal, durable facts about the user — never secrets, crede
           for (const it of items || []) pending.push(it);
           refreshEnvelope();
         },
-        pendingRef: pending,
+        /* a getter, not a captured value: `pending` is reassigned on every
+           removal, so a plain reference would hand callers a stale array */
+        get pending() { return pending; },
         traceStart,
         traceSpan,
         traceFreeze,

@@ -283,6 +283,151 @@ const ONE_FILE = [{ name: "solo.pdf", text: "Revenue grew. Enterprise grew. Reve
     !/function trModule\(\) \{[\s\S]{0,200}function traceSpan\(/.test(appSrc)
   );
 
+  /* Regression: the trace used to be frozen right after the model stopped
+     writing, and the live DOM node was then replaced with a fresh one. That
+     threw away every card and listener the tool phase went on to build, and
+     hid the build work from the trace entirely. The freeze belongs at the
+     end of the turn, and the meta row is repainted in place. */
+  const freezeAt = appSrc.indexOf("assistant.trace = traceFreeze");
+  const buildAt = appSrc.indexOf("runDocOps(docOps");
+  check("regression: the trace is frozen after files are built", freezeAt > buildAt && buildAt > 0, freezeAt + " vs " + buildAt);
+  check("regression: freezing does not replace the live message node", !/assistant\.trace[\s\S]{0,400}replaceWith\(msgNode/.test(appSrc));
+  check("regression: the meta row is painted in place", /function paintMeta\(m\)/.test(appSrc) && /meta\.innerHTML = metaRowHtml\(m\)/.test(appSrc));
+  check("regression: the meta row has one source of truth", (appSrc.match(/Context compressed ~/g) || []).length === 1);
+  check("regression: build work is timed into the trace", /traceSpan\(\s*turnTrace,\s*"Build document"/.test(appSrc) && /traceSpan\(\s*turnTrace,\s*"Build PDF"/.test(appSrc));
+  /* runDocOps swallows its own errors and returns null, so a traceDo() wrapper
+     reported a failed build as "ok". The span must be derived from the RESULT. */
+  check("regression: a failed build is recorded as a failure",
+    /builtDoc && builtDoc\.filename \? "ok" : "fail"/.test(appSrc) &&
+    /builtPdf && builtPdf\.filename \? "ok" : "fail"/.test(appSrc));
+  check("regression: the build span is not wrapped in traceDo", !/traceDo\(turnTrace, "Build/.test(appSrc));
+
+  /* Regression: a late rating repainted the whole thread, which destroyed an
+     answer the user had already started streaming. It must repaint one row. */
+  const rateBody = appSrc.slice(appSrc.indexOf("async function rateAnswer"), appSrc.indexOf("a deck's theme"));
+  check("regression: a rating never rebuilds the thread", !/renderThread\(\)\s*;/.test(rateBody));
+  check("regression: a rating repaints only its own meta row", /paintMeta\(msg\)/.test(rateBody));
+
+  /* Regression: opening the popover never moved focus into it, so a keyboard
+     user could not reach the Graph view button at all. */
+  check("a11y: opening the popover moves focus inside it", /first\.focus\(\{ preventScroll: true \}\)/.test(appSrc));
+  check("a11y: closing returns focus to the pill", /wasOpen && a && el\.contains\(a\)/.test(appSrc));
+
+  /* Regression: sending clears the attachment list, so the graph used to be
+     unreachable exactly when a summary question had been asked. */
+  check("graph: a sent message can still open the graph", /function openGraphForMessage/.test(appSrc));
+  check("graph: the meta row links the graph for a message with files", /data-fg=/.test(appSrc));
+  check("graph: one panel builder serves both entry points", (appSrc.match(/function showGraphSheet/g) || []).length === 1);
+  check("graph: both entry points call the shared builder", (appSrc.match(/showGraphSheet\(mod\.fgBuild\(files\)\)/g) || []).length === 2);
+
+  /* Regression: the trace link and the stars lengthen the meta row, which was
+     a nowrap flex line — it overflowed a phone screen instead of wrapping. */
+  const css = fs.readFileSync(path.join(ROOT, "style.css"), "utf8");
+  const metaRule = css.slice(css.indexOf(".msg .meta{"), css.indexOf("}", css.indexOf(".msg .meta{")));
+  check("layout: the meta row wraps", /flex-wrap:\s*wrap/.test(metaRule), metaRule.slice(0, 80));
+  check("layout: the rating never squashes", /\.tr-rating\{[^}]*flex:none/.test(css));
+  check("layout: the trace link has a focus ring", /\.trace-link:focus-visible/.test(css));
+
+  /* Regression: the separators were their own flex items, so once the row
+     wrapped a "·" could start a line with nothing after it. Each entry is now
+     one item holding its own bullet. */
+  check("layout: a separator is bound to its value", /\.msep\{[^}]*margin:0 7px/.test(css));
+  check("layout: entries are single flex items", /\.msg \.meta \.mi\{display:inline-flex/.test(css));
+  check("layout: the row has no column gap to split bullets from values",
+    /\.msg \.meta\{[^}]*column-gap:0/.test(css));
+
+  /* Regression: "still reading" was inferred from empty text, so a file that
+     legitimately extracted to nothing claimed to be reading forever. It must
+     be driven by the settled flag on the extraction promise. */
+  check("regression: still-reading uses the settled flag", /item\.ready\.settled !== true/.test(appSrc));
+  check("regression: both extraction paths tag their promise", (appSrc.match(/item\.ready\.settled = true/g) || []).length === 2);
+  check("regression: an empty extraction is named, not left hanging", /No text to compare/.test(appSrc));
+
+  /* ============================================================
+     5b. corrupt input must not crash or leak
+     ============================================================
+     Trace spans and file entries are stored user data: they can be old,
+     hand-edited or truncated. Neither may throw, and neither may print
+     "undefined" or "[object Object]" onto the screen. */
+  section("corrupt input");
+
+  /* the graph, directly */
+  check("graph: null file list is handled", (() => { try { G.fgBuild(null); return true; } catch { return false; } })());
+  check("graph: anonymous files still compare by text",
+    G.fgBuild([{ text: "enterprise revenue growth" }, { text: "enterprise margin cost control" }]).insufficient === false);
+  check("graph: anonymous identical files are still duplicates",
+    G.fgBuild([{ text: "enterprise revenue growth" }, { text: "enterprise revenue growth" }]).insufficient === true);
+
+  /* the trace sanitiser, lifted from app.js and run for real */
+  const sanitizeSrc = (() => {
+    const start = appSrc.indexOf("  function sanitizeSpans(spans) {");
+    let i = appSrc.indexOf("{", start), depth = 0, end = -1;
+    for (; i < appSrc.length; i++) {
+      if (appSrc[i] === "{") depth++;
+      else if (appSrc[i] === "}") { depth--; if (depth === 0) { end = i + 1; break; } }
+    }
+    return appSrc.slice(start, end);
+  })();
+  const sanitize = new Function(sanitizeSrc + "\n return sanitizeSpans;")();
+  check("trace: a null span is dropped", sanitize([null]).length === 0);
+  check("trace: junk entries are dropped", sanitize(["nope", 5, true, []]).length === 0);
+  check("trace: a missing step becomes 'step'", sanitize([{ ms: 5 }])[0].step === "step");
+  check("trace: an object step never stringifies", sanitize([{ step: { a: 1 } }])[0].step === "step");
+  check("trace: a bad duration becomes 0", sanitize([{ step: "a", ms: "NaN" }])[0].ms === 0);
+  check("trace: a negative duration becomes 0", sanitize([{ step: "a", ms: -5 }])[0].ms === 0);
+  check("trace: an unknown status becomes ok", sanitize([{ step: "a", status: "weird" }])[0].status === "ok");
+  check("trace: valid spans survive untouched",
+    JSON.stringify(sanitize([{ step: "Send", detail: "to the model", status: "ok", ms: 12 }])) ===
+      JSON.stringify([{ step: "Send", detail: "to the model", status: "ok", ms: 12 }]));
+  check("trace: no rendered value can be 'undefined'",
+    !sanitize([{ ms: 1 }, { step: {} }]).some((x) => /undefined|\[object Object\]/.test(x.step + x.detail)));
+
+  /* ============================================================
+     6. the meta row structure, from the real renderer
+     ============================================================
+     A source check cannot prove the separators are bound correctly, so this
+     runs the shipped function against three message shapes. */
+  section("meta row");
+
+  const metaHtml = (() => {
+    /* metaRowHtml is a pure function of the message, so it can be lifted out
+       and run: it depends only on esc/stars/evalLabel helpers declared above. */
+    const start = appSrc.indexOf("  function metaRowHtml(m) {");
+    /* brace-match, because the body contains nested blocks */
+    let i = appSrc.indexOf("{", start), depth = 0, end = -1;
+    for (; i < appSrc.length; i++) {
+      if (appSrc[i] === "{") depth++;
+      else if (appSrc[i] === "}") {
+        depth--;
+        if (depth === 0) { end = i + 1; break; }
+      }
+    }
+    return appSrc.slice(start, end);
+  })();
+  const evalHelpers = `
+    const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    const stars = (n) => Array.from({ length: 5 }, (_, i) => '<i class="' + (i < n ? "on" : "off") + '">*</i>').join("");
+    const evalLabel = (n) => n + "/5";
+  `;
+  const build = new Function(evalHelpers + metaHtml + "\n return metaRowHtml;")();
+  const strip = (h) => h.replace(/<[^>]+>/g, "|").replace(/\|+/g, "|");
+  const shapes = {
+    full: { id: "a", role: "assistant", created: 0, steps: [1, 2, 3], compressed: { pct: 18 }, trace: [{ step: "x" }], rating: { score: 4, why: "ok" } },
+    userWithFiles: { id: "u", role: "user", created: 0, files: [{ name: "q.pdf", text: "enterprise revenue" }] },
+    bare: { id: "b", role: "assistant", created: 0 },
+    failed: { id: "f", role: "assistant", created: 0, error: true, trace: [{ step: "x" }] },
+  };
+  for (const [label, msg] of Object.entries(shapes)) {
+    const html = build(msg);
+    const items = (html.match(/class="mi"/g) || []).length;
+    const seps = (html.match(/class="msep"/g) || []).length;
+    const leading = /^<span class="mi"><span class="msep"/.test(html);
+    check("meta (" + label + "): the first item has no leading separator", !leading);
+    check("meta (" + label + "): every later item carries exactly one separator", seps === Math.max(0, items - 1), items + " items, " + seps + " separators");
+    check("meta (" + label + "): no empty items are emitted", !/class="mi"><span class="msep"[^>]*><\/span><\/span>/.test(html));
+    out.push("     " + label + ": " + strip(html));
+  }
+
   console.log(out.join("\n"));
   console.log("\n" + pass + " passed, " + fail + " failed");
   process.exit(fail ? 1 : 0);

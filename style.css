@@ -242,7 +242,15 @@ svg.sprite{position:absolute;width:0;height:0;overflow:hidden}
   background:var(--brand-soft); color:var(--ink); border-radius:var(--r-l);
   padding:9px 13px; display:inline-block; max-width:100%;
 }
-.msg .meta{font-size:11.5px;color:var(--faint);margin-top:5px;display:flex;gap:8px;align-items:center}
+.msg .meta{
+  font-size:11.5px;color:var(--faint);margin-top:5px;display:flex;align-items:center;
+  /* Each entry is one item (bullet + value together), so a separator can
+     never wrap onto a line of its own. The column gap is 0 because the
+     bullet carries its own spacing. */
+  flex-wrap:wrap;column-gap:0;row-gap:3px;min-width:0;
+}
+.msg .meta .mi{display:inline-flex;align-items:center;min-width:0}
+.msg .meta .msep{opacity:.62;margin:0 7px}
 .msg .acts{display:flex;gap:2px;opacity:0;transition:opacity .15s;margin-top:4px}
 .msg:hover .acts,.msg:focus-within .acts{opacity:1}
 .msg .acts button{width:28px;height:28px;display:grid;place-items:center;border-radius:8px;color:var(--faint)}
@@ -1736,10 +1744,11 @@ input[type=range]{width:100%;height:22px;margin:0;accent-color:var(--brand);curs
    ============================================================ */
 .trace-link{
   background:none;border:0;padding:0;font:inherit;color:var(--faint);
-  cursor:pointer;border-bottom:1px dotted var(--line-2)
+  cursor:pointer;border-bottom:1px dotted var(--line-2);flex:none;white-space:nowrap
 }
+.trace-link:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:3px}
 .trace-link:hover{color:var(--accent)}
-.tr-rating{display:inline-flex;align-items:center;gap:3px;color:var(--faint);cursor:help}
+.tr-rating{display:inline-flex;align-items:center;gap:3px;color:var(--faint);cursor:help;flex:none;white-space:nowrap}
 .tr-rating i{font-style:normal;font-size:10px;line-height:1;letter-spacing:-.5px;color:var(--line-2)}
 .tr-rating i.on{color:var(--accent)}
 .tr-rating b{font-weight:600;font-size:11px;margin-left:2px}

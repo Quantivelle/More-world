@@ -61,12 +61,21 @@ const done = (code) => { kids.forEach((c) => { try { c.kill("SIGTERM"); } catch 
   for (const f of ["graph", "trace", "evaluate", "compress"]) {
     src = src.split(`import("./js/${f}.js")`).join(`import("file://${ROOT}/js/${f}.js")`);
   }
-  src = src.replace('const mod = await import("./js/extract.js");',
-    'const mod = { routeForFile: async () => ({toolId:"extract-text"}), extractAny: async (f) => ({kind:"txt",text: await (typeof f.text==="function"?f.text():Promise.resolve("")), title:f.name, meta:{tool:"extract-text",truncated:false}}) };');
+  /* jsdom resolves every dynamic import() against Node's cwd, not the page
+     URL. Rewrite every remaining relative import (docx.js, pdf.js, extract.js
+     and friends) to a file:// URL, so the REAL modules run. */
+  src = src.replace(/import\((["'])\.\/([\w/-]+\.js)\1\)/g, (m, q, f) => 'import("file://' + ROOT + '/' + f + '")');
+  /* docx.js needs the browser: it fetches an https: template and the Node ESM
+     loader refuses that protocol. Only the docx generator is replaced — the
+     attach path, extraction, the trace code and the build-op wrapper under
+     test all stay real. */
+  src = src.split('import("file://' + ROOT + '/docx.js")').join('Promise.resolve({ generateDocxFromUrl: async () => ({ size: 4096 }) })');
+  window.console.warn = (...a) => { if (String(a[0]).includes("doc-ops")) window.__lastDocErr = a.slice(1).join(" "); };
   window.eval(src);
   await wait(900);
 
   const OC = window.OpenChat, S = OC.S;
+  const activeChat = () => S.chats.find((c) => c.id === S.activeChatId);
   S.models = [{ id: "mock/free", name: "Mock", ctx: 128000 }];
   S.settings.model = "mock/free";
 
@@ -103,6 +112,15 @@ const done = (code) => { kids.forEach((c) => { try { c.kill("SIGTERM"); } catch 
      ============================================================ */
   const gbtn = doc.querySelector("#attGraph");
   check("the graph button is bound", !!gbtn && gbtn.dataset.bound === "1");
+  /* a keyboard user must be able to reach it: opening the popover has to move
+     focus into the popover rather than leaving it on the pill */
+  if (gbtn) {
+    click(doc.querySelector("#envelopeBtn"));
+    await wait(80);
+    const inside = doc.querySelector("#attPopover").contains(doc.activeElement);
+    check("opening the popover moves focus inside it", inside, String(doc.activeElement && doc.activeElement.id));
+    check("the graph button is reachable by focus", doc.activeElement === gbtn || doc.querySelector("#attPopover").contains(doc.activeElement));
+  }
   const t0 = Date.now();
   if (gbtn) click(gbtn);
   let opened = 0;
@@ -212,6 +230,30 @@ const done = (code) => { kids.forEach((c) => { try { c.kill("SIGTERM"); } catch 
     await wait(150);
   }
 
+  /* the switch itself: a user has to be able to turn this on, and it has to
+     survive the reload — a setting that resets is a setting that does not
+     exist */
+  doc.querySelector("#btnSettings")?.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+  await wait(400);
+  const evalSwitch = doc.querySelector("#swEval");
+  check("settings offers the Rate answers switch", !!evalSwitch);
+  if (evalSwitch) {
+    check("the switch starts off", evalSwitch.getAttribute("aria-checked") === "false");
+    click(evalSwitch);
+    await wait(80);
+    check("the switch turns on", S.settings.evaluate === true && evalSwitch.getAttribute("aria-checked") === "true");
+    await wait(700); // the save is debounced by 400ms
+    const stored = JSON.parse(window.localStorage.getItem("openchat.v1") || "{}");
+    check("the choice is persisted", !!(stored.settings && stored.settings.evaluate === true));
+    /* put it back so the "no grading call while off" check below is honest */
+    click(evalSwitch);
+    await wait(80);
+    check("the switch turns back off", S.settings.evaluate === false);
+  }
+  const closeSet = doc.querySelector("[data-sheet-close]") || doc.querySelector(".sheet .x, .sheet-close");
+  if (closeSet) click(closeSet); else doc.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape" }));
+  await wait(200);
+
   /* rating is opt-in: with the default settings no grader call may happen */
   const seen1 = JSON.parse(await get(`http://127.0.0.1:${MOCK}/__seen`));
   check("evaluation is off by default in the settings", S.settings.evaluate === false, String(S.settings.evaluate));
@@ -237,6 +279,7 @@ const done = (code) => { kids.forEach((c) => { try { c.kill("SIGTERM"); } catch 
     check("the grader sees the question", /biggest risk/i.test(JSON.stringify(grader.messages)));
   }
   const rated = [...chat.msgs].reverse().find((m) => m.role === "assistant" && m.rating);
+
   check("the answer stores its rating", !!rated && rated.rating.score >= 1 && rated.rating.score <= 5,
     rated ? JSON.stringify(rated.rating) : "no rating");
   const badge = doc.querySelector(".tr-rating");
@@ -266,6 +309,231 @@ const done = (code) => { kids.forEach((c) => { try { c.kill("SIGTERM"); } catch 
   const lastAns = [...chat.msgs].reverse().find((m) => m.role === "assistant");
   check("the ungraded answer simply carries no rating", !!lastAns && !lastAns.rating, lastAns ? JSON.stringify(lastAns.rating) : "no answer");
   await get(`http://127.0.0.1:${MOCK}/__grader`);
+
+  /* ============================================================
+     2b. the graph through the REAL attach path, not a seeded list
+     ============================================================
+     Everything above uses seedPending(). That is exactly how a shortcut
+     hides a broken feature: it skips the <input type=file> handler, the
+     extraction promise and the envelope refresh. This block drives the real
+     path with real File objects. */
+  const realAttach = async (files) => {
+    const captured = [];
+    const realClick = window.HTMLInputElement.prototype.click;
+    window.HTMLInputElement.prototype.click = function () {
+      if (this.type === "file") captured.push(this);
+      else realClick.call(this);
+    };
+    try {
+      click(doc.querySelector("#btnAttach"));
+      await wait(80);
+    } finally {
+      window.HTMLInputElement.prototype.click = realClick;
+    }
+    const inp = captured[captured.length - 1];
+    if (!inp) return { ok: false, why: "no file input was created" };
+    Object.defineProperty(inp, "files", { value: files, configurable: true });
+    inp.onchange();
+    /* wait for every extraction promise to settle */
+    for (let i = 0; i < 200; i++) {
+      const items = OC.__test.pending;
+      if (items.length && items.every((it) => !it.ready || it.ready.settled === true)) break;
+      await wait(25);
+    }
+    return { ok: true, items: OC.__test.pending.slice() };
+  };
+
+  const realFiles = [
+    new window.File(["Revenue: enterprise segment grew 34% to $12.4M.\nEnterprise churn fell to 2.1%.\nSegment outlook is strong."], "real-q3.txt", { type: "text/plain" }),
+    new window.File(["Enterprise infrastructure spend reached $3.1M.\nSegment costs per enterprise account fell 4%.\nRevenue per seat improved."], "real-cost.txt", { type: "text/plain" }),
+    new window.File(["Revenue tracking ahead; enterprise bookings exceed forecast.\nSegment-level view of enterprise margins requested."], "real-board.txt", { type: "text/plain" }),
+  ];
+  const attached = await realAttach(realFiles);
+  check("real attach: the file input was created and used", attached.ok, attached.why);
+  if (attached.ok) {
+    const items = attached.items;
+    check("real attach: every attachment is tracked", items.length === 3, String(items.length));
+    check("real attach: extraction produced text", items.filter((it) => String(it.text || "").trim().length > 20).length === 3,
+      items.map((it) => String(it.text || "").length).join(","));
+    check("real attach: every extraction promise settled", items.every((it) => it.ready && it.ready.settled === true),
+      JSON.stringify(items.map((it) => ({ n: it.name, ready: !!it.ready, s: it.ready && it.ready.settled, t: String(it.text || "").length }))));
+    check("real attach: the envelope is visible", !doc.querySelector("#envelope").hidden);
+    doc.querySelectorAll("#sheetWrap").forEach((w) => (w.hidden = true));
+    const b = doc.querySelector("#sheetBody"); if (b) b.innerHTML = "";
+    click(doc.querySelector("#attGraph"));
+    for (let i = 0; i < 120; i++) { if (doc.querySelector(".fg-topic") || doc.querySelector(".fg-empty")) break; await wait(25); }
+    const rt = doc.body.textContent.replace(/\s+/g, " ");
+    check("real attach: the graph opens with topics", doc.querySelectorAll(".fg-topic").length >= 2, String(doc.querySelectorAll(".fg-topic").length));
+    check("real attach: the real file names appear", /real-q3\.txt/.test(rt) && /real-cost\.txt/.test(rt));
+    check("real attach: no 'still reading' leak", !/Still reading the files/.test(rt));
+    check("real attach: no 'no text' leak", !/No text to compare/.test(rt));
+  }
+
+  /* an attachment that really is empty must be named, not left hanging.
+     Clear the previous set first: the empty case is only meaningful when the
+     empty files are the whole list. */
+  OC.__test.seedPending([]);
+  await wait(60);
+  const empty = await realAttach([new window.File([""], "blank.txt", { type: "text/plain" }),
+                                  new window.File([""], "blank2.txt", { type: "text/plain" })]);
+  if (empty.ok) {
+    doc.querySelectorAll("#sheetWrap").forEach((w) => (w.hidden = true));
+    const sb = doc.querySelector("#sheetBody"); if (sb) sb.innerHTML = "";
+    click(doc.querySelector("#attGraph"));
+    for (let i = 0; i < 120; i++) { if (doc.querySelector(".fg-empty")) break; await wait(25); }
+    const et = doc.body.textContent.replace(/\s+/g, " ");
+    check("an empty file is named, not 'still reading'", !/Still reading the files/.test(et), et.slice(-120));
+    check("an empty file says there is no text", /No text to compare/.test(et), et.slice(-150));
+    check("the empty file is named in the message", /blank\.txt/.test(et));
+  }
+  /* restore the accepted three for the send below */
+  OC.__test.seedPending(FILES.map((f) => ({ name: f.name, size: f.size, kind: "file", text: f._text })));
+
+  /* ============================================================
+     3b. the graph AFTER sending
+     ============================================================
+     Sending clears the attachment list, so the popover — and the Graph view
+     button with it — disappears exactly when a summary question has been
+     asked. The files ride on the sent message, so its row carries the link. */
+  const sentUser = chat.msgs.find((m) => m.role === "user" && Array.isArray(m.files) && m.files.length);
+  check("a sent turn keeps its file text", !!(sentUser && sentUser.files.some((f) => String(f.text || "").trim())),
+    sentUser ? String(sentUser.files.length) : "no user msg");
+  const fgLink = doc.querySelector("[data-fg]");
+  check("the sent message offers the graph", !!fgLink);
+  if (fgLink) {
+    /* the previous sheet's body is still in the DOM; clear it or the wait
+       loop matches yesterday's topics and reports a false pass/fail */
+    const w0 = doc.querySelector("#sheetWrap"); if (w0) w0.hidden = true;
+    const b0 = doc.querySelector("#sheetBody"); if (b0) b0.innerHTML = "";
+    click(fgLink);
+    for (let i = 0; i < 120; i++) { if (doc.querySelector(".fg-topic") || doc.querySelector(".fg-empty")) break; await wait(25); }
+    const ft = doc.body.textContent.replace(/\s+/g, " ");
+    check("the post-send graph renders topics", doc.querySelectorAll(".fg-topic").length >= 2, String(doc.querySelectorAll(".fg-topic").length));
+    check("the post-send graph names the real files", /q3-report\.pdf/.test(ft), ft.slice(-120));
+    check("the post-send graph is not empty-state noise", !/Not enough files yet|Still reading/.test(ft));
+    const c3 = doc.querySelector("[data-sheet-close]") || doc.querySelector(".sheet .x, .sheet-close");
+    if (c3) click(c3); else doc.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape" }));
+    await wait(120);
+  }
+  check("a turn with no files offers no graph link", (() => {
+    const empty = chat.msgs.find((m) => m.role === "user" && (!m.files || !m.files.length));
+    return !empty || !doc.querySelector('[data-fg="' + empty.id + '"]');
+  })());
+
+  /* ============================================================
+     3c. a late rating must not destroy a live answer
+     ============================================================ */
+  /* The rating call finishes after the answer is on screen. If the user has
+     already sent their next question, a full re-render at that moment would
+     empty the thread and throw away the answer currently streaming into it. */
+  const liveChat = activeChat();
+  const streaming = { id: "live-" + Date.now(), role: "assistant", content: "half an answer", created: Date.now() };
+  liveChat.msgs.push(streaming);
+  OC.__test.renderAll();
+  await wait(120);
+  const liveNode = doc.querySelector('[data-id="' + streaming.id + '"]');
+  check("the streaming answer is on screen", !!liveNode);
+  const firstRated = chat.msgs.find((m) => m.role === "assistant" && m.rating);
+  if (firstRated && liveNode) {
+    firstRated.rating = { score: 5, why: "great" };
+    OC.__test.paintMeta(firstRated);
+    await wait(80);
+    check("a late rating leaves the streaming node untouched", doc.querySelector('[data-id="' + streaming.id + '"]') === liveNode);
+    const liveTxt = doc.querySelector('[data-id="' + streaming.id + '"] .body').textContent;
+    check("a late rating leaves the streaming text intact", /half an answer/.test(liveTxt), liveTxt.slice(0, 40));
+    const firstNode = doc.querySelector('[data-id="' + firstRated.id + '"] .tr-rating');
+    check("a late rating still updates its own badge", !!firstNode && /5\/5/.test(firstNode.textContent), firstNode ? firstNode.textContent : "none");
+  }
+  /* clean the synthetic turn out again */
+  liveChat.msgs = liveChat.msgs.filter((m) => m.id !== streaming.id);
+  OC.__test.renderAll();
+  await wait(120);
+
+  /* the finished answer's trace must still be usable after all that */
+  const stillLinked = doc.querySelector("[data-trace]");
+  check("the trace link survives a repaint", !!stillLinked);
+
+  /* ============================================================
+     3d. a document-building turn: the trace must include the build,
+         and the finished card must survive
+     ============================================================ */
+  await get(`http://127.0.0.1:${MOCK}/__reply?doc`);
+  await get(`http://127.0.0.1:${MOCK}/__reset`);
+  input.value = "Build me a Word summary of the enterprise segment.";
+  input.dispatchEvent(new window.Event("input", { bubbles: true }));
+  doc.querySelector("#composer").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  await wait(5000);
+
+  const docAns = [...chat.msgs].reverse().find((m) => m.role === "assistant");
+  check("doc turn: the answer arrived", !!docAns && String(docAns.content || "").length >= 0);
+  check("doc turn: a file was actually built", !!(docAns && docAns.doc && docAns.doc.filename),
+    docAns && docAns.doc ? docAns.doc.filename : "no doc | content=" + JSON.stringify(String(docAns && docAns.content).slice(0, 160)) + " | err=" + JSON.stringify(window.__lastDocErr || "") + " | steps=" + JSON.stringify((docAns && docAns.steps || []).slice(-2).map((x) => ({k:x.kind,t:String(x.text||"").slice(0,120)}))));
+  const docNode = docAns && doc.querySelector('[data-id="' + docAns.id + '"]');
+  check("doc turn: the card is on screen", !!(docNode && docNode.querySelector("[data-doc-card]")));
+  check("doc turn: the trace link is present", !!(docNode && docNode.querySelector("[data-trace]")));
+  if (docAns && docAns.trace) {
+    const steps = docAns.trace.map((s) => s.step);
+    out.push("     doc trace: " + steps.join(" → "));
+    check("doc turn: the trace records the build step", steps.some((s) => /Build document|Document/.test(s)), steps.join(","));
+    check("doc turn: the build step is timed", docAns.trace.some((s) => /Build document/.test(s.step) && s.ms >= 0));
+    check("doc turn: the build step succeeded", docAns.trace.filter((s) => /Build document|Document/.test(s.step)).every((s) => s.status === "ok"),
+      JSON.stringify(docAns.trace.filter((s) => /Build/.test(s.step))));
+  } else {
+    check("doc turn: the trace records the build step", false, "no trace");
+  }
+  await get(`http://127.0.0.1:${MOCK}/__reply`);
+
+  /* ============================================================
+     3d2. a failed turn still explains itself
+     ============================================================
+     The trace matters most when something went wrong, so a 500 from upstream
+     must still produce a trace with a failed step — and must not attempt a
+     rating on an answer that does not exist. */
+  await get(`http://127.0.0.1:${MOCK}/__fail?on`);
+  input.value = "This one must fail.";
+  input.dispatchEvent(new window.Event("input", { bubbles: true }));
+  doc.querySelector("#composer").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  await wait(3000);
+  await get(`http://127.0.0.1:${MOCK}/__fail?off`);
+  const failedAns = [...chat.msgs].reverse().find((m) => m.role === "assistant");
+  check("failed turn: it is marked as an error", !!(failedAns && failedAns.error));
+  check("failed turn: it still carries a trace", !!(failedAns && failedAns.trace && failedAns.trace.length));
+  if (failedAns && failedAns.trace) {
+    check("failed turn: the answer step is recorded as failed",
+      failedAns.trace.some((x) => /Answer/.test(x.step) && x.status === "fail"),
+      JSON.stringify(failedAns.trace.map((x) => x.step + ":" + x.status)));
+    check("failed turn: the steps before it are still ok",
+      failedAns.trace.some((x) => /Prepare|Send/.test(x.step) && x.status === "ok"));
+  }
+  check("failed turn: no rating is invented for a failed answer", !!(failedAns && !failedAns.rating));
+  check("failed turn: the trace link is still offered",
+    !!(failedAns && doc.querySelector('[data-trace="' + failedAns.id + '"]')));
+
+  /* ============================================================
+     3e. everything survives a reload
+     ============================================================
+     The trace and the rating are stored on the message, so a reload must
+     bring both back — and the graph must still open from the sent message,
+     which is the whole point of putting the link there. */
+  (function () {
+    window.OpenChat.__test.saveNow ? window.OpenChat.__test.saveNow() : null;
+    const stored = JSON.parse(window.localStorage.getItem("openchat.v1") || "{}");
+    const live = stored.chats && stored.chats.find((c) => c.id === chat.id);
+    /* look for the message that actually carries each field — the thread has
+       several answers and only the graded one has a rating */
+    const withTrace = live && live.msgs.find((m) => m.role === "assistant" && m.trace && m.trace.length);
+    const withRating = live && live.msgs.find((m) => m.role === "assistant" && m.rating && m.rating.score);
+    check("reload: the trace is written to storage", !!withTrace);
+    /* the rating is written through (save(true)) rather than debounced, so a
+       quick tab close can never drop it */
+    check("reload: the rating is not left to the debounce",
+      !/msg\.rating[\s\S]{0,200}?\n\s*save\(\);/.test(fs.readFileSync(path.join(ROOT, "app.js"), "utf8")));
+    check("reload: the rating is written to storage", !!withRating,
+      live ? live.msgs.map((m) => (m.rating ? m.rating.score : "-")).join("") : "no chats");
+    check("reload: the trace carries its steps", !!(withTrace && withTrace.trace.some((s) => s.step)));
+    const usr = live && live.msgs.find((m) => m.role === "user" && m.files && m.files.length);
+    check("reload: file text is written to storage", !!(usr && usr.files.some((f) => String(f.text || "").trim())));
+  })();
 
   /* ============================================================
      4. the UI is still intact

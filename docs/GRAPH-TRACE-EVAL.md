@@ -63,6 +63,10 @@ in `fgBuild()` and covered by tests:
   names them instead of calling the documents "unrelated". A set where
   *nothing* could be read says "nothing to compare" rather than pretending the
   files disagree.
+- **Empty files.** "Still being read" is decided by whether the extraction
+  promise has *settled* — not by whether the text is empty. An empty or
+  image-only file that finished extracting used to be reported as "still
+  reading" forever; it is now named as having no text.
 
 It also cannot segment scripts without spaces (Chinese, Japanese, Thai), which
 is a real limitation of a dependency-free tokeniser, so it is reported rather
@@ -85,8 +89,12 @@ Send      to mock/free                                      0 ms
 Answer    1832 chars                                     1240 ms
 ```
 
-Spans are appended where the work happens in `stream()`; the list is capped at
-`TRACE_MAX_SPANS` (60). When the answer finishes the trace is frozen onto the
+Spans are appended where the work happens in `stream()`, **including the tool
+phase**: a turn that builds a Word file, a PDF or slides records a timed
+`Build document` / `Build PDF` / `Build slides` span *after* the model has
+stopped writing. Those helpers catch their own errors and return `null`, so the
+span's status is taken from the **result** — a failed build is recorded as
+`fail`, never as `ok`. The list is capped at `TRACE_MAX_SPANS` (60). When the answer finishes the trace is frozen onto the
 message (`assistant.trace`) as plain data — no timers, no functions — so it
 survives a reload with the rest of the chat. "View trace" under the answer
 opens the existing sheet with the list.
@@ -103,6 +111,12 @@ Three properties are deliberate:
 
 A step that did not run is recorded as `skip` rather than omitted. An empty
 trace is shown as "No trace recorded" rather than an empty box.
+
+**The trace is closed once, at the very end of the turn.** Freezing it earlier
+would miss every file build — and repainting the message by replacing its DOM
+node would throw away the cards and listeners the tool phase had just created.
+The meta row is therefore updated in place (`paintMeta`), from the same
+`metaRowHtml` that a full render uses, so the two can never drift apart.
 
 ## 3. Answer rating
 
@@ -131,6 +145,67 @@ latency to the reply the user is reading. It uses `max_tokens: 24`,
 or `2/5` badge so a weak answer is visible at a glance; the app does not
 regenerate automatically.
 
+## When the graph is reachable
+
+A graph is only useful *after* you have asked the summary question — and that
+was the original flaw: the attachment list is cleared on send, so the popover
+and its Graph view button vanished exactly when the graph became interesting.
+
+There are now two entry points, and both call one builder (`showGraphSheet`) so
+they cannot drift apart:
+
+1. **Before sending** — "Graph view" in the attachment popover.
+2. **After sending** — a **Graph** link in the meta row of any message that
+   carries file text. The files ride on the message (`msg.files`), so the panel
+   still works after a reload.
+
+## Accessibility and layout
+
+- Opening the attachment popover moves focus **into** it, and closing it
+  returns focus to the pill. Without that, the Graph view button was
+  unreachable by keyboard.
+- The meta row now wraps (`flex-wrap:wrap`, `column-gap:0`). It was a single
+  nowrap line, so adding "View trace" and five stars overflowed a narrow phone.
+- **A separator belongs to the value it introduces.** The row used to emit the
+  bullet and the value as *separate* flex items, which is fine on one line and
+  visibly wrong the moment it wraps — a lone "·" would start a line with
+  nothing after it. Each entry is now a single item (`.mi`) holding its own
+  bullet (`.msep`), so a break can only happen between whole entries. The
+  rating and the trace link are `flex:none` so neither is squashed, and the
+  link has a visible focus ring.
+
+## What persists
+
+Everything is stored on the message, not in transient page state, so a reload
+keeps it all:
+
+| Thing | Where it lives | Survives reload |
+| --- | --- | --- |
+| Trace steps | `msg.trace` | yes |
+| Rating | `msg.rating` | yes |
+| Graph source | `msg.files[].text` | yes |
+
+The rating is the one field written **after** the turn has finished, seconds
+later, when the grader replies. It therefore calls `save(true)` — a
+write-through, not the usual 400 ms debounce — because a dropped debounce on a
+quick tab close would silently lose the rating forever.
+
+## Stored data is untrusted
+
+Trace spans and file text live in the chat that gets written to disk, so they
+can come back old, truncated or hand-edited. Nothing renders them raw:
+
+- `sanitizeSpans()` drops anything that is not an object, turns a missing step
+  into `step`, an unknown status into `ok`, and a bad or negative duration into
+  `0`. Without it, a single `null` span **threw** and a malformed one printed
+  `undefined` / `[object Object]`.
+- The graph compares anonymous attachments by their text, so two unnamed files
+  are compared rather than collapsed, while identical text is still recognised
+  as the same document. (My first attempt at this fix let identical duplicates
+  through; the four dedupe cases are now pinned by tests.)
+- A message with no readable file text opens a sheet that says so, rather than
+  an empty panel or only a toast that can be missed.
+
 ## Turning things off
 
 | Want | Do |
@@ -142,12 +217,20 @@ regenerate automatically.
 ## Tests
 
 ```bash
-npm run test:graph        # 85 checks — the three modules in isolation
-npm run test:graph:e2e    # 42 checks — the real page, real server, real send
+npm run test:graph        # 133 checks — the three modules in isolation
+npm run test:graph:e2e    # 93 checks — the real page, real server, real send
 ```
 
-The e2e suite boots `test/mock-model.cjs` and the real `server.js`, attaches
-three documents, opens the graph, sends a summary question, and then verifies
-that the answer carries a trace, that **no** grading call happens while the
-setting is off, that exactly one happens when it is on, and that a grader which
-refuses to commit produces no badge at all.
+The e2e suite boots `test/mock-model.cjs` and the real `server.js`, then:
+
+- attaches files through the **real** `<input type=file>` handler and the real
+  extractor — not a seeded list, because a shortcut is exactly how a broken
+  feature hides;
+- opens the graph and checks the shared topics are the real file names;
+- sends a summary question and verifies the trace, that **no** grading call
+  happens while the setting is off, that exactly one happens when it is on,
+  and that a grader which refuses to commit produces no badge;
+- lands a rating late and proves the answer streaming at that moment is not
+  destroyed;
+- asks for a Word document and checks the card is on screen *and* that the
+  trace contains the timed `Build document` span.
