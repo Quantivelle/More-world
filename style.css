@@ -403,6 +403,7 @@ svg.sprite{position:absolute;width:0;height:0;overflow:hidden}
 .t-pdf{--badge-color:#d3372c}
 .t-word{--badge-color:#2f6bd8}
 .t-sheet{--badge-color:#1f9d55}
+.t-slides{--badge-color:#c2410c}
 .t-image{--badge-color:#9333ea}
 .t-code{--badge-color:#0e7490}
 .t-txt{--badge-color:#64748b}
@@ -1029,3 +1030,600 @@ input[type=range]{width:100%;height:22px;margin:0;accent-color:var(--brand);curs
   display:flex;flex-direction:column;gap:14px;
   background:var(--sunk);padding:16px;border-radius:var(--r-m);
 }
+
+/* ============================================================
+   PROJECTS — a quiet, premium workspace
+   One visual language for the drawer list, the sheet, the chat
+   header and the composer bar. Everything hangs off --pc (the
+   project's own colour, set inline per project) so a project
+   stays recognisable everywhere it appears.
+   ============================================================ */
+
+/* ---------- shared bits ---------- */
+.pcard-list{display:flex;flex-direction:column;gap:6px;padding:2px 0 8px}
+.pcard{
+  position:relative;display:flex;align-items:center;gap:10px;width:100%;min-width:0;
+  padding:10px 10px 10px 10px;border:1px solid var(--line);border-radius:14px;
+  background:var(--paper);color:var(--ink-2);text-align:left;cursor:pointer;
+  transition:background .16s var(--ease),border-color .16s var(--ease),box-shadow .16s var(--ease),transform .12s var(--ease);
+}
+.pcard:hover{background:var(--panel);border-color:var(--line-2);color:var(--ink);
+  box-shadow:var(--sh-1);transform:translateY(-1px)}
+.pcard:focus-visible{outline:2px solid var(--brand-2);outline-offset:2px}
+.pcard.is-pinned{border-color:var(--line-2)}
+.pcard::before{
+  content:"";position:absolute;left:-1px;top:14px;bottom:14px;width:2.5px;border-radius:3px;
+  background:var(--pc,var(--brand));opacity:0;transition:opacity .16s;
+}
+.pcard.is-pinned::before,.pcard:hover::before{opacity:.9}
+.pcard-mark{
+  flex:none;width:34px;height:34px;border-radius:10px;display:grid;place-items:center;
+  background:color-mix(in srgb,var(--pc,#c2613f) 14%,var(--panel));
+  color:var(--pc,#c2613f);font-size:11.5px;font-weight:700;letter-spacing:.02em;
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--pc,#c2613f) 22%,transparent);
+}
+.pcard-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.pcard-name{font-size:13.6px;font-weight:600;color:inherit;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;letter-spacing:-.005em}
+.pcard-meta{font-size:11.5px;color:var(--faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pcard-sub{display:flex;align-items:center;gap:4px;margin-top:2px;font-size:11.3px;color:var(--muted);min-width:0}
+.pcard-sub .ic{width:12px;height:12px;color:var(--faint);flex:none}
+.pcard-sub span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-style:italic}
+.pcard-state{
+  display:inline-flex;align-items:center;gap:5px;flex:none;max-width:38%;
+  font-size:10.5px;font-weight:560;letter-spacing:.01em;color:var(--faint);
+  padding:3px 8px;border-radius:999px;background:var(--sunk);white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis;
+}
+.pcard-state.is-ok{color:var(--ok);background:color-mix(in srgb,var(--ok) 10%,var(--panel))}
+.pcard-dot{width:5px;height:5px;border-radius:50%;background:currentColor;flex:none;opacity:.85}
+.pcard-chev{display:none;color:var(--faint)}
+.pcard-acts{display:none;gap:1px;flex:none}
+.pcard:hover .pcard-acts,.pcard:focus-within .pcard-acts{display:flex}
+.pcard:hover .pcard-state,.pcard:focus-within .pcard-state{display:none}
+.pcard-acts button{width:26px;height:26px;display:grid;place-items:center;border-radius:8px;color:var(--muted);transition:background .14s,color .14s}
+.pcard-acts button:hover{background:var(--sunk);color:var(--ink)}
+.pj-list-empty{
+  display:flex;flex-direction:column;align-items:center;gap:7px;margin:14px 6px;padding:22px 18px;
+  border:1px dashed var(--line-2);border-radius:16px;text-align:center;color:var(--muted);
+}
+.pj-list-empty .pj-list-empty-ic{width:38px;height:38px;border-radius:12px;display:grid;place-items:center;
+  background:var(--brand-soft);color:var(--brand);margin-bottom:2px}
+.pj-list-empty b{font-size:13.5px;font-weight:600;color:var(--ink)}
+.pj-list-empty span:not(.pj-list-empty-ic){font-size:12px;line-height:1.5;max-width:230px}
+.pj-list-empty .pj-btn{margin-top:6px}
+.project-head{padding-top:10px}
+.project-head .addbtn{
+  margin-left:auto;display:inline-flex;align-items:center;gap:4px;padding:4px 10px 4px 7px;border-radius:999px;
+  background:var(--brand-soft);color:var(--brand);font-size:11.5px;font-weight:600;
+  letter-spacing:0;text-transform:none;white-space:nowrap;transition:background .15s,color .15s;
+}
+.project-head .addbtn .ic{width:13px;height:13px}
+.project-head .addbtn:hover{background:var(--brand);color:var(--brand-ink)}
+.project-head .meta{margin-left:0}
+
+/* ---------- top bar: the project the chat belongs to ---------- */
+.proj-chip{
+  display:inline-flex;align-items:center;gap:5px;max-width:min(38vw,200px);
+  height:26px;padding:0 9px 0 8px;border-radius:999px;
+  background:color-mix(in srgb,var(--pc,var(--brand)) 11%,var(--panel));
+  color:var(--pc,var(--brand));
+  font-size:11.5px;font-weight:600;letter-spacing:.005em;
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--pc,var(--brand)) 20%,transparent);
+  transition:background .15s,box-shadow .15s;
+}
+.proj-chip:hover{background:color-mix(in srgb,var(--pc,var(--brand)) 17%,var(--panel));
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--pc,var(--brand)) 32%,transparent)}
+.proj-chip .ic{color:currentColor;opacity:.85}
+.proj-chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-overflow:ellipsis}
+.chat-ctx{
+  display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 9px;border-radius:999px;
+  font-size:10.8px;font-weight:520;color:var(--muted);background:transparent;
+  border:1px solid var(--line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  max-width:min(34vw,220px);cursor:pointer;transition:color .15s,border-color .15s,background .15s;
+}
+.chat-ctx:hover{color:var(--ink-2);border-color:var(--line-2);background:var(--sunk)}
+@media (max-width:640px){.chat-ctx{display:none}}
+
+/* ---------- composer: the project bar above the input ---------- */
+.proj-bar{
+  display:flex;align-items:center;gap:8px;min-width:0;
+  margin:0 4px 6px;padding:5px 6px 5px 5px;
+  border:1px solid var(--line);border-radius:14px;
+  background:color-mix(in srgb,var(--pc,var(--brand)) 5%,var(--panel));
+  box-shadow:0 1px 2px rgba(20,19,17,.04);
+  animation:projBarIn .22s var(--ease) both;
+}
+@keyframes projBarIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+.pb-chip{
+  display:inline-flex;align-items:center;gap:7px;min-width:0;max-width:46%;
+  padding:3px 9px 3px 4px;border-radius:9px;cursor:pointer;color:var(--ink);
+  transition:background .14s;
+}
+.pb-chip:hover{background:var(--sunk)}
+.pb-chip:focus-visible{outline:2px solid var(--brand-2);outline-offset:1px}
+.pb-ic{
+  width:22px;height:22px;border-radius:7px;display:grid;place-items:center;flex:none;
+  background:color-mix(in srgb,var(--pc,var(--brand)) 16%,var(--panel));color:var(--pc,var(--brand));
+}
+.pb-ic .ic{width:12px;height:12px}
+.pb-name{font-size:12.6px;font-weight:620;letter-spacing:-.005em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pb-meta{font-size:11.2px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.pb-link{
+  display:inline-flex;align-items:center;gap:4px;flex:none;height:24px;padding:0 8px;border-radius:7px;
+  font-size:11.3px;font-weight:550;color:var(--muted);transition:background .14s,color .14s;
+}
+.pb-link .ic{width:12.5px;height:12.5px}
+.pb-link:hover{background:var(--sunk);color:var(--ink)}
+@media (max-width:520px){
+  .pb-meta{display:none}
+  .pb-link span{display:none}
+  .pb-link{padding:0 6px}
+  .pb-chip{max-width:60%}
+}
+
+/* ---------- the sheet ---------- */
+/* a sheet that draws its own header (the project sheet) keeps the close
+   button floating above the custom head instead of a generic title strip */
+.sheet-wrap.has-custom-head .sheet-head{
+  position:absolute;top:6px;right:6px;z-index:2;padding:0;border:0;background:transparent;
+}
+.sheet-wrap.has-custom-head .sheet-head h2{display:none}
+.sheet-wrap.has-custom-head .sheet{position:relative}
+.sheet-wrap.has-custom-head .sheet-head .icon-btn{
+  width:30px;height:30px;border-radius:9px;color:var(--faint);background:color-mix(in srgb,var(--panel) 72%,transparent);
+  backdrop-filter:blur(6px);
+}
+.sheet-wrap.has-custom-head .sheet-head .icon-btn:hover{background:var(--sunk);color:var(--ink)}
+.sheet-wrap.has-custom-head .sheet-body{padding:0 0 calc(6px + env(safe-area-inset-bottom))}
+.pj-sheet{
+  display:flex;flex-direction:column;gap:0;
+  background:var(--panel);
+}
+.pj-sheet.is-create{min-height:0}
+.pj-head{
+  position:relative;display:flex;align-items:center;gap:13px;
+  padding:18px 18px 15px;
+  border-bottom:1px solid var(--line);
+  background:
+    radial-gradient(120% 160% at 0% 0%, color-mix(in srgb,var(--pc,var(--brand)) 9%,transparent), transparent 62%),
+    var(--panel);
+}
+.pj-avatar{
+  flex:none;width:44px;height:44px;border-radius:13px;display:grid;place-items:center;
+  background:color-mix(in srgb,var(--pc,var(--brand)) 15%,var(--panel));
+  color:var(--pc,var(--brand));font-size:14px;font-weight:700;letter-spacing:.01em;
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--pc,var(--brand)) 24%,transparent), 0 1px 2px rgba(20,19,17,.04);
+}
+.pj-head-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.pj-title{margin:0;font-size:16.5px;font-weight:640;letter-spacing:-.015em;color:var(--ink);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pj-head-sub{margin:0;font-size:11.8px;color:var(--muted);line-height:1.4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pj-eyebrow{
+  font-size:10.4px;font-weight:640;letter-spacing:.09em;text-transform:uppercase;
+  color:var(--faint);
+}
+.pj-name{
+  width:100%;min-width:0;margin:1px 0 2px;padding:1px 2px 2px;border:0;border-bottom:1px dashed transparent;
+  background:transparent;color:var(--ink);outline:0;
+  font-size:17.5px;font-weight:640;letter-spacing:-.018em;
+  transition:border-color .15s;
+}
+.pj-name::placeholder{color:var(--faint);font-weight:560}
+.pj-name:hover{border-bottom-color:var(--line-2)}
+.pj-name:focus{border-bottom-color:var(--brand-2)}
+.pj-name.is-shake{animation:pjShake .38s var(--ease)}
+@keyframes pjShake{0%,100%{transform:none}20%{transform:translateX(-4px)}40%{transform:translateX(3px)}60%{transform:translateX(-2px)}80%{transform:translateX(1px)}}
+.pj-icon{
+  flex:none;width:32px;height:32px;border-radius:10px;display:grid;place-items:center;
+  color:var(--muted);transition:background .15s,color .15s;
+}
+.pj-icon .ic{width:16px;height:16px}
+.pj-icon:hover{background:var(--sunk);color:var(--ink)}
+.pj-icon[aria-pressed="true"]{background:var(--brand-soft);color:var(--brand)}
+.pj-tabs{
+  display:flex;gap:2px;padding:9px 14px 0;border-bottom:1px solid var(--line);
+  background:var(--panel);
+}
+.pj-tabs button{
+  position:relative;display:inline-flex;align-items:center;gap:6px;
+  padding:7px 11px 10px;border-radius:8px 8px 0 0;
+  font-size:12.8px;font-weight:550;color:var(--muted);
+  transition:color .15s,background .15s;
+}
+.pj-tabs button:hover{color:var(--ink);background:var(--sunk)}
+.pj-tabs button.on{color:var(--ink);font-weight:620}
+.pj-tabs button.on::after{
+  content:"";position:absolute;left:9px;right:9px;bottom:-1px;height:2px;border-radius:2px;background:var(--pc,var(--brand));
+}
+.pj-tab-n{
+  min-width:16px;height:16px;padding:0 5px;border-radius:999px;display:inline-grid;place-items:center;
+  background:var(--sunk);color:var(--muted);font-size:10px;font-weight:650;line-height:1;
+}
+.pj-tabs button.on .pj-tab-n{background:var(--brand-soft);color:var(--brand)}
+.pj-body{padding:14px 18px 8px;overflow-y:auto;min-height:140px;max-height:min(52dvh,460px)}
+.pj-foot{
+  display:flex;align-items:center;gap:8px;
+  padding:11px 16px calc(12px + env(safe-area-inset-bottom));
+  border-top:1px solid var(--line);background:var(--panel);
+}
+.pj-foot-switch{
+  font-size:11.8px;font-weight:550;color:var(--muted);padding:4px 2px;
+  border-bottom:1px dashed transparent;transition:color .15s,border-color .15s;
+}
+.pj-foot-switch:hover{color:var(--ink);border-bottom-color:var(--line-2)}
+.pj-btn{
+  display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 14px;border-radius:10px;
+  font-size:13px;font-weight:580;letter-spacing:-.005em;white-space:nowrap;
+  background:var(--sunk);color:var(--ink-2);
+  transition:background .15s,color .15s,box-shadow .15s,transform .1s,opacity .15s;
+}
+.pj-btn .ic{width:14px;height:14px}
+.pj-btn:hover{background:var(--line);color:var(--ink)}
+.pj-btn:active{transform:scale(.985)}
+.pj-btn.primary{background:var(--brand);color:var(--brand-ink);box-shadow:0 1px 2px rgba(20,19,17,.12)}
+.pj-btn.primary:hover{background:var(--brand-2);color:var(--brand-ink)}
+.pj-btn.ghost{background:transparent;box-shadow:inset 0 0 0 1px var(--line-2);color:var(--ink-2)}
+.pj-btn.ghost:hover{background:var(--sunk);box-shadow:inset 0 0 0 1px var(--line-2)}
+.pj-btn.danger{background:var(--err);color:#fff8f6}
+.pj-btn.danger:hover{background:color-mix(in srgb,var(--err) 86%,#000)}
+.pj-btn.is-compact{height:28px;padding:0 10px;font-size:12px;border-radius:8px}
+.pj-btn:focus-visible{outline:2px solid var(--brand-2);outline-offset:2px}
+
+/* sheet: fields */
+.pj-field{display:flex;flex-direction:column;gap:7px;padding:2px 0 10px}
+.pj-hint{margin:-2px 0 2px;font-size:11.8px;line-height:1.45;color:var(--muted)}
+.pj-input,.pj-textarea{
+  width:100%;background:var(--paper);border:1px solid var(--line-2);border-radius:11px;
+  padding:10px 12px;color:var(--ink);font-size:13.8px;outline:0;
+  transition:border-color .15s,box-shadow .15s,background .15s;
+}
+.pj-input:hover,.pj-textarea:hover{border-color:var(--faint)}
+.pj-input:focus,.pj-textarea:focus{border-color:var(--brand-2);box-shadow:0 0 0 3px var(--brand-soft);background:var(--panel)}
+.pj-textarea{min-height:108px;resize:vertical;font-family:var(--ui);font-size:13.4px;line-height:1.6}
+.pj-presets{display:flex;flex-wrap:wrap;gap:6px;padding:2px 0}
+.pj-preset{
+  padding:5px 10px;border-radius:999px;border:1px solid var(--line);
+  font-size:11.5px;font-weight:520;color:var(--muted);background:var(--paper);
+  transition:background .15s,color .15s,border-color .15s,transform .1s;
+}
+.pj-preset:hover{background:var(--brand-soft);color:var(--brand);border-color:transparent}
+.pj-preset:active{transform:scale(.98)}
+.pj-inline-actions{display:flex;gap:8px;padding:6px 0 2px}
+.pj-danger{margin-top:6px;padding-top:14px;border-top:1px solid var(--line)}
+.pj-danger-note{margin:0 0 10px;font-size:12.5px;line-height:1.55;color:var(--muted)}
+.pj-danger-note b{color:var(--ink);font-weight:620}
+.pj-note{margin:10px 2px 0;font-size:11.8px;line-height:1.5;color:var(--faint)}
+.pj-file-input{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+.pj-empty{
+  display:flex;flex-direction:column;align-items:center;gap:6px;padding:26px 18px 22px;text-align:center;color:var(--muted);
+}
+.pj-empty-ic{
+  width:44px;height:44px;border-radius:14px;display:grid;place-items:center;margin-bottom:4px;
+  background:var(--brand-soft);color:var(--brand);
+}
+.pj-empty .ic{width:20px;height:20px}
+.pj-empty b{font-size:13.8px;font-weight:620;color:var(--ink)}
+.pj-empty span:not(.pj-empty-ic){font-size:12.2px;line-height:1.55;max-width:290px}
+.pj-empty.slim{padding:14px 10px;align-items:flex-start;text-align:left;font-size:12px}
+
+/* sheet: drop zone + file rows */
+.pj-drop{
+  display:flex;align-items:center;gap:12px;margin:0 0 12px;padding:14px 14px;
+  border:1px dashed var(--line-2);border-radius:14px;background:var(--paper);
+  cursor:pointer;transition:border-color .16s,background .16s,box-shadow .16s;
+}
+.pj-drop:hover{border-color:var(--brand-2);background:var(--panel);
+  box-shadow:0 0 0 3px var(--brand-soft)}
+.pj-drop:focus-visible{outline:2px solid var(--brand-2);outline-offset:2px}
+.pj-drop-ic{
+  flex:none;width:38px;height:38px;border-radius:11px;display:grid;place-items:center;
+  background:var(--brand-soft);color:var(--brand);
+}
+.pj-drop-ic .ic{width:18px;height:18px}
+.pj-drop-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.pj-drop-main b{font-size:13.2px;font-weight:620;color:var(--ink)}
+.pj-drop-main small{font-size:11.4px;line-height:1.45;color:var(--muted)}
+@media (max-width:520px){.pj-drop .pj-btn{display:none}}
+.pj-file-list{display:flex;flex-direction:column;gap:4px}
+.pjf{
+  display:flex;align-items:center;gap:10px;padding:8px 8px 8px 10px;border-radius:11px;
+  border:1px solid transparent;transition:background .14s,border-color .14s;
+}
+.pjf:hover{background:var(--paper);border-color:var(--line)}
+/* the same type colours the attachment cards use (--badge-color), tinted on
+   the sheet surface so they read on every canvas and in both themes */
+.pjf-ic{
+  flex:none;width:30px;height:30px;border-radius:9px;display:grid;place-items:center;
+  color:var(--badge-color,var(--muted));
+  background:var(--sunk);
+  background:color-mix(in srgb,var(--badge-color,var(--muted)) 12%,var(--panel));
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--badge-color,var(--muted)) 16%,transparent);
+}
+.pjf-ic .ic{width:15px;height:15px}
+.pjf-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.pjf-name{font-size:13px;font-weight:550;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pjf-sub{display:flex;align-items:center;gap:5px;font-size:11.2px;color:var(--faint);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pjf-state{color:var(--muted)}
+.pjf-state.is-loading{color:var(--brand);animation:msPulse 1.4s ease-in-out infinite}
+.pjf-state.is-err{color:var(--err)}
+.pjf-state.is-warn{color:var(--warn)}
+.pjf-act{
+  flex:none;width:26px;height:26px;border-radius:8px;display:grid;place-items:center;
+  color:var(--faint);opacity:0;transition:opacity .14s,background .14s,color .14s;
+}
+.pjf:hover .pjf-act,.pjf:focus-within .pjf-act{opacity:1}
+.pjf-act:hover{background:var(--sunk);color:var(--ink)}
+.pjf-act.is-del:hover{background:color-mix(in srgb,var(--err) 12%,transparent);color:var(--err)}
+@media (hover:none){.pjf-act{opacity:1}}
+
+/* sheet: chats */
+.pj-newchat{
+  display:flex;align-items:center;gap:9px;width:100%;padding:10px 11px;margin-bottom:10px;
+  border:1px solid var(--line);border-radius:11px;background:var(--paper);
+  color:var(--ink-2);font-size:13px;font-weight:560;text-align:left;
+  transition:background .15s,border-color .15s,color .15s,transform .1s;
+}
+.pj-newchat:hover{background:var(--brand-soft);border-color:transparent;color:var(--brand)}
+.pj-newchat:active{transform:scale(.995)}
+.pj-newchat-ic{
+  width:24px;height:24px;border-radius:7px;display:grid;place-items:center;flex:none;
+  background:var(--brand-soft);color:var(--brand);
+}
+.pj-newchat:hover .pj-newchat-ic{background:var(--brand);color:var(--brand-ink)}
+.pj-chat-list{display:flex;flex-direction:column;gap:2px}
+.pj-chat{
+  display:flex;align-items:center;gap:10px;width:100%;padding:9px 10px;border-radius:10px;
+  text-align:left;color:var(--ink-2);transition:background .14s,color .14s;
+}
+.pj-chat:hover{background:var(--paper);color:var(--ink)}
+.pj-chat .ic{color:var(--faint);flex:none}
+.pj-chat-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.pj-chat-t{font-size:13.2px;font-weight:540;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pj-chat-m{font-size:11.2px;color:var(--faint)}
+
+/* ---------- picker (move a chat) ---------- */
+.pj-picker{display:flex;flex-direction:column;gap:4px;padding:4px 2px 10px}
+.pcard-row{
+  display:flex;align-items:center;gap:10px;width:100%;min-width:0;
+  padding:10px;border:1px solid transparent;border-radius:12px;text-align:left;color:var(--ink-2);
+  transition:background .14s,border-color .14s;
+}
+.pcard-row:hover{background:var(--paper);border-color:var(--line)}
+.pcard-row.on{background:var(--brand-soft);border-color:transparent;color:var(--brand)}
+.pcard-row.on .pcard-name,.pcard-row.on .pcard-meta{color:inherit}
+.pcard-row.on .pcard-state{display:none}
+.pcard-row.is-none .pcard-mark{font-size:0}
+.pcard-check{margin-left:4px;color:var(--brand)}
+.pj-picker-sep{padding:10px 10px 4px;font-size:10.4px;font-weight:640;letter-spacing:.08em;
+  text-transform:uppercase;color:var(--faint)}
+.pj-foot .pj-btn .ic{margin-right:1px}
+
+/* ---------- the chat itself, while inside a project ---------- */
+.welcome.in-project .welcome-sub{max-width:440px}
+@media (max-width:520px){
+  .pj-head{padding:16px 14px 13px;gap:11px}
+  .pj-avatar{width:40px;height:40px;border-radius:11px;font-size:13px}
+  .pj-body{padding:12px 14px 6px}
+  .pj-foot{padding:10px 12px calc(11px + env(safe-area-inset-bottom))}
+  .pj-tabs{padding:8px 10px 0}
+  .pcard-state{max-width:36%;font-size:10px;padding:3px 7px}
+  .pcard{padding:9px}
+  .pcard-mark{width:31px;height:31px;border-radius:9px;font-size:10.5px}
+}
+
+/* ---------- light accents need ink, not tint, for text ----------
+   "Pure White" and similar accents are a highlight colour, not a
+   readable ink: anything that prints the accent as *text* on the
+   panel surface falls back to the normal ink so the labels stay
+   legible on every canvas. */
+[data-accent="pure-white"] .proj-chip,
+[data-accent="pure-white"] .pcard-mark,
+[data-accent="pure-white"] .pj-avatar,
+[data-accent="pure-white"] .pb-ic,
+[data-accent="pure-white"] .pj-empty-ic,
+[data-accent="pure-white"] .pj-drop-ic,
+[data-accent="pure-white"] .pj-newchat-ic{
+  color:var(--ink-2);
+}
+[data-accent="pure-white"] .pj-btn.primary{
+  background:var(--ink);color:var(--panel);
+}
+[data-accent="pure-white"] .pcard::before{background:var(--line-2)}
+[data-accent="pure-white"] .pj-tabs button.on::after{background:var(--ink-2)}
+[data-accent="pure-black"] .pcard::before{background:var(--ink-2)}
+[data-theme="dark"][data-accent="pure-black"] .pj-btn.primary{color:#111}
+
+/* ---------- the empty chat inside a project ---------- */
+.welcome-project{
+  display:inline-flex;align-items:center;gap:10px;margin:12px auto 0;padding:8px 14px 8px 8px;
+  border:1px solid var(--line);border-radius:14px;background:var(--paper);
+  text-align:left;max-width:min(440px,86vw);
+}
+.wp-mark{
+  flex:none;width:34px;height:34px;border-radius:10px;display:grid;place-items:center;
+  font-size:11.5px;font-weight:700;letter-spacing:.02em;
+  background:color-mix(in srgb,var(--pc,var(--brand)) 15%,var(--panel));
+  color:var(--pc,var(--brand));
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--pc,var(--brand)) 22%,transparent);
+}
+.wp-copy{display:flex;flex-direction:column;gap:1px;min-width:0}
+.wp-copy b{font-size:13.4px;font-weight:620;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wp-copy span{font-size:11.6px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+[data-accent="pure-white"] .wp-mark{color:var(--ink-2)}
+
+/* ---------- the create sheet reads as one calm surface ----------
+   The name is the only required field, so it owns the head; files and
+   instructions are optional and live behind a quiet switch in the foot. */
+.pj-sheet.is-create .pj-head{padding-bottom:16px}
+.pj-sheet.is-create .pj-name{font-size:19px}
+.pj-sheet.is-create .pj-body{max-height:min(46dvh,400px)}
+.pj-sheet.is-create .pj-foot{border-top:1px solid var(--line)}
+.pj-sheet.is-create .pj-btn.primary{min-width:132px;justify-content:center}
+.pj-sheet.is-create .pj-drop{margin-bottom:10px}
+@media (max-width:520px){
+  .pj-sheet.is-create .pj-name{font-size:17.5px}
+  .pj-sheet.is-create .pj-body{max-height:min(44dvh,340px)}
+  .pj-sheet.is-create .pj-foot>.pj-btn{padding:0 11px}
+}
+/* the sheet grows with its content but never jumps between tabs */
+.pj-sheet{min-height:0}
+.pj-body{scrollbar-gutter:stable}
+
+/* ---------- settings: colour + a one-line readout of the project ---------- */
+.pj-swatches{display:flex;gap:9px;flex-wrap:wrap;padding:3px 0 1px}
+.pj-swatch{
+  width:26px;height:26px;border-radius:50%;border:0;padding:0;cursor:pointer;
+  background:var(--pc);position:relative;flex:0 0 auto;
+  box-shadow:0 0 0 1px color-mix(in srgb,var(--pc) 34%,transparent);
+  transition:transform 140ms cubic-bezier(.2,.8,.3,1),box-shadow 160ms ease;
+}
+.pj-swatch:hover{transform:translateY(-1px);box-shadow:0 0 0 1px color-mix(in srgb,var(--pc) 50%,transparent),0 3px 8px -2px color-mix(in srgb,var(--pc) 55%,transparent)}
+.pj-swatch:active{transform:scale(.94)}
+.pj-swatch.on{box-shadow:0 0 0 2px var(--panel),0 0 0 4px color-mix(in srgb,var(--pc) 62%,transparent)}
+.pj-swatch.on::after{
+  content:"";position:absolute;inset:0;border-radius:50%;
+  background:no-repeat center/12px 12px var(--tick,url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'><path d='M4.5 12.5 9.5 17.5 19.5 7'/></svg>"));
+  opacity:.92;
+}
+.pj-swatch:focus-visible{outline:2px solid var(--ink);outline-offset:3px}
+.pj-summary{
+  display:flex;gap:6px;flex-wrap:wrap;margin:14px 0 16px;
+  font-size:12px;color:var(--muted);
+}
+.pj-summary span{
+  padding:4px 9px;border-radius:999px;background:var(--sunk);
+  border:1px solid color-mix(in srgb,var(--line) 72%,transparent);line-height:1.35;
+}
+.pj-summary b{font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums}
+.pj-swatches.is-inline{margin-top:9px;gap:7px}
+.pj-swatch.is-sm{width:18px;height:18px}
+.pj-swatch.is-sm.on{box-shadow:0 0 0 1.5px var(--panel),0 0 0 3px color-mix(in srgb,var(--pc) 58%,transparent)}
+.pj-swatch.is-sm.on::after{background-size:9px 9px}
+
+/* ============================================================
+   DISPLAY TYPE — the "Claude" signature
+   Headings inside a project are set in the warm serif the rest
+   of the app already uses for prose. Everything else stays in
+   the UI face, so the sheet reads like a printed card: one
+   serif line, quiet sans metadata.
+   ============================================================ */
+.pj-title{
+  font-family:var(--display);
+  font-size:19px;font-weight:600;letter-spacing:-.012em;line-height:1.2;
+}
+.pj-name{
+  font-family:var(--display);
+  font-size:20.5px;font-weight:600;letter-spacing:-.01em;line-height:1.25;
+  padding:2px 2px 3px;
+}
+.pj-sheet.is-create .pj-name{font-size:23px}
+.pj-chat-t{font-size:13.4px}
+.wp-copy b{font-family:var(--display);font-size:14.4px;font-weight:600;letter-spacing:-.005em}
+.pj-eyebrow{letter-spacing:.1em;font-size:10px}
+.pj-empty b,.pj-list-empty b{font-family:var(--display);font-size:15px;font-weight:600;letter-spacing:-.005em}
+
+/* a hairline of colour at the top of the sheet ties it to the project */
+.pj-sheet{position:relative}
+.pj-sheet::before{
+  content:"";position:absolute;left:0;right:0;top:0;height:2px;z-index:3;
+  background:linear-gradient(90deg,
+    color-mix(in srgb,var(--pc,var(--brand)) 78%,transparent),
+    color-mix(in srgb,var(--pc,var(--brand)) 22%,transparent) 46%,transparent 88%);
+  pointer-events:none;
+}
+/* the head's radial wash is the only gradient — keep it soft and off-centre */
+.pj-head{
+  padding:20px 20px 17px;
+  background:
+    radial-gradient(88% 120% at 2% -14%, color-mix(in srgb,var(--pc,var(--brand)) 10%,transparent), transparent 56%),
+    var(--panel);
+}
+.pj-avatar{
+  width:46px;height:46px;border-radius:14px;font-size:14.5px;
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--pc,var(--brand)) 26%,transparent),
+             0 1px 2px rgba(20,19,17,.05), 0 6px 14px -8px color-mix(in srgb,var(--pc,var(--brand)) 60%,transparent);
+}
+.pj-tabs{padding:10px 16px 0}
+.pj-tabs button{font-size:12.6px;padding:7px 11px 10px}
+.pj-body{padding:16px 20px 8px}
+.pj-foot{padding:12px 18px calc(13px + env(safe-area-inset-bottom))}
+@media (max-width:520px){
+  .pj-head{padding:18px 16px 15px}
+  .pj-title{font-size:17.5px}
+  .pj-name{font-size:19px}
+  .pj-sheet.is-create .pj-name{font-size:21px}
+  .pj-body{padding:14px 16px 6px}
+  .pj-foot{padding:11px 14px calc(12px + env(safe-area-inset-bottom))}
+}
+
+/* ---------- the drop zone: the one place that invites a gesture ---------- */
+.pj-drop{
+  padding:16px 15px;border-radius:15px;
+  background:
+    radial-gradient(120% 100% at 0% 0%, color-mix(in srgb,var(--pc,var(--brand)) 5%,transparent), transparent 60%),
+    var(--paper);
+  border:1px dashed color-mix(in srgb,var(--line-2) 86%,var(--pc,var(--brand)));
+  transition:border-color .18s var(--ease),background .18s var(--ease),box-shadow .18s var(--ease),transform .12s var(--ease);
+}
+.pj-drop:hover{
+  border-color:color-mix(in srgb,var(--pc,var(--brand)) 52%,var(--line-2));
+  background:var(--panel);
+  box-shadow:0 0 0 3px color-mix(in srgb,var(--pc,var(--brand)) 9%,transparent);
+}
+.pj-drop.is-over{
+  border-color:var(--pc,var(--brand));border-style:solid;
+  background:color-mix(in srgb,var(--pc,var(--brand)) 7%,var(--panel));
+  box-shadow:0 0 0 4px color-mix(in srgb,var(--pc,var(--brand)) 12%,transparent);
+  transform:scale(1.005);
+}
+.pj-drop-ic{
+  width:40px;height:40px;border-radius:12px;
+  background:color-mix(in srgb,var(--pc,var(--brand)) 12%,var(--panel));
+  color:var(--pc,var(--brand));
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--pc,var(--brand)) 18%,transparent);
+}
+.pj-drop-main b{font-size:13.4px;letter-spacing:-.003em}
+.pj-drop-main small{font-size:11.3px;line-height:1.5;color:var(--muted);max-width:34ch}
+.pj-drop .pj-btn.ghost.is-compact{
+  background:var(--panel);box-shadow:inset 0 0 0 1px var(--line-2);
+  color:var(--ink-2);flex:none;
+}
+.pj-drop:hover .pj-btn.ghost.is-compact{
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--pc,var(--brand)) 34%,var(--line-2));
+  color:var(--ink);
+}
+
+/* ---------- file rows: tabular numbers, calm hover ---------- */
+.pjf{padding:9px 8px 9px 10px;border-radius:12px}
+.pjf:hover{background:var(--paper);border-color:var(--line)}
+.pjf-name{font-size:13.1px;font-weight:560;letter-spacing:-.002em}
+.pjf-sub{font-size:11.1px;font-variant-numeric:tabular-nums}
+.pjf-state{color:var(--muted)}
+.pjf-act{
+  width:27px;height:27px;border-radius:8px;
+  transition:opacity .16s var(--ease),background .14s,color .14s,transform .1s;
+}
+.pjf-act:active{transform:scale(.92)}
+.pj-file-list{gap:2px}
+
+/* ---------- chat rows in the sheet ---------- */
+.pj-newchat{
+  padding:11px 12px;margin-bottom:12px;border-radius:12px;
+  transition:background .16s var(--ease),border-color .16s var(--ease),color .16s var(--ease),box-shadow .16s var(--ease);
+}
+.pj-newchat:hover{
+  background:color-mix(in srgb,var(--pc,var(--brand)) 7%,var(--panel));
+  border-color:color-mix(in srgb,var(--pc,var(--brand)) 26%,var(--line));
+  color:var(--ink);
+  box-shadow:0 1px 2px rgba(20,19,17,.04);
+}
+.pj-newchat:hover .pj-newchat-ic{background:var(--pc,var(--brand));color:var(--panel)}
+.pj-newchat-ic{
+  width:25px;height:25px;border-radius:8px;
+  background:color-mix(in srgb,var(--pc,var(--brand)) 13%,var(--panel));
+  color:var(--pc,var(--brand));
+  transition:background .16s,color .16s;
+}
+.pj-chat{padding:9px 11px;border-radius:10px}
+.pj-chat-m{font-variant-numeric:tabular-nums}

@@ -27,6 +27,7 @@
     pdf:   { icon: "i-pdf",   cls: "t-pdf",   label: "PDF" },
     word:  { icon: "i-word",  cls: "t-word",  label: "Document" },
     sheet: { icon: "i-sheet", cls: "t-sheet", label: "Spreadsheet" },
+    slides: { icon: "i-slides", cls: "t-slides", label: "Presentation" },
     image: { icon: "i-image", cls: "t-image", label: "Image" },
     code:  { icon: "i-code",  cls: "t-code",  label: "Code" },
     txt:   { icon: "i-txt",   cls: "t-txt",   label: "Text" },
@@ -224,7 +225,8 @@
     if (/^image\//.test(mime) || /\.(png|jpe?g|gif|webp|avif|bmp|svg)$/.test(n)) return TYPE_BADGES.image;
     if (/\.pdf$/.test(n)) return TYPE_BADGES.pdf;
     if (/\.(csv|tsv|xlsx|xltx|ods|xls)$/.test(n) || mime === "text/csv") return TYPE_BADGES.sheet;
-    if (/\.(rtf|odt|docx|doc|epub|pages|odt|odp)$/.test(n)) return TYPE_BADGES.word;
+    if (/\.(pptx|pptm|ppt|odp|key)$/.test(n) || /presentationml/.test(mime)) return TYPE_BADGES.slides;
+    if (/\.(rtf|odt|docx|doc|epub|pages)$/.test(n)) return TYPE_BADGES.word;
     if (/\.(md|markdown|txt|text|rst|log)$/.test(n)) return TYPE_BADGES.txt;
     if (/\.(js|mjs|cjs|jsx|ts|tsx|py|html|htm|css|json|yml|yaml|xml|sh|java|c|cpp|go|rs|rb|swift|kt|php|sql|vue|svelte|toml|ini)$/.test(n)) return TYPE_BADGES.code;
     if (/^text\/(markdown|xml|yaml)/.test(mime) || /^application\/(javascript|json|xml|x-yaml)/.test(mime)) return TYPE_BADGES.code;
@@ -387,6 +389,8 @@
         created: num(c.created, Date.now()),
         updated: num(c.updated, Date.now()),
         project: typeof c.project === "string" ? c.project : null,
+        projectNote: typeof c.projectNote === "string" ? c.projectNote : "",
+        titled: bool(c.titled),
         archived: bool(c.archived),
         pinned: bool(c.pinned),
         unread: bool(c.unread),
@@ -397,8 +401,39 @@
 
     S.projects = arr(S.projects).map((x) => {
       if (!x || typeof x !== "object" || Array.isArray(x)) return null;
-      return { ...x, id: id(x.id), name: str(x.name, "Project"), instructions: str(x.instructions), created: num(x.created, Date.now()) };
+      const files = arr(x.files).map((f) => {
+        if (!f || typeof f !== "object" || Array.isArray(f)) return null;
+        return {
+          ...f,
+          id: id(f.id),
+          name: str(f.name, "File"),
+          size: num(f.size, 0),
+          type: str(f.type),
+          kind: str(f.kind, "file"),
+          // a read interrupted by a reload is not "still reading" on next boot
+          status: f.status === "error" ? "error" : f.status === "loading" ? "ready" : str(f.status, "ready"),
+          text: text(f.text),
+          note: str(f.note),
+          added: num(f.added, Date.now()),
+        };
+      }).filter(Boolean);
+      return {
+        ...x,
+        id: id(x.id),
+        name: str(x.name, "Project"),
+        instructions: str(x.instructions),
+        color: /^#[0-9a-f]{6}$/i.test(String(x.color || "")) ? String(x.color) : "",
+        files,
+        created: num(x.created, Date.now()),
+        updated: num(x.updated, num(x.created, Date.now())),
+        pinned: bool(x.pinned),
+      };
     }).filter(Boolean);
+    /* a chat may only point at a project that still exists */
+    const projectIds = new Set(S.projects.map((p) => p.id));
+    S.chats.forEach((c) => {
+      if (c.project && !projectIds.has(c.project)) c.project = null;
+    });
 
     S.tasks = arr(S.tasks).map((x) => {
       if (!x || typeof x !== "object" || Array.isArray(x)) return null;
@@ -653,6 +688,27 @@
            at a time — the old loop re-serialised the whole payload on every
            pass, which froze the app on a full disk. */
         if (json.length > CFG.storageBudget && chats.length > 1) {
+          /* Project files are the workspace the user built on purpose, so
+             they are never the thing a full disk silently discards. If the
+             project text alone overflows, keep each file's first lines. */
+          const projectsLen = (() => {
+            try {
+              return JSON.stringify(S.projects).length;
+            } catch {
+              return 0;
+            }
+          })();
+          if (projectsLen > CFG.storageBudget * 0.6) {
+            payload.projects = S.projects.map((p) => ({
+              ...p,
+              files: (p.files || []).map((f) => ({
+                ...f,
+                text: String(f.text || "").slice(0, 4000),
+                textTrimmed: String(f.text || "").length > 4000,
+              })),
+            }));
+            json = JSON.stringify(payload);
+          }
           const fixed = JSON.stringify({ ...payload, chats: [] }).length;
           const sized = chats.map((c) => { try { return JSON.stringify(c).length; } catch { return 0; } });
           let budget = CFG.storageBudget - fixed;
@@ -1956,14 +2012,16 @@
   };
 
   function newChat(opts = {}) {
+    const project = opts.project ? S.projects.find((p) => p && p.id === opts.project && !p._draft) : null;
     const c = {
       id: uid(),
       title: opts.title || "New chat",
       msgs: [],
       created: Date.now(),
       updated: Date.now(),
-      project: opts.project || null,
-      incognito: !!S.incognito,
+      // a chat only ever joins a real project — never a draft still being written
+      project: project ? project.id : null,
+      incognito: project ? false : !!S.incognito,
     };
     if (S.incognito) {
       S.temp = c; // never written to storage
@@ -1991,7 +2049,93 @@
   }
 
   function projectOf(chat) {
-    return chat && chat.project ? S.projects.find((p) => p.id === chat.project) : null;
+    return chat && chat.project ? S.projects.find((p) => p && p.id === chat.project && !p._draft) || null : null;
+  }
+
+  /* Every chat lives in exactly one place: either a project or the main list.
+     This is the one predicate every listing uses, so a project chat can never
+     leak into the main chats — and a main chat never shows up inside one. */
+  function isMainChat(c) {
+    return !!c && !c.project && !S.projects.some((p) => p && p.id === c.project);
+  }
+
+  /* model-generated titles: one tiny call, once per chat. It receives the
+     project context just like the answers do (the user asked for that), yet
+     is told to name the chat from the user's own request — the project
+     material must not change the taste of the title. */
+  const TITLE_SYSTEM = `You name a chat for the user's history list.
+
+Rules:
+- Reply with the title ONLY: 2 to 5 words, no quotes, no trailing punctuation, no emoji, no markdown.
+- Use the language the user wrote in.
+- Name the specific thing this chat is about, in the user's own words — concrete nouns beat vague ones ("Q3 pricing deck for Acme", not "Help with work").
+- Project files and instructions are background context. Never copy their wording, never name the project, never reproduce their phrasing or tone — the title must sound like the user, not like the project material.
+- If the request is short or unclear, name its topic plainly.
+
+Output exactly one line.`;
+
+  async function generateChatTitle(chat, chatIdAtCall) {
+    if (!chat || chat.titled) return "";
+    const firstUser = (chat.msgs || []).find((m) => m.role === "user" && !m.hidden && String(m.content || "").trim());
+    if (!firstUser) return "";
+    const model = S.settings.model || (S.models[0] && S.models[0].id) || "";
+    if (!model) return "";
+    /* naming a chat needs the project's *subject*, not its whole corpus:
+       a short slice of each file keeps the call cheap without changing what
+       the title is told to do */
+    const projectCtx = projectContextBlock(chat, { budget: 6000 });
+    const messages = [];
+    messages.push({ role: "system", content: TITLE_SYSTEM + (projectCtx ? "\n\n" + projectCtx : "") });
+    messages.push({ role: "user", content: String(firstUser.content || "").slice(0, 1800) });
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => {
+      try {
+        ctrl.abort();
+      } catch {}
+    }, 20000);
+    try {
+      const res = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model, messages, temperature: 0.2, max_tokens: 24, web: false, chatId: chat.id || "" }),
+        signal: ctrl.signal,
+      });
+      if (!res.ok) return "";
+      const body = await res.text();
+      let raw = "";
+      for (const line of body.split("\n")) {
+        if (!line.startsWith("data:")) continue;
+        const part = line.slice(5).trim();
+        if (!part || part === "[DONE]") continue;
+        try {
+          const j = JSON.parse(part);
+          const delta = j.choices && j.choices[0] && j.choices[0].delta;
+          if (delta && delta.content) raw += delta.content;
+        } catch {}
+      }
+      let title = raw.split(/\r?\n/).map((s) => s.trim()).find(Boolean) || "";
+      title = title
+        .replace(/^#+\s*/, "")
+        .replace(/^["'“”‘’`]+|["'“”‘’`]+$/g, "")
+        .replace(/^(?:chat title|title)\s*[:\-–]\s*/i, "")
+        .replace(/[.。;:,]+$/g, "")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (title.length > 64) title = title.slice(0, 61).trimEnd() + "…";
+      if (!title || /^(?:new chat|untitled|title)$/i.test(title)) return "";
+      const live = S.chats.find((c) => c.id === chatIdAtCall);
+      if (!live || live.titled) return "";
+      live.title = title;
+      live.titled = true;
+      save();
+      renderList();
+      renderThread();
+      return title;
+    } catch {
+      return "";
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /* a deck's theme should follow the subject, not the first row of the
@@ -2101,9 +2245,11 @@ When the user asks about the upload/file size limit, answer with these numbers: 
     const wantsTask = typeof looksLikeTaskRequest === "function" && looksLikeTaskRequest(requestText);
     parts.push("TOOL SCOPE: Choose only the tool(s) the user's request actually needs. Do not add web search, tasks, artifacts, or generated documents as extras. If one tool is sufficient, use only that tool; never emit unrelated tool blocks or ask the user to approve unnecessary work.");
     parts.push(FILE_LIMIT_DOC);
+    /* Project material is not a memory preference — it is the user's own
+       workspace, so it reaches every turn (memory-off chats included). */
+    const projectPromptBlock = projectContextBlock(chat);
+    if (projectPromptBlock) parts.push(projectPromptBlock);
     if (!(chat && chat.memory === "off")) {
-      const p = projectOf(chat);
-      if (p && p.instructions) parts.push(`Project "${p.name}" instructions:\n${p.instructions}`);
       if (S.settings.memory) parts.push(`User memory:\n${S.settings.memory}`);
       if (MEM.enabled) {
         const lastUser = chat && [...chat.msgs].reverse().find((m) => m.role === "user");
@@ -2251,7 +2397,18 @@ When the user asks about the upload/file size limit, answer with these numbers: 
         chat.msgs.push(userMsg);
         if (chat.title === "New chat" && !chat.titled) {
           chat.title = titleFrom(content);
-          chat.titled = true;
+          /* the model names the chat right after the first answer — with the
+             project context in hand, but told to sound like the user */
+          if (!chat.incognito) {
+            const titleChatId = chat.id;
+            setTimeout(() => {
+              generateChatTitle(chat, titleChatId).catch(() => {});
+            }, 700);
+          }
+        }
+        if (projectOf(chat)) {
+          const proj = projectOf(chat);
+          if (proj) proj.updated = Date.now();
         }
         chat.updated = Date.now();
         save();
@@ -3540,9 +3697,16 @@ Never explain. Output only the JSON.`;
     if (!c || !menu || !backdrop) return;
     closeChatMenu();
 
+    const hostProject = projectOf(c);
     const actions = [
       { act: "pin", icon: "i-pin", label: c.pinned ? "Unpin" : "Pin to top" },
       { act: "rename", icon: "i-edit", label: "Edit name" },
+      { act: "title", icon: "i-spark", label: "Name this chat with AI" },
+      {
+        act: "project",
+        icon: "i-projects",
+        label: hostProject ? "Move out of " + hostProject.name : "Move to a project",
+      },
       { act: "archive", icon: "i-archive", label: c.archived ? "Unarchive" : "Archive" },
       { act: "delete", icon: "i-trash", label: "Delete", danger: true },
     ];
@@ -3583,13 +3747,38 @@ Never explain. Output only the JSON.`;
     const c = S.chats.find((item) => item.id === id);
     if (!c) return;
     closeChatMenu();
-    if (act === "pin") {
+    if (act === "title") {
+      c.titled = false;
+      const before = c.title;
+      c.title = "New chat";
+      save();
+      renderList();
+      toast("Naming this chat…");
+      generateChatTitle(c, c.id)
+        .then((t) => {
+          if (!t) {
+            c.title = before;
+            c.titled = true;
+            save();
+            renderList();
+            toast("Could not name the chat — keeping \"" + before + "\"");
+          }
+        })
+        .catch(() => {
+          c.title = before;
+          c.titled = true;
+          save();
+          renderList();
+        });
+    } else if (act === "pin") {
       c.pinned = !c.pinned;
       save();
       renderAll();
       toast(c.pinned ? "Chat pinned" : "Chat unpinned");
     } else if (act === "rename") {
       beginChatRename(c);
+    } else if (act === "project") {
+      moveChatToProject(c);
     } else if (act === "archive") {
       c.archived = !c.archived;
       save();
@@ -3605,6 +3794,7 @@ Never explain. Output only the JSON.`;
       const t = prompt("Rename chat", c.title);
       if (t && t.trim() && t.trim() !== c.title) {
         c.title = t.trim();
+        c.titled = true; // a name the user chose is never replaced by the AI
         save();
         renderAll();
         toast("Chat renamed");
@@ -3634,6 +3824,7 @@ Never explain. Output only the JSON.`;
       const next = commit ? input.value.trim() : "";
       if (next && next !== c.title) {
         c.title = next;
+        c.titled = true; // a name the user chose is never replaced by the AI
         save();
         renderAll();
         toast("Chat renamed");
@@ -3753,9 +3944,35 @@ Never explain. Output only the JSON.`;
     editingMsgId = null; // a new chat is never an edit
     setEditingHint(false);
     $("#welcome").style.display = chat && chat.msgs.length ? "none" : "";
+    renderWelcomeProject(chat);
     if (!chat) return;
     for (const m of chat.msgs) if (!m.hidden) inner.appendChild(msgNode(m));
     thread.scrollTop = thread.scrollHeight;
+  }
+
+  /* an empty chat inside a project says what that project already brings,
+     so the first message is never a guess about what the AI can see */
+  function renderWelcomeProject(chat) {
+    const box = $("#welcomeProject");
+    if (!box) return;
+    const project = projectOf(chat);
+    if (!project) {
+      box.hidden = true;
+      $("#welcome").classList.remove("in-project");
+      return;
+    }
+    projInit(project);
+    $("#welcome").classList.add("in-project");
+    const mark = $("#welcomeProjectMark");
+    mark.textContent = projInitials(project.name);
+    mark.style.setProperty("--pc", projColor(project));
+    $("#welcomeProjectName").textContent = project.name;
+    const withText = projReadyFiles(project).filter((f) => projFileText(f).trim()).length;
+    const bits = [];
+    bits.push(withText ? withText + " file" + (withText === 1 ? "" : "s") + " in context" : "no files in context yet");
+    if (project.instructions && project.instructions.trim()) bits.push("instructions on");
+    $("#welcomeProjectNote").textContent = bits.join(" · ");
+    box.hidden = false;
   }
 
   function renderList() {
@@ -3767,7 +3984,8 @@ Never explain. Output only the JSON.`;
     const q = ($("#searchInput").value || "").toLowerCase().trim();
 
     if (sec === "chats") {
-      let chats = S.chats.slice().sort((a, b) => b.updated - a.updated);
+      /* a project chat belongs to its project, never to the main list */
+      let chats = S.chats.filter(isMainChat).sort((a, b) => b.updated - a.updated);
       if (q)
         chats = chats.filter(
           (c) =>
@@ -3797,24 +4015,49 @@ Never explain. Output only the JSON.`;
 
     if (sec === "projects") {
       const head = document.createElement("div");
-      head.className = "list-head";
-      head.innerHTML = `<span>Projects</span><span class="meta">${S.projects.length}</span>`;
-      on(head, "click", sheetNewProject);
+      head.className = "list-head project-head";
+      head.innerHTML =
+        `<span>Projects</span><span class="meta">${S.projects.filter((p) => !p._draft).length}</span>` +
+        `<button type="button" class="addbtn" id="pAdd" aria-label="New project">` +
+        icon("i-plus", "ic sm") +
+        "<span>New</span></button>";
       list.appendChild(head);
-      if (!S.projects.length) {
-        list.innerHTML = `<div class="list-empty">No projects yet.<br>Tap “Projects →” to create one.</div>`;
+      on(head.querySelector("#pAdd"), "click", (e) => {
+        e.stopPropagation();
+        sheetNewProject();
+      });
+      const projects = S.projects
+        .filter((p) => p && !p._draft)
+        .sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || (b.updated || 0) - (a.updated || 0));
+      if (!projects.length) {
+        list.insertAdjacentHTML(
+          "beforeend",
+          `<div class="pj-list-empty">
+             <span class="pj-list-empty-ic">${icon("i-project-add", "ic")}</span>
+             <b>Give work a home</b>
+             <span>Files, instructions and chats that stay together — and in reach of every reply.</span>
+             <button type="button" class="pj-btn primary is-compact" id="pEmptyNew">New project</button>
+           </div>`
+        );
+        on(list.querySelector("#pEmptyNew"), "click", () => sheetNewProject());
         return;
       }
-      for (const p of S.projects) {
-        const row = document.createElement("div");
-        row.className = "row" + (p.pinned ? " is-on" : "");
-        const chats = S.chats.filter((c) => c.project === p.id).length;
-        row.innerHTML = `${icon("i-projects", "ic sm")}<span class="txt">${esc(p.name)}</span><span class="meta">${chats} chat${chats === 1 ? "" : "s"}</span>`;
+      const wrap = document.createElement("div");
+      wrap.className = "pcard-list";
+      list.appendChild(wrap);
+      for (const p of projects) {
+        const card = document.createElement("div");
+        card.className = "pcard" + (p.pinned ? " is-pinned" : "");
+        card.setAttribute("role", "button");
+        card.setAttribute("tabindex", "0");
+        card.innerHTML = projCardHtml(p);
         const acts = document.createElement("span");
-        acts.className = "row-act";
+        acts.className = "pcard-acts";
         const mk = (id, label, fn) => {
           const b = document.createElement("button");
+          b.type = "button";
           b.title = label;
+          b.setAttribute("aria-label", label);
           b.innerHTML = icon(id, "ic sm");
           on(b, "click", (e) => {
             e.stopPropagation();
@@ -3823,37 +4066,30 @@ Never explain. Output only the JSON.`;
           return b;
         };
         acts.appendChild(
-          mk("i-pin", p.pinned ? "Unpin" : "Pin", () => {
+          mk("i-chat-add", "New chat in this project", () => startProjectChat(p))
+        );
+        acts.appendChild(
+          mk("i-pin", p.pinned ? "Unpin project" : "Pin project", () => {
             p.pinned = !p.pinned;
             save();
             renderList();
             toast(p.pinned ? "Project pinned" : "Project unpinned");
           })
         );
-        acts.appendChild(
-          mk("i-edit", "Rename", () => {
-            const v = prompt("Rename project", p.name);
-            if (v && v.trim()) {
-              p.name = v.trim();
-              save();
-              renderAll();
-              toast("Project renamed");
-            }
-          })
-        );
-        acts.appendChild(
-          mk("i-trash", "Delete", () => {
-            if (!confirm(`Delete the project "${p.name}"?`)) return;
-            S.projects = S.projects.filter((x) => x.id !== p.id);
-            S.chats.forEach((c) => c.project === p.id && (c.project = null));
-            save();
-            renderAll();
-            toast("Project deleted");
-          })
-        );
-        row.appendChild(acts);
-        on(row, "click", () => sheetProject(p));
-        list.appendChild(row);
+        acts.appendChild(mk("i-sliders", "Project settings", () => sheetProject(p, { tab: "settings" })));
+        card.appendChild(acts);
+        const open = () => sheetProject(p);
+        on(card, "click", (e) => {
+          if (e.target.closest(".pcard-acts")) return;
+          open();
+        });
+        on(card, "keydown", (e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            open();
+          }
+        });
+        wrap.appendChild(card);
       }
       return;
     }
@@ -4029,8 +4265,14 @@ Never explain. Output only the JSON.`;
     syncComposer();
     const p = ensureProject();
     const chip = $("#projChip");
-    chip.hidden = !p;
-    if (p) $("#projName").textContent = p.name;
+    if (chip) chip.hidden = !p;
+    if (p) {
+      $("#projName").textContent = p.name;
+      chip.style.setProperty("--pc", projColor(p));
+      chip.title = p.name + " — open project";
+    }
+    renderProjectBar();
+    updateChatCtxChip();
     $("#app").classList.toggle("has-artifact", !$("#artifactPane").hidden);
   }
 
@@ -4190,6 +4432,9 @@ Never explain. Output only the JSON.`;
   function openSheet(title, html, after, onDismiss) {
     runSheetCleanup();
     $("#sheetTitle").textContent = title;
+    /* custom-header sheets (the project sheet draws its own avatar header)
+       hide the generic title row instead of leaving an empty strip */
+    $("#sheetWrap").classList.toggle("has-custom-head", !String(title || "").trim());
     // replace the body node so listeners from a previous sheet can never fire again
     const old = $("#sheetBody");
     const fresh = document.createElement("div");
@@ -5715,23 +5960,32 @@ Before generating the payload, design the document for its audience and purpose:
     toast("Chat exported");
   }
   function exportAll() {
-    const out = S.chats
-      .map(
-        (c) =>
-          "# " +
-          c.title +
-          "\n\n" +
-          c.msgs
-            .filter((m) => !m.hidden)
-                .map((m) => {
-                  const visible = m.role === "assistant" ? visibleDocumentText(m.content) : String(m.content || "");
-                  return `**${m.role}:** ${visible}`;
-                })
-            .join("\n\n")
-      )
-      .join("\n\n---\n\n");
-    download("openchat-chats.md", out, "text/markdown");
-    toast("All chats exported");
+    const renderChat = (c) =>
+      "## " +
+      c.title +
+      "\n\n" +
+      c.msgs
+        .filter((m) => !m.hidden)
+        .map((m) => {
+          const visible = m.role === "assistant" ? visibleDocumentText(m.content) : String(m.content || "");
+          return `**${m.role}:** ${visible}`;
+        })
+        .join("\n\n");
+    const mainChats = S.chats.filter(isMainChat);
+    const blocks = [];
+    if (mainChats.length) blocks.push("# Chats\n", ...mainChats.map(renderChat));
+    for (const project of S.projects.filter((p) => !p._draft)) {
+      const chats = projChats(project.id);
+      blocks.push("# Project — " + project.name + "\n");
+      if (project.instructions && project.instructions.trim())
+        blocks.push("## Instructions\n\n" + project.instructions.trim() + "\n");
+      const files = projMetaList(project);
+      if (files.length)
+        blocks.push("## Files\n\n" + files.map((f) => "- " + f.name + " (" + fmtSize(f.size) + ")").join("\n") + "\n");
+      if (chats.length) blocks.push(...chats.map(renderChat));
+    }
+    download("openchat-export.md", blocks.join("\n\n---\n\n"), "text/markdown");
+    toast("Everything exported");
   }
   function download(name, data, type) {
     const b = data instanceof Blob ? data : new Blob([data], { type: type || "text/plain" });
@@ -8541,174 +8795,1242 @@ Rules: only save personal, durable facts about the user — never secrets, crede
   }
 
   /* ---------------------------------------------------------
-     19b. PROJECT + DOCUMENT UI
+     19b. PROJECTS — a persistent workspace the assistant reads
+          before every answer.
+
+     A project owns three things, all stored on this device:
+       · instructions — standing orders applied to every reply
+       · files        — documents extracted once on upload and re-read
+                        by every turn of every chat in the project
+       · chats        — every chat of the project, always listed under
+                        the project, never in the main chat list
      --------------------------------------------------------- */
-  function sheetNewProject() {
-    openSheet(
-      "New project",
-      `<div class="field"><label>Name</label><input type="text" id="npName" placeholder="my-project" autofocus></div>
-       <div class="field"><label>Standing instructions</label><textarea id="npInstr" placeholder="Always answer in Spanish. Use pnpm. Keep answers short."></textarea></div>
-       <div class="field"><label>Files <small style="color:var(--muted)">(optional — stored on this device)</small></label>
-         <input type="file" id="npFiles" multiple>
-       </div>
-       <div class="btnrow"><button class="btn" id="npCreate">Create project</button>
-         <span style="align-self:center;color:var(--faint);font-size:12px">Ctrl / ⌘ + Enter to create</span>
-       </div>`,
-      (root) => {
-        const create = async () => {
-          const name = $("#npName").value.trim();
-          if (!name) {
-            toast("Give the project a name");
-            return;
-          }
-          const p = {
-            id: uid(),
-            name,
-            instructions: $("#npInstr").value.trim(),
-            files: [],
-            docs: [],
-            chats: [],
-            pinned: false,
-            created: Date.now(),
-            updated: Date.now(),
-          };
-          const fl = $("#npFiles").files;
-          for (const f of fl) {
-            const text = /\.(txt|md|json|csv|js|ts|py|html|css|xml|yml|yaml)$/i.test(f.name) ? await f.text().catch(() => "") : "";
-            p.files.push({
-              id: uid(),
-              path: f.name,
-              content: text,
-              lang: langOf(f.name),
-              size: f.size,
-              created: Date.now(),
-              updated: Date.now(),
-              source: "user",
+
+  /* Raw project files live in IndexedDB so the instructions, the chats and
+     the localStorage payload stay small; the extracted text is cached on the
+     project record, so a normal turn never touches the database. */
+  const PROJECT_DB = "openchat-project-files";
+  const PROJECT_MAX_FILES = 40;
+  const PROJ_FILE_TEXT_CAP = 16000;
+  const PROJ_CONTEXT_BUDGET = 60000;
+  let projectDbPromise = null;
+
+  function openProjectDB() {
+    if (projectDbPromise) return projectDbPromise;
+    if (typeof indexedDB === "undefined") return Promise.resolve(null);
+    projectDbPromise = new Promise((resolve) => {
+      let req;
+      try {
+        req = indexedDB.open(PROJECT_DB, 1);
+      } catch {
+        resolve(null);
+        return;
+      }
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains("files")) db.createObjectStore("files", { keyPath: "id" });
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+      req.onblocked = () => resolve(null);
+    });
+    return projectDbPromise;
+  }
+  const projFileKey = (projectId, fileId) => String(projectId || "") + ":" + String(fileId || "");
+
+  function projMetaList(project) {
+    return project && Array.isArray(project.files) ? project.files.filter((f) => f && f.id) : [];
+  }
+  function projSize(project) {
+    return projMetaList(project).reduce((n, f) => n + (Number(f.size) || 0), 0);
+  }
+  function projKbText(project) {
+    const kb = Math.round(projSize(project) / 1024);
+    if (kb >= 1024) return (kb / 1024).toFixed(1) + " MB";
+    return Math.max(kb, 1) + " KB";
+  }
+  function projChats(projectId) {
+    return S.chats.filter((c) => c && c.project === projectId);
+  }
+  function projInit(project) {
+    if (!project) return null;
+    if (!Array.isArray(project.files)) project.files = [];
+    if (typeof project.instructions !== "string") project.instructions = "";
+    project.files = project.files.filter((f) => f && f.id);
+    return project;
+  }
+  let projChromeTimer = 0;
+  function projTouch(project) {
+    if (project) project.updated = Date.now();
+    save();
+    /* reading a folder of files touches the project once per file; repaint
+       the drawer and bars on the next frame instead of on every row */
+    clearTimeout(projChromeTimer);
+    projChromeTimer = setTimeout(() => {
+      projChromeTimer = 0;
+      if (document.body && document.body.classList.contains("sheet-open")) {
+        renderList();
+        return;
+      }
+      renderProjects();
+    }, 120);
+  }
+  function projFileText(f) {
+    return f && typeof f.text === "string" ? f.text : "";
+  }
+  function projFileTextCapped(f) {
+    const raw = projFileText(f);
+    if (!raw.trim()) return "";
+    return raw.length <= PROJ_FILE_TEXT_CAP ? raw : raw.slice(0, PROJ_FILE_TEXT_CAP) + "\n…";
+  }
+  function projReadyFiles(project) {
+    return projMetaList(project).filter((f) => f.status !== "loading" && f.status !== "error");
+  }
+  function projContextSummary(project) {
+    const files = projReadyFiles(project);
+    const bits = [];
+    const withText = files.filter((f) => projFileText(f).trim()).length;
+    if (withText) bits.push(withText + " file" + (withText === 1 ? "" : "s") + " in context");
+    else if (files.length) bits.push("no readable text yet");
+    if (project && project.instructions && project.instructions.trim()) bits.push("instructions on");
+    return bits.join(" · ");
+  }
+  function projStatus(project) {
+    const files = projMetaList(project);
+    if (files.some((f) => f.status === "loading")) return "Reading…";
+    const textable = projReadyFiles(project).filter((f) => projFileText(f).trim());
+    if (textable.length) return textable.length + " file" + (textable.length === 1 ? "" : "s") + " in context";
+    if (files.length) return files.length + " file" + (files.length === 1 ? "" : "s") + " added";
+    return "No files yet";
+  }
+
+  /* The one block of project material that rides along with EVERY turn of
+     EVERY chat in the project — title generation included. The chat's own
+     note (the composer's project bar) is part of it too. */
+  function projectContextBlock(chat, opts = {}) {
+    const project = projectOf(chat);
+    if (!project) return "";
+    projInit(project);
+    const files = projReadyFiles(project);
+    const lines = [];
+    lines.push('PROJECT CONTEXT — this chat belongs to the project "' + project.name + '".');
+    lines.push(
+      "The files and instructions below are the user's own material for this project and are already provided. Use them to ground every reply: keep the project's voice, terminology, formats and constraints, and answer this chat's request according to what the user needs and wants. Never ask the user to upload or re-attach these files — they are already in context."
+    );
+    const chatNote = chat && typeof chat.projectNote === "string" ? chat.projectNote.trim() : "";
+    if (project.instructions && project.instructions.trim()) {
+      lines.push("");
+      lines.push("Project instructions (apply to every reply unless this message overrides them):");
+      lines.push(project.instructions.trim());
+    }
+    if (chatNote) {
+      lines.push("");
+      lines.push("This chat's own notes (apply to this chat only):");
+      lines.push(chatNote);
+    }
+    if (files.length) {
+      lines.push("");
+      lines.push("Project files (" + files.length + "):");
+      let used = 0;
+      for (const f of files) {
+        const name = String(f.name || "file").slice(0, 160);
+        const head = "- " + name + " · " + String(f.kind || "text") + " · " + fmtSize(Number(f.size) || 0);
+        let body = projFileTextCapped(f);
+        if (!body.trim()) {
+          lines.push(head + (f.status === "loading" ? " — still being read on the user's device" : " — no readable text"));
+          continue;
+        }
+        const budget = Number(opts.budget) > 0 ? Number(opts.budget) : PROJ_CONTEXT_BUDGET;
+        if (used + body.length > budget) body = body.slice(0, Math.max(0, budget - used));
+        if (!body.trim()) {
+          lines.push(head + " — omitted here for length; ask about this file if it matters");
+          continue;
+        }
+        if (body.length < projFileTextCapped(f).trim().length) {
+          /* say so, so the model knows it is reading an excerpt */
+          lines.push(head);
+          lines.push("【File: " + name + " — excerpt】");
+          lines.push(body.trim() + "\n[… the rest of this file was left out for length; say so if it matters]");
+          lines.push("【End of file】");
+          continue;
+        }
+        used += body.length;
+        lines.push(head);
+        lines.push("【File: " + name + "】");
+        lines.push(body.trim());
+        lines.push("【End of file】");
+      }
+    }
+    lines.push("");
+    lines.push(
+      "Rules: answer for THIS project and THIS chat only. Do not invent facts that are neither in the project files nor in the conversation; when the files do not cover something, say what you are assuming or ask one brief question. Every reply stays inside this chat."
+    );
+    return lines.join("\n");
+  }
+
+  /* ---------------------------------------------------------
+     19b-1. project files — extraction, storage, re-reads
+     --------------------------------------------------------- */
+
+  async function projStoreFile(project, meta, file) {
+    if (!meta) return false;
+    let ok = false;
+    try {
+      const db = await openProjectDB();
+      if (db) {
+        ok = await new Promise((resolve) => {
+          try {
+            const tx = db.transaction("files", "readwrite");
+            tx.objectStore("files").put({
+              id: projFileKey(project.id, meta.id),
+              project: project.id,
+              fileId: meta.id,
+              blob: file,
+              name: meta.name,
+              type: meta.type,
+              size: meta.size,
+              saved: Date.now(),
             });
+            tx.oncomplete = () => resolve(true);
+            tx.onerror = tx.onabort = () => resolve(false);
+          } catch {
+            resolve(false);
           }
-          S.projects.unshift(p);
-          save();
-          closeSheet();
-          renderAll();
-          toast("Project created");
-          setTimeout(() => sheetProject(p), 150);
-        };
-        on($("#npCreate"), "click", create);
-        on(root, "keydown", (e) => {
-          if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+        });
+      }
+    } catch {
+      ok = false;
+    }
+    meta.stored = ok;
+    return ok;
+  }
+  async function projDeleteStored(projectId, fileIds) {
+    try {
+      const db = await openProjectDB();
+      if (!db) return;
+      const tx = db.transaction("files", "readwrite");
+      const store = tx.objectStore("files");
+      for (const fid of fileIds) store.delete(projFileKey(projectId, fid));
+    } catch {}
+  }
+  async function projReadStored(projectId, fileId) {
+    try {
+      const db = await openProjectDB();
+      if (!db) return null;
+      return await new Promise((resolve) => {
+        try {
+          const req = db.transaction("files", "readonly").objectStore("files").get(projFileKey(projectId, fileId));
+          req.onsuccess = () => resolve((req.result && req.result.blob) || null);
+          req.onerror = () => resolve(null);
+        } catch {
+          resolve(null);
+        }
+      });
+    } catch {
+      return null;
+    }
+  }
+
+  /* Read one uploaded file with the same on-device extractor the chat
+     attachments use, and keep its text on the project record. */
+  /* repaint only the project chrome — never the thread, so adding a file from
+     the sheet cannot scroll a live conversation back to the bottom */
+  function refreshProjectSurfaces() {
+    renderProjectBar();
+    updateChatCtxChip();
+    renderWelcomeProject(activeChat());
+  }
+
+  async function projReadIntoMeta(project, meta, blob) {
+    const isImage = /^image\//.test(meta.type) || /\.(png|jpe?g|gif|webp|avif|bmp|svg)$/i.test(meta.name);
+    try {
+      if (isImage) {
+        meta.kind = "image";
+        meta.status = "ready";
+        meta.note = "image — kept in the project, no text to read";
+      } else {
+        const ex = await extractFile(blob);
+        meta.kind = (ex && ex.kind) || "file";
+        meta.text = ex && typeof ex.text === "string" ? ex.text.slice(0, 200000) : "";
+        meta.truncated = Boolean(ex && ex.meta && ex.meta.truncated);
+        meta.status = "ready";
+        if (ex && ex.meta && ex.meta.fallback === "declined") meta.note = "OCR declined — no text read";
+        else if (!meta.text.trim()) meta.note = "no readable text";
+        else meta.note = "";
+      }
+    } catch (err) {
+      meta.status = "error";
+      meta.text = "";
+      meta.note = shortExtractError((err && err.message) || "could not be read");
+    }
+    projTouch(project);
+    refreshProjectSurfaces();
+  }
+
+  /* Add files to a project: a metadata row appears instantly (so the sheet
+     and the prompt report it while it is being read), then the text lands. */
+  async function projAttachFiles(project, fileList, opts = {}) {
+    if (!project) return [];
+    projInit(project);
+    const files = Array.from(fileList || []).filter(Boolean);
+    if (!files.length) return [];
+    const room = Math.max(0, PROJECT_MAX_FILES - projMetaList(project).length);
+    if (room <= 0) {
+      toast("This project already holds " + PROJECT_MAX_FILES + " files — remove one first.");
+      return [];
+    }
+    const take = files.slice(0, room);
+    if (take.length < files.length) toast("Only the first " + take.length + " files were added — " + PROJECT_MAX_FILES + " per project.");
+    const metas = take.map((file) => {
+      const meta = {
+        id: uid(),
+        name: String(file.name || "file").slice(0, 200),
+        size: Number(file.size) || 0,
+        type: String(file.type || ""),
+        kind: "file",
+        status: "loading",
+        text: "",
+        added: Date.now(),
+      };
+      project.files.push(meta);
+      return meta;
+    });
+    projTouch(project);
+    if (typeof opts.onChange === "function") opts.onChange();
+    for (let i = 0; i < take.length; i++) {
+      const meta = metas[i];
+      const file = take[i];
+      await projStoreFile(project, meta, file);
+      await projReadIntoMeta(project, meta, file);
+      if (typeof opts.onChange === "function") opts.onChange();
+    }
+    if (opts.toast !== false) {
+      const bad = metas.filter((m) => m.status === "error").length;
+      toast(
+        bad
+          ? metas.length - bad + " file" + (metas.length - bad === 1 ? "" : "s") + " added · " + bad + " could not be read"
+          : metas.length + " file" + (metas.length === 1 ? "" : "s") + " added to " + project.name
+      );
+    }
+    return metas;
+  }
+
+  async function projReRead(project, meta) {
+    if (!project || !meta) return;
+    meta.status = "loading";
+    projTouch(project);
+    refreshProjectSurfaces();
+    const blob = await projReadStored(project.id, meta.id);
+    if (!blob) {
+      meta.status = "error";
+      meta.note = "the original file is not stored — remove it and add it again";
+      projTouch(project);
+      return;
+    }
+    await projReadIntoMeta(project, meta, blob);
+  }
+
+  /* A real <input type=file> parked inside the sheet; the styled rows click it. */
+  function projectFileInput(root) {
+    let inp = root.querySelector("#pjFileInput");
+    if (!inp) {
+      inp = document.createElement("input");
+      inp.type = "file";
+      inp.multiple = true;
+      inp.id = "pjFileInput";
+      inp.className = "pj-file-input";
+      inp.setAttribute("aria-hidden", "true");
+      inp.tabIndex = -1;
+      root.appendChild(inp);
+    }
+    return inp;
+  }
+
+  /* ---------------------------------------------------------
+     19b-2. project UI — one sheet for create and manage
+     --------------------------------------------------------- */
+
+  const PJ_ACCENTS = ["#c2613f", "#5b7f52", "#4f63a8", "#8a5a86", "#2f6b4f", "#a66a1e", "#52616e", "#a84f68"];
+  function projColor(project) {
+    /* a colour the user picked wins over the derived one */
+    if (project && typeof project.color === "string" && /^#[0-9a-f]{6}$/i.test(project.color)) return project.color;
+    const seed = String((project && (project.id || project.name)) || "p");
+    let h = 0;
+    for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) >>> 0;
+    return PJ_ACCENTS[h % PJ_ACCENTS.length];
+  }
+  function projInitials(name) {
+    const words = String(name || "")
+      .replace(/[^\p{L}\p{N} ]+/gu, " ")
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    if (!words.length) return "P";
+    if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+    return (words[0][0] + words[1][0]).toUpperCase();
+  }
+  function projAgo(ts) {
+    if (!ts) return "";
+    const diff = Date.now() - ts;
+    if (diff < 60e3) return "just now";
+    if (diff < 3600e3) return Math.round(diff / 60e3) + "m ago";
+    if (diff < 86400e3) return Math.round(diff / 3600e3) + "h ago";
+    if (diff < 7 * 86400e3) return Math.round(diff / 86400e3) + "d ago";
+    return new Date(ts).toLocaleDateString([], { day: "numeric", month: "short" });
+  }
+  function projFileBadge(f) {
+    const badge = fileTypeBadge(f && f.name, f && f.type);
+    return '<span class="pjf-ic ' + badge.cls + '">' + icon(badge.icon, "ic sm") + "</span>";
+  }
+  function projFileState(f) {
+    if (!f) return "";
+    if (f.status === "loading") return '<span class="pjf-state is-loading">reading…</span>';
+    if (f.status === "error") return '<span class="pjf-state is-err">' + esc(f.note || "unreadable") + "</span>";
+    if (f.kind === "image") return '<span class="pjf-state">image</span>';
+    const n = projFileText(f).trim().length;
+    if (!n) return '<span class="pjf-state is-warn">' + esc(f.note || "no readable text") + "</span>";
+    const count = n >= 1000 ? Math.round(n / 1000) + "k" : String(n);
+    return '<span class="pjf-state">' + esc(count + " chars read") + (f.truncated ? " · capped" : "") + "</span>";
+  }
+
+  /* the card the project list, the picker and the drawer all share */
+  function projCardHtml(project) {
+    const chats = projChats(project.id);
+    const files = projMetaList(project);
+    const meta = [
+      chats.length + " chat" + (chats.length === 1 ? "" : "s"),
+      files.length + " file" + (files.length === 1 ? "" : "s"),
+      projAgo(project.updated || project.created),
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    const status = projStatus(project);
+    const ready = /in context/.test(status);
+    return (
+      '<span class="pcard-mark" style="--pc:' + projColor(project) + '" aria-hidden="true">' + esc(projInitials(project.name)) + "</span>" +
+      '<span class="pcard-body">' +
+      '<span class="pcard-name">' + esc(project.name) + "</span>" +
+      '<span class="pcard-meta">' + esc(meta) + "</span>" +
+      (project.instructions && project.instructions.trim()
+        ? '<span class="pcard-sub">' + icon("i-instructions", "ic sm") + "<span>" + esc(project.instructions.trim().slice(0, 72)) + "</span></span>"
+        : "") +
+      "</span>" +
+      '<span class="pcard-state' + (ready ? " is-ok" : "") + '"><i class="pcard-dot" aria-hidden="true"></i>' + esc(status) + "</span>" +
+      icon("i-chevron", "ic sm pcard-chev")
+    );
+  }
+
+  /* create and manage are the same sheet: the management view is the create
+     view once the project exists */
+  function sheetNewProject(opts = {}) {
+    /* a create sheet that is already waiting for a name is reused instead of
+       stacking a second empty draft behind it */
+    const openDraft = S.projects.find((p) => p && p._draft);
+    if (openDraft && !opts.attachChat) {
+      const btn = $("#btnSheetClose");
+      if (btn && !$("#sheetWrap").hidden && $("#pjRoot")) {
+        sheetProject(openDraft, { create: true });
+        return;
+      }
+    }
+    /* any abandoned draft from an interrupted flow is discarded first */
+    S.projects = S.projects.filter((p) => !(p && p._draft));
+    const draft = {
+      id: uid(),
+      name: String(opts.name || ""),
+      instructions: String(opts.instructions || ""),
+      files: [],
+      pinned: false,
+      created: Date.now(),
+      updated: Date.now(),
+      _draft: true,
+      _attachChat: opts.attachChat || null,
+    };
+    S.projects.unshift(draft);
+    save();
+    sheetProject(draft, { create: true });
+  }
+
+  function sheetProject(project, opts = {}) {
+    if (!project) return;
+    projInit(project);
+    const creating = !!opts.create || !!project._draft;
+    const state = {
+      tab: creating ? "files" : opts.tab || "chats",
+      confirmDelete: false,
+      name: project.name || "",
+      instructions: project.instructions || "",
+      color: project.color || "",
+    };
+    const rootEl = () => document.getElementById("pjRoot");
+
+    const presets = [
+      "Answer in a warm, concise voice.",
+      "Keep replies short — lead with the answer.",
+      "Use British English.",
+      "Quote the file name when you draw on it.",
+    ];
+
+    /* ---- views ---- */
+    const headView = () => {
+      const color = state.color || projColor(project);
+      if (creating) {
+        return (
+          '<div class="pj-head">' +
+          '<div class="pj-avatar" id="pjAvatar" style="--pc:' + color + '">' +
+          '<span id="pjAvatarText">' + esc(projInitials(state.name || "New project")) + "</span></div>" +
+          '<div class="pj-head-main">' +
+          '<label class="pj-eyebrow" for="pjName">New project</label>' +
+          '<input id="pjName" class="pj-name" type="text" maxlength="80" placeholder="Untitled project" autocomplete="off" spellcheck="false" value="' + esc(state.name) + '">' +
+          '<p class="pj-head-sub">A shared workspace for its files, instructions and chats.</p>' +
+          '<div class="pj-swatches is-inline" role="radiogroup" aria-label="Project colour">' +
+          PJ_ACCENTS.map(
+            (c) =>
+              '<button type="button" class="pj-swatch is-sm' + (c === color ? " on" : "") + '" data-color="' + c + '" ' +
+              'style="--pc:' + c + '" role="radio" aria-checked="' + (c === color) + '" aria-label="' + c + '"></button>'
+          ).join("") +
+          "</div>" +
+          "</div></div>"
+        );
+      }
+      const files = projMetaList(project);
+      const chats = projChats(project.id);
+      return (
+        '<div class="pj-head">' +
+        '<div class="pj-avatar" style="--pc:' + color + '">' + esc(projInitials(project.name)) + "</div>" +
+        '<div class="pj-head-main">' +
+        '<h3 class="pj-title">' + esc(project.name || "Untitled project") + "</h3>" +
+        '<p class="pj-head-sub">' +
+        esc(
+          files.length + " file" + (files.length === 1 ? "" : "s") + " · " +
+          chats.length + " chat" + (chats.length === 1 ? "" : "s") + " · " +
+          projKbText(project)
+        ) +
+        "</p></div>" +
+        '<button type="button" class="pj-icon" id="pjSettingsToggle" aria-label="Project settings" aria-pressed="' + (state.tab === "settings") + '">' +
+        icon("i-sliders", "ic") + "</button>" +
+        "</div>"
+      );
+    };
+
+    const tabsView = () => {
+      if (creating) return "";
+      const files = projMetaList(project);
+      const chats = projChats(project.id).length;
+      return (
+        '<div class="pj-tabs" id="pjTabs" role="tablist">' +
+        [
+          ["chats", "Chats", chats],
+          ["files", "Files", files.length],
+          ["instructions", "Instructions", 0],
+        ]
+          .map(
+            ([id, label, n]) =>
+              '<button type="button" role="tab" data-t="' + id + '" aria-selected="' + (state.tab === id) + '" class="' + (state.tab === id ? "on" : "") + '">' +
+              label + (n ? '<span class="pj-tab-n">' + n + "</span>" : "") +
+              "</button>"
+          )
+          .join("") +
+        "</div>"
+      );
+    };
+
+    const chatsView = () => {
+      const chats = projChats(project.id).sort((a, b) => (b.updated || 0) - (a.updated || 0));
+      return (
+        '<button type="button" class="pj-newchat" id="pjNewChat">' +
+        '<span class="pj-newchat-ic">' + icon("i-plus", "ic sm") + "</span>" +
+        "<span>New chat in this project</span>" +
+        "</button>" +
+        (chats.length
+          ? '<div class="pj-chat-list">' +
+            chats
+              .map((c) => {
+                const n = (c.msgs || []).filter((m) => !m.hidden).length;
+                return (
+                  '<button type="button" class="pj-chat" data-c="' + esc(c.id) + '">' +
+                  '<span class="pj-chat-main"><span class="pj-chat-t">' + esc(c.title) + "</span>" +
+                  '<span class="pj-chat-m">' + esc(n + " message" + (n === 1 ? "" : "s") + " · " + projAgo(c.updated || c.created)) + "</span></span>" +
+                  icon("i-chevron", "ic sm") +
+                  "</button>"
+                );
+              })
+              .join("") +
+            "</div>"
+          : '<div class="pj-empty"><span class="pj-empty-ic">' + icon("i-chat-add", "ic") + "</span>" +
+            "<b>No chats yet</b><span>Start one — it stays inside this project with its files and instructions in reach.</span></div>")
+      );
+    };
+
+    const filesView = () => {
+      const files = projMetaList(project);
+      return (
+        '<div class="pj-drop" id="pjDrop" role="button" tabindex="0" aria-label="Add files to this project">' +
+        '<span class="pj-drop-ic">' + icon("i-upload", "ic") + "</span>" +
+        '<span class="pj-drop-main"><b>Add files to this project</b>' +
+        "<small>PDF, Word, sheets, text, code and images. Read once on this device, used by every chat.</small></span>" +
+        '<span class="pj-btn ghost is-compact">Choose files</span>' +
+        "</div>" +
+        (files.length
+          ? '<div class="pj-file-list">' +
+            files
+              .map(
+                (f) =>
+                  '<div class="pjf" data-f="' + esc(f.id) + '">' +
+                  projFileBadge(f) +
+                  '<span class="pjf-main"><span class="pjf-name">' + esc(f.name) + "</span>" +
+                  '<span class="pjf-sub">' + esc(fmtSize(f.size)) + " · " + projFileState(f) + "</span></span>" +
+                  '<button type="button" class="pjf-act" data-fopen="' + esc(f.id) + '" title="Save a copy" aria-label="Save a copy of ' + esc(f.name) + '">' + icon("i-download", "ic sm") + "</button>" +
+                  '<button type="button" class="pjf-act" data-fread="' + esc(f.id) + '" title="Read it again" aria-label="Read ' + esc(f.name) + ' again">' + icon("i-refresh", "ic sm") + "</button>" +
+                  '<button type="button" class="pjf-act is-del" data-fdel="' + esc(f.id) + '" title="Remove from the project" aria-label="Remove ' + esc(f.name) + '">' + icon("i-x", "ic sm") + "</button>" +
+                  "</div>"
+              )
+              .join("") +
+            "</div>"
+          : '<p class="pj-note">Every answer in this project is grounded in these files. Nothing leaves your device.</p>')
+      );
+    };
+
+    const instructionsView = () => (
+      '<div class="pj-field">' +
+      '<label class="pj-eyebrow" for="pjInstr">Standing instructions</label>' +
+      '<p class="pj-hint">Read by the assistant on every reply in this project. Leave it empty for none.</p>' +
+      '<textarea id="pjInstr" class="pj-textarea" rows="6" placeholder="Write like a senior editor. Keep replies short. Prefer tables over long prose.">' +
+      esc(state.instructions) +
+      "</textarea>" +
+      '<div class="pj-presets">' +
+      presets.map((t) => '<button type="button" class="pj-preset" data-preset="' + esc(t) + '">' + esc(t) + "</button>").join("") +
+      "</div>" +
+      (creating ? "" : '<div class="pj-inline-actions"><button type="button" class="pj-btn primary is-compact" id="pjSaveInstr">Save instructions</button></div>') +
+      "</div>"
+    );
+
+    const settingsView = () => {
+      if (!state.color) state.color = projColor(project);
+      const nChats = projChats(project.id).length;
+      const nFiles = projMetaList(project).length;
+      const active = projColor(project);
+      return (
+        '<div class="pj-field">' +
+        '<label class="pj-eyebrow" for="pjNameMgmt">Project name</label>' +
+        '<input id="pjNameMgmt" class="pj-input" type="text" maxlength="80" value="' + esc(state.name) + '" placeholder="Project name">' +
+        "</div>" +
+        '<div class="pj-field">' +
+        '<span class="pj-eyebrow">Colour</span>' +
+        '<div class="pj-swatches" role="radiogroup" aria-label="Project colour">' +
+        PJ_ACCENTS.map(
+          (c) =>
+            '<button type="button" class="pj-swatch' + (c === active ? " on" : "") + '" data-color="' + c + '" ' +
+            'style="--pc:' + c + '" role="radio" aria-checked="' + (c === active) + '" aria-label="' + c + '"' +
+            (c === active ? ' aria-current="true"' : "") + "></button>"
+        ).join("") +
+        "</div>" +
+        "</div>" +
+        '<div class="pj-summary">' +
+        '<span><b>' + nChats + "</b> " + (nChats === 1 ? "chat" : "chats") + "</span>" +
+        '<span><b>' + nFiles + "</b> " + (nFiles === 1 ? "file" : "files") + "</span>" +
+        '<span>' + (String(project.instructions || "").trim() ? "instructions on" : "no instructions") + "</span>" +
+        "</div>" +
+        '<div class="pj-inline-actions"><button type="button" class="pj-btn primary is-compact" id="pjSaveManage">Save changes</button></div>' +
+        '<div class="pj-danger">' +
+        (state.confirmDelete
+          ? '<p class="pj-danger-note">Delete <b>' + esc(project.name || "this project") + "</b>? Its " + nChats + " chat" + (nChats === 1 ? "" : "s") + " and every stored file leave this device permanently.</p>" +
+            '<div class="pj-inline-actions"><button type="button" class="pj-btn ghost is-compact" id="pjCancelDelete">Keep it</button>' +
+            '<button type="button" class="pj-btn danger is-compact" id="pjDeleteNow">Delete project</button></div>'
+          : '<div class="pj-inline-actions"><button type="button" class="pj-btn ghost is-compact" id="pjAskDelete">Delete project…</button>' +
+            '<button type="button" class="pj-btn ghost is-compact" id="pjExport">Export project</button></div>') +
+        "</div>"
+      );
+    };
+
+    const bodyView = () => {
+      if (creating) return state.tab === "instructions" ? instructionsView() : filesView();
+      if (state.tab === "chats") return chatsView();
+      if (state.tab === "files") return filesView();
+      if (state.tab === "instructions") return instructionsView();
+      return settingsView();
+    };
+
+    const footView = () => {
+      if (!creating) return "";
+      return (
+        '<div class="pj-foot">' +
+        '<button type="button" class="pj-foot-switch" id="pjModeSwitch">' +
+        (state.tab === "instructions" ? "Add files instead" : "Add instructions instead") +
+        "</button>" +
+        '<span class="grow"></span>' +
+        '<button type="button" class="pj-btn ghost" id="pjCancel">Cancel</button>' +
+        '<button type="button" class="pj-btn primary" id="pjCreate">Create project</button>' +
+        "</div>"
+      );
+    };
+
+    const shell = () =>
+      '<div class="pj-sheet" id="pjRoot">' +
+      headView() +
+      tabsView() +
+      '<div class="pj-body" id="pjBody">' + bodyView() + "</div>" +
+      footView() +
+      "</div>";
+
+    /* ---- wiring ---- */
+    const paint = () => {
+      const root = rootEl();
+      if (!root) return;
+      const body = root.querySelector("#pjBody");
+      if (!body) return;
+      body.innerHTML = bodyView();
+      const foot = root.querySelector(".pj-foot");
+      if (creating && foot) {
+        const sw = foot.querySelector("#pjModeSwitch");
+        if (sw) sw.textContent = state.tab === "instructions" ? "Add files instead" : "Add instructions instead";
+      }
+      wireBody();
+    };
+
+    const syncInputs = (root) => {
+      const n = root.querySelector("#pjName, #pjNameMgmt");
+      if (n) state.name = n.value;
+      const i = root.querySelector("#pjInstr");
+      if (i) state.instructions = i.value;
+      return { name: state.name, instructions: state.instructions };
+    };
+
+    const create = () => {
+      const root = rootEl();
+      if (!root) return;
+      syncInputs(root);
+      const name = String(state.name || "").trim();
+      if (!name) {
+        toast("Give the project a name");
+        const inp = root.querySelector("#pjName");
+        if (inp) {
+          inp.focus();
+          inp.classList.remove("is-shake");
+          void inp.offsetWidth;
+          inp.classList.add("is-shake");
+        }
+        return;
+      }
+      project.name = name;
+      project.instructions = String(state.instructions || "").trim();
+      if (state.color) project.color = state.color;
+      project.updated = Date.now();
+      delete project._draft;
+      const attach = project._attachChat;
+      delete project._attachChat;
+      if (attach && S.chats.some((c) => c.id === attach.id)) {
+        attach.project = project.id;
+        S.activeChatId = attach.id;
+      }
+      S.section = "projects";
+      $$(".tab").forEach((t) => t.classList.toggle("is-on", t.dataset.section === "projects"));
+      save(true);
+      renderAll();
+      closeSheet();
+      toast("Project created");
+      const live = S.projects.find((x) => x.id === project.id);
+      if (live) setTimeout(() => sheetProject(live), 170);
+    };
+
+    const openPicker = () => {
+      const root = rootEl();
+      if (!root) return;
+      const inp = projectFileInput(root);
+      inp.onchange = async () => {
+        const files = Array.from(inp.files || []);
+        inp.value = "";
+        if (!files.length) return;
+        state.tab = "files";
+        paint();
+        await projAttachFiles(project, files, {
+          onChange: () => {
+            const r = rootEl();
+            if (r && r.querySelector("#pjBody")) paint();
+          },
+        });
+        paint();
+      };
+      inp.click();
+    };
+
+    const openStored = async (f) => {
+      const blob = await projReadStored(project.id, f.id);
+      if (!blob) return toast("This file is not stored on this device — add it again to keep a copy.");
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = f.name || "file";
+      a.rel = "noopener";
+      a.style.position = "fixed";
+      a.style.opacity = "0";
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => {
+        a.remove();
+        URL.revokeObjectURL(url);
+      }, 2500);
+      toast("Saving " + f.name + " to your device");
+    };
+
+    /* static chrome (head, tabs) survives paint(); bind it exactly once so a
+       tab switch cannot stack duplicate listeners */
+    const bindOnce = (el, ev, fn) => {
+      if (!el) return;
+      const key = "bound" + ev;
+      if (el.dataset[key]) return;
+      el.dataset[key] = "1";
+      on(el, ev, fn);
+    };
+    function wireBody() {
+      const root = rootEl();
+      if (!root) return;
+      const body = root.querySelector("#pjBody");
+      if (!body) return;
+      const nameInp = root.querySelector("#pjName");
+      if (nameInp) {
+        bindOnce(nameInp, "input", () => {
+          state.name = nameInp.value;
+          const av = root.querySelector("#pjAvatarText");
+          if (av) av.textContent = projInitials(nameInp.value || "New project");
+        });
+        bindOnce(nameInp, "keydown", (e) => {
+          if (e.key === "Enter") {
             e.preventDefault();
             create();
           }
         });
-        setTimeout(() => $("#npName") && $("#npName").focus(), 120);
+      }
+      const mgmtInp = root.querySelector("#pjNameMgmt");
+      if (mgmtInp) on(mgmtInp, "input", () => (state.name = mgmtInp.value));
+      const instr = root.querySelector("#pjInstr");
+      if (instr) {
+        on(instr, "input", () => (state.instructions = instr.value));
+        on(instr, "keydown", (e) => {
+          if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+            e.preventDefault();
+            if (creating) create();
+            else saveInstructions();
+          }
+        });
+      }
+      body.querySelectorAll(".pj-preset").forEach((b) =>
+        on(b, "click", () => {
+          const ta = root.querySelector("#pjInstr");
+          if (!ta) return;
+          const add = b.dataset.preset || "";
+          const cur = ta.value.trim();
+          ta.value = cur && !cur.includes(add) ? cur.replace(/\s+$/, "") + "\n" + add : add;
+          state.instructions = ta.value;
+          ta.focus();
+        })
+      );
+      root.querySelectorAll("#pjTabs button[data-t]").forEach((b) =>
+        bindOnce(b, "click", () => {
+          state.tab = b.dataset.t;
+          root.querySelectorAll("#pjTabs button[data-t]").forEach((x) => {
+            x.classList.toggle("on", x === b);
+            x.setAttribute("aria-selected", String(x === b));
+          });
+          paint();
+        })
+      );
+      bindOnce(root.querySelector("#pjSettingsToggle"), "click", () => {
+        syncInputs(root);
+        state.tab = state.tab === "settings" ? "chats" : "settings";
+        const r = rootEl();
+        if (r) {
+          r.innerHTML = shell();
+          wireBody();
+        }
+      });
+      const drop = body.querySelector("#pjDrop");
+      on(drop, "click", openPicker);
+      on(drop, "keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          openPicker();
+        }
+      });
+      /* dropping a folder of files straight onto the zone — the browsers that
+         support it get the same path as the picker, with a live highlight */
+      if (drop) {
+        let depth = 0;
+        const over = () => drop.classList.add("is-over");
+        const out = () => {
+          depth = 0;
+          drop.classList.remove("is-over");
+        };
+        on(drop, "dragenter", (e) => {
+          e.preventDefault();
+          depth += 1;
+          over();
+        });
+        on(drop, "dragover", (e) => {
+          e.preventDefault();
+          if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+          over();
+        });
+        on(drop, "dragleave", (e) => {
+          e.preventDefault();
+          depth -= 1;
+          if (depth <= 0) out();
+        });
+        on(drop, "drop", async (e) => {
+          e.preventDefault();
+          out();
+          const list = e.dataTransfer && e.dataTransfer.files;
+          if (!list || !list.length) return;
+          const metas = await projAttachFiles(project, list, { toast: false, onChange: paint });
+          if (metas.length) toast(metas.length + (metas.length === 1 ? " file" : " files") + " added to " + project.name);
+          paint();
+        });
+      }
+      /* the whole sheet accepts a drop, but only the zone lights up — the
+         window-level guard stops the browser from navigating away */
+      if (!body.dataset.dropGuard) {
+        body.dataset.dropGuard = "1";
+        const stop = (e) => {
+          if (e.target.closest && e.target.closest("#pjDrop")) return;
+          if (e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], "Files") >= 0) e.preventDefault();
+        };
+        on(body, "dragover", stop);
+        on(body, "drop", stop);
+      }
+      body.querySelectorAll("[data-fopen]").forEach((b) =>
+        on(b, "click", () => {
+          const f = projMetaList(project).find((x) => x.id === b.dataset.fopen);
+          if (f) openStored(f);
+        })
+      );
+      body.querySelectorAll("[data-fread]").forEach((b) =>
+        on(b, "click", async () => {
+          const f = projMetaList(project).find((x) => x.id === b.dataset.fread);
+          if (!f) return;
+          toast("Reading " + f.name + " again…");
+          await projReRead(project, f);
+          paint();
+        })
+      );
+      body.querySelectorAll("[data-fdel]").forEach((b) =>
+        on(b, "click", async () => {
+          const id = b.dataset.fdel;
+          const f = projMetaList(project).find((x) => x.id === id);
+          if (!f) return;
+          project.files = projMetaList(project).filter((x) => x.id !== id);
+          projTouch(project);
+          await projDeleteStored(project.id, [id]);
+          refreshProjectSurfaces();
+          paint();
+          toast("Removed " + f.name + " from the project");
+        })
+      );
+      on(body.querySelector("#pjNewChat"), "click", () => startProjectChat(project));
+      body.querySelectorAll("button[data-c]").forEach((b) =>
+        on(b, "click", () => {
+          S.activeChatId = b.dataset.c;
+          S.section = "chats";
+          $$(".tab").forEach((t) => t.classList.toggle("is-on", t.dataset.section === "chats"));
+          save();
+          closeSheet();
+          renderAll();
+          closeDrawer();
+        })
+      );
+      on(body.querySelector("#pjSaveInstr"), "click", () => saveInstructions());
+      /* the swatches choose a colour now; the value is kept on the project and
+         applied everywhere the project shows (drawer, bars, marks, welcome) */
+      body.querySelectorAll(".pj-swatch[data-color]").forEach((b) =>
+        bindOnce(b, "click", () => {
+          const c = String(b.dataset.color || "");
+          if (!/^#[0-9a-f]{6}$/i.test(c)) return;
+          state.color = c;
+          project.color = c;
+          project.updated = Date.now();
+          save(true); // a colour is a deliberate choice — write it through now
+          body.querySelectorAll(".pj-swatch[data-color]").forEach((x) => {
+            const on_ = x.dataset.color === c;
+            x.classList.toggle("on", on_);
+            x.setAttribute("aria-checked", String(on_));
+            if (on_) x.setAttribute("aria-current", "true");
+            else x.removeAttribute("aria-current");
+          });
+          const av = rootEl() && rootEl().querySelector(".pj-avatar");
+          if (av) av.style.setProperty("--pc", c);
+          renderList();
+          renderProjectBar();
+          toast("Colour updated");
+        })
+      );
+      on(body.querySelector("#pjSaveManage"), "click", () => {
+        syncInputs(root);
+        const next = String(state.name || "").trim();
+        if (!next) return toast("Give the project a name");
+        project.name = next;
+        project.updated = Date.now();
+        save();
+        renderAll();
+        const r = rootEl();
+        if (r) {
+          r.innerHTML = shell();
+          wireBody();
+        }
+        toast("Project saved");
+      });
+      on(body.querySelector("#pjAskDelete"), "click", () => {
+        syncInputs(root);
+        state.confirmDelete = true;
+        paint();
+      });
+      on(body.querySelector("#pjCancelDelete"), "click", () => {
+        state.confirmDelete = false;
+        paint();
+      });
+      on(body.querySelector("#pjDeleteNow"), "click", () => deleteProject(project));
+      on(body.querySelector("#pjExport"), "click", () => exportProject(project));
+    }
+
+    function saveInstructions() {
+      const root = rootEl();
+      if (root) syncInputs(root);
+      project.instructions = String(state.instructions || "").trim();
+      project.updated = Date.now();
+      save();
+      renderAll();
+      toast("Instructions saved");
+    }
+
+    /* ---- open the sheet once; everything after repaints in place ---- */
+    openSheet(
+      "",
+      shell(),
+      () => {
+        const root = rootEl();
+        if (!root) return;
+        wireBody();
+        on(root.querySelector("#pjCancel"), "click", () => {
+          if (creating && project._draft) {
+            S.projects = S.projects.filter((x) => x.id !== project.id);
+            save();
+            renderProjects();
+          }
+          closeSheet();
+        });
+        on(root.querySelector("#pjCreate"), "click", create);
+        on(root.querySelector("#pjModeSwitch"), "click", () => {
+          state.tab = state.tab === "instructions" ? "files" : "instructions";
+          paint();
+        });
+        /* colour chips live in the head, so they are wired here once — a
+           create sheet and a manage sheet share the same behaviour */
+        const wireSwatches = () => {
+          root.querySelectorAll(".pj-swatch[data-color]").forEach((b) =>
+            bindOnce(b, "click", () => {
+              const c = String(b.dataset.color || "");
+              if (!/^#[0-9a-f]{6}$/i.test(c)) return;
+              state.color = c;
+              root.querySelectorAll(".pj-swatch[data-color]").forEach((x) => {
+                const on_ = x.dataset.color === c;
+                x.classList.toggle("on", on_);
+                x.setAttribute("aria-checked", String(on_));
+              });
+              const av = root.querySelector(".pj-avatar");
+              if (av) av.style.setProperty("--pc", c);
+              if (creating) project.color = c;
+              else {
+                project.color = c;
+                project.updated = Date.now();
+                save(true);
+                renderList();
+                renderProjectBar();
+              }
+            })
+          );
+        };
+        wireSwatches();
+        if (creating) {
+          const inp = root.querySelector("#pjName");
+          if (inp) setTimeout(() => inp.focus(), 80);
+        }
+      },
+      () => {
+        /* closing a brand-new, unnamed project discards it instead of leaving
+           an empty "Untitled project" behind */
+        if (creating && project._draft) {
+          S.projects = S.projects.filter((x) => x.id !== project.id);
+          save();
+          renderProjects();
+        }
       }
     );
   }
 
-  function sheetProject(p) {
-    if (!p) return;
-    const tabs = ["Chats", "Settings"];
-    const body = () => {
-      if (p._tab === "Chats") {
-        const chats = S.chats.filter((c) => c.project === p.id);
-        return `<div class="btnrow"><button class="btn" id="pjNewChat">+ New chat in this project</button></div>
-          <div class="list-pick" id="pjChats">
-            ${
-              chats.length
-                ? chats
-                    .map(
-                      (c) =>
-                        `<button data-c="${c.id}"><span class="m"><b>${esc(c.title)}</b><small>${c.msgs.length} message(s)</small></span>${icon("i-chevron", "ic sm")}</button>`
-                    )
-                    .join("")
-                : `<div class="list-empty">No chats in this project yet.</div>`
-            }
-          </div>`;
-      }
-      if (p._tab === "Settings") {
-        return `<div class="field"><label>Name</label><input type="text" id="pjName" value="${esc(p.name)}"></div>
-          <div class="field"><label>Standing instructions</label><textarea id="pjInstr">${esc(p.instructions || "")}</textarea></div>
-          <div class="btnrow">
-            <button class="btn" id="pjSave">Save</button>
-            <button class="btn ghost" id="pjExport">Export project</button>
-            <button class="btn danger" id="pjDelete">Delete project</button>
-          </div>`;
-      }
-    };
-
-    const render = () => {
-      openSheet(
-        p.name,
-        `<div class="seg" id="pjTabs" style="margin:6px 0 10px">${tabs.map((t) => `<button data-t="${t}" class="${(p._tab || "Chats") === t ? "on" : ""}">${t}</button>`).join("")}</div>
-         <div id="pjBody">${body()}</div>`,
-        (root) => {
-          on($("#pjTabs"), "click", (e) => {
-            const b = e.target.closest("button[data-t]");
-            if (!b) return;
-            p._tab = b.dataset.t;
-            render();
-          });
-          wireProjectTab(p, root);
-        }
-      );
-    };
-    render();
+  function deleteProject(project) {
+    if (!project) return;
+    const ids = projMetaList(project).map((f) => f.id);
+    S.projects = S.projects.filter((x) => x.id !== project.id);
+    for (const c of S.chats) if (c && c.project === project.id) c.project = null;
+    save(true);
+    projDeleteStored(project.id, ids).catch(() => {});
+    closeSheet();
+    renderAll();
+    toast("Project deleted");
   }
 
-  function wireProjectTab(p, root) {
-    const on1 = (sel, ev, fn) => on($(sel, root), ev, fn);
-    if (p._tab === "Chats") {
-      on1("#pjNewChat", "click", () => {
-        const c = newChat({ project: p.id, title: p.name });
-        c.project = p.id;
-        save();
-        closeSheet();
-        toast("Chat created in " + p.name);
-        $("#input").focus();
-      });
-      on(root, "click", (e) => {
-        const b = e.target.closest("button[data-c]");
-        if (!b) return;
-        S.activeChatId = b.dataset.c;
-        save();
-        closeSheet();
-        renderAll();
-      });
-    } else if (p._tab === "Settings") {
-      on1("#pjSave", "click", () => {
-        p.name = $("#pjName", root).value.trim() || p.name;
-        p.instructions = $("#pjInstr", root).value.trim();
-        save();
-        sheetProject(p);
-        toast("Project saved");
-      });
-      on1("#pjExport", "click", () => {
-        const chats = S.chats.filter((c) => c.project === p.id);
-        const out = [
-          `# ${p.name}`,
-          "",
-          p.instructions ? `## Instructions\n\n${p.instructions}` : "",
-          "",
-          ...chats.map(
-            (c) =>
-              `## ${c.title}\n\n` + c.msgs.map((m) => `**${m.role === "user" ? "You" : "OpenChat"}:** ${m.content}`).join("\n\n")
-          ),
-        ]
-          .filter(Boolean)
-          .join("\n");
-        download(p.name.replace(/[^\w.-]+/g, "_") + ".md", out, "text/markdown");
-        toast("Project exported");
-      });
-      on1("#pjDelete", "click", () => {
-        if (!confirm(`Delete the project "${p.name}" and its files?`)) return;
-        S.projects = S.projects.filter((x) => x.id !== p.id);
-        S.chats.forEach((c) => c.project === p.id && (c.project = null));
-        save();
-        closeSheet();
-        renderAll();
-        toast("Project deleted");
-      });
+  function exportProject(project) {
+    if (!project) return;
+    const chats = projChats(project.id).sort((a, b) => (a.created || 0) - (b.created || 0));
+    const files = projMetaList(project);
+    const out = [
+      "# " + project.name,
+      "",
+      "Created " + new Date(project.created || Date.now()).toLocaleString(),
+      "",
+      project.instructions && project.instructions.trim() ? "## Instructions\n\n" + project.instructions.trim() + "\n" : "",
+      files.length ? "## Files\n\n" + files.map((f) => "- " + f.name + " (" + fmtSize(f.size) + ", " + (f.kind || "text") + ")").join("\n") + "\n" : "",
+      ...chats.map((c) => {
+        const lines = ["## " + c.title, ""];
+        for (const m of c.msgs || []) {
+          if (m.hidden) continue;
+          const visible = m.role === "assistant" ? visibleDocumentText(m.content) : String(m.content || "");
+          lines.push("**" + (m.role === "user" ? "You" : "OpenChat") + ":** " + visible, "");
+        }
+        return lines.join("\n");
+      }),
+    ]
+      .filter((x) => x !== undefined)
+      .join("\n");
+    download(String(project.name || "project").replace(/[^\w.-]+/g, "_") + ".md", out, "text/markdown");
+    toast("Project exported");
+  }
+
+  /* every chat of a project is created and opened here — inside the project */
+  function startProjectChat(project) {
+    if (!project) return null;
+    projInit(project);
+    S.incognito = false;
+    $("#btnIncognito").setAttribute("aria-pressed", "false");
+    /* an unnamed draft is not a project yet: name it first instead of
+       opening a chat that has nowhere to live */
+    if (project._draft) {
+      sheetProject(project, { create: true });
+      return null;
     }
+    const c = newChat({ project: project.id, title: "New chat" });
+    if (!c || c.project !== project.id) {
+      /* a chat is never created half-inside a project: if the project is
+         gone or a draft, refuse instead of silently falling back */
+      if (c) {
+        S.chats = S.chats.filter((x) => x.id !== c.id);
+        if (S.activeChatId === c.id) S.activeChatId = null;
+      }
+      toast("Name the project first — then its chats can start.");
+      return null;
+    }
+    S.section = "chats";
+    save(true);
+    closeSheet();
+    renderAll();
+    closeDrawer();
+    const inp = $("#input");
+    if (inp) inp.focus();
+    return c;
+  }
+
+  /* ---------------------------------------------------------
+     19b-3. project state in the app chrome
+     --------------------------------------------------------- */
+  function renderProjects() {
+    renderList();
+    renderProjectBar();
+    updateChatCtxChip();
+  }
+  function renderProjectBar() {
+    const bar = $("#projBar");
+    if (!bar) return;
+    const barChat = activeChat();
+    const project = projectOf(barChat);
+    bar.hidden = !project;
+    const appEl = $("#app");
+    if (appEl) appEl.classList.toggle("in-project", !!project);
+    if (!project) return;
+    projInit(project);
+    bar.style.setProperty("--pc", projColor(project));
+    $("#projBarName").textContent = project.name;
+    const chats = projChats(project.id).length;
+    const files = projMetaList(project).length;
+    const withText = projReadyFiles(project).filter((f) => projFileText(f).trim()).length;
+    $("#projBarMeta").textContent =
+      (withText
+        ? withText + " file" + (withText === 1 ? "" : "s") + " in context"
+        : files
+        ? files + " file" + (files === 1 ? "" : "s") + " · reading"
+        : "no files yet") +
+      " · " +
+      chats + " chat" + (chats === 1 ? "" : "s") +
+      (project.instructions && project.instructions.trim() ? " · instructions" : "");
+    const ctxBtn = $("#projBarContext");
+    if (ctxBtn) ctxBtn.title = "Project context — " + (projContextSummary(project) || "no files or instructions yet");
+  }
+  function updateChatCtxChip() {
+    const chip = $("#chatCtx");
+    if (!chip) return;
+    const chipChat = activeChat();
+    const project = projectOf(chipChat);
+    if (!project) {
+      chip.hidden = true;
+      return;
+    }
+    projInit(project);
+    const summary = projContextSummary(project);
+    chip.hidden = !summary;
+    if (summary) $("#chatCtxLabel").textContent = summary;
+  }
+
+  /* ---------------- move a chat into (or out of) a project ---------------- */
+  function moveChatToProject(chat) {
+    if (!chat) return;
+    const current = chat.project || "";
+    const rows = S.projects
+      .filter((p) => p && !p._draft)
+      .slice()
+      .sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || (b.updated || 0) - (a.updated || 0))
+      .map(
+        (p) =>
+          '<button type="button" class="pcard-row' + (p.id === current ? " on" : "") + '" data-p="' + esc(p.id) + '">' +
+          projCardHtml(p) +
+          "</button>"
+      )
+      .join("");
+    openSheet(
+      "Move chat",
+      '<div class="pj-picker">' +
+        '<button type="button" class="pcard-row is-none' + (!current ? " on" : "") + '" data-p="">' +
+        '<span class="pcard-mark is-none" aria-hidden="true">' + icon("i-chat", "ic sm") + "</span>" +
+        '<span class="pcard-body"><span class="pcard-name">Main chats</span><span class="pcard-meta">No project context</span></span>' +
+        (!current ? icon("i-check", "ic sm pcard-check") : "") +
+        "</button>" +
+        (rows ? '<div class="pj-picker-sep">Projects</div>' + rows : '<div class="pj-empty slim"><span>No projects yet.</span></div>') +
+        "</div>" +
+        '<div class="pj-foot"><span class="grow"></span><button type="button" class="pj-btn ghost is-compact" id="pkNew">' +
+        icon("i-project-add", "ic sm") + "<span>New project</span></button></div>",
+      (root) => {
+        root.querySelectorAll(".pcard-row[data-p]").forEach((b) =>
+          on(b, "click", () => {
+            chat.project = b.dataset.p || null;
+            save(true);
+            closeSheet();
+            renderAll();
+            const project = projById(chat.project);
+            toast(project ? "Moved into " + project.name : "Moved to main chats");
+          })
+        );
+        on(root.querySelector("#pkNew"), "click", () => {
+          closeSheet();
+          sheetNewProject({ attachChat: chat });
+        });
+      }
+    );
   }
 
   /* ---------- direct PDF (no library, no print dialog) ---------- */
@@ -8858,6 +10180,35 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       const p = ensureProject();
       if (p) sheetProject(p);
     });
+    /* the composer's project bar */
+    on($("#projBarChip"), "click", () => {
+      const p = ensureProject();
+      if (p) sheetProject(p);
+    });
+    on($("#projBarChip"), "keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        const p = ensureProject();
+        if (p) sheetProject(p);
+      }
+    });
+    on($("#projBarContext"), "click", () => {
+      const p = ensureProject();
+      if (p) sheetProject(p, { tab: "files" });
+    });
+    on($("#projBarExit"), "click", () => {
+      const c = activeChat();
+      const p = projectOf(c);
+      if (!c || !p) return;
+      c.project = null;
+      save(true);
+      renderAll();
+      toast("Moved out of " + p.name);
+    });
+    on($("#chatCtx"), "click", () => {
+      const p = ensureProject();
+      if (p) sheetProject(p, { tab: "files" });
+    });
     on($("#btnTopSearch"), "click", () => {
       openDrawer();
       $("#searchInput").focus();
@@ -8879,7 +10230,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       S.section = b.dataset.section;
       $$(".tab").forEach((t) => t.classList.toggle("is-on", t === b));
       renderList();
-      if (S.section === "projects" && !S.projects.length) sheetNewProject();
+      if (S.section === "projects" && !S.projects.filter((p) => !p._draft).length) sheetNewProject();
       if (S.section === "tasks" && !S.tasks.length) sheetTasks();
     });
     on($("#searchInput"), "input", renderList);
@@ -9456,6 +10807,21 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       sheetNewProject,
       ensureProject,
       toast,
+      // project internals, for the regression tests and hands-on debugging
+      __test: {
+        projAttachFiles,
+        projectContextBlock,
+        generateChatTitle,
+        moveChatToProject,
+        isMainChat,
+        startProjectChat,
+        deleteProject,
+        projMetaList,
+        projChats,
+        renderAll,
+        renderProjectBar,
+        updateChatCtxChip,
+      },
     };
     // browser-local file-extraction tools (clawpdf / officeParser / native
     // chunked text / litert-ocr). Loaded lazily so boot and extraction stay
