@@ -536,6 +536,55 @@ const done = (code) => { kids.forEach((c) => { try { c.kill("SIGTERM"); } catch 
   })();
 
   /* ============================================================
+     3f. a full disk never costs the conversation
+     ============================================================
+     The feature stores the extracted text of every attachment inside the
+     chat (up to 120k characters each), so a few long documents can fill the
+     browser's storage on their own. Saving used to stop shrinking at one
+     chat, so a single oversized conversation saved NOTHING — losing the
+     settings, the projects and every rating too. */
+  const fill = () => {
+    const big = [];
+    for (let t = 0; t < 20; t++) {
+      big.push({ id: "bu" + t, role: "user", created: 1, content: "q " + t,
+        files: [1, 2, 3].map((k) => ({ name: "f" + t + k, kind: "pdf", text: "enterprise revenue margin ".repeat(4300) })) });
+      big.push({ id: "ba" + t, role: "assistant", created: 1, content: "answer ".repeat(100),
+        trace: [{ step: "Prepare", detail: "", status: "ok", ms: 0 }], rating: { score: 4, why: "ok" } });
+    }
+    return big;
+  };
+  const bigChat = { id: "bigc", title: "Big", titled: true, created: 1, updated: 1, msgs: fill() };
+  const savedChats = chat.msgs.slice();
+  const savedChatsAll = window.OpenChat.S.chats.slice();
+  window.OpenChat.S.chats = [bigChat];
+  window.OpenChat.S.activeChatId = "bigc";
+  window.OpenChat.__test.save();
+  await new Promise((r) => setTimeout(r, 150));
+  const storedRaw = window.localStorage.getItem("openchat.v1");
+  check("storage: an oversized chat still stores something", !!storedRaw && storedRaw.length > 0);
+  if (storedRaw) {
+    let st = null;
+    try { st = JSON.parse(storedRaw); } catch {}
+    check("storage: the stored payload parses", !!st);
+    if (st) {
+      check("storage: the newest chat is kept", st.chats.length >= 1, String(st.chats.length));
+      const kept = st.chats[st.chats.length - 1];
+      check("storage: the conversation is not empty", kept.msgs.length > 0, String(kept.msgs.length));
+      check("storage: ratings survive a full disk", kept.msgs.some((m) => m.rating), String(kept.msgs.filter((m) => m.rating).length) + " rated");
+      check("storage: traces survive a full disk", kept.msgs.some((m) => m.trace), String(kept.msgs.filter((m) => m.trace).length) + " with a trace");
+      check("storage: settings survive a full disk", !!(st.settings && st.settings.evaluate === true));
+      check("storage: the attachment text is what gets dropped", kept.msgs.every((m) => !(m.files || []).some((f) => f && String(f.text || "").length > 2000)));
+      check("storage: the payload actually fits the budget", storedRaw.length <= 1.1 * 1024 * 1024 + 4096, (storedRaw.length / 1024).toFixed(0) + " KB");
+    }
+  }
+  /* put the real state back so the rest of the run is unaffected */
+  window.OpenChat.S.chats = savedChatsAll;
+  chat.msgs = savedChats;
+  window.OpenChat.S.activeChatId = chat.id;
+  window.OpenChat.__test.save();
+  await new Promise((r) => setTimeout(r, 200));
+
+  /* ============================================================
      4. the UI is still intact
      ============================================================ */
   const thread = doc.querySelector("#threadInner");

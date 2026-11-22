@@ -903,7 +903,7 @@
         /* Shrink in one pass: chats are kept newest-first and dropped one
            at a time — the old loop re-serialised the whole payload on every
            pass, which froze the app on a full disk. */
-        if (json.length > CFG.storageBudget && chats.length > 1) {
+        if (json.length > CFG.storageBudget) {
           /* Project files are the workspace the user built on purpose, so
              they are never the thing a full disk silently discards. If the
              project text alone overflows, keep each file's first lines. */
@@ -943,11 +943,31 @@
         try {
           localStorage.setItem(CFG.storeKey, json);
         } catch (e) {
-          /* the browser's own quota is full: keep the newest half of the
-             history and try again, so a full disk never costs the whole
-             conversation - it costs the oldest part of it */
-          for (let attempt = 0; attempt < 5 && payload.chats.length > 1; attempt += 1) {
-            payload.chats = payload.chats.slice(Math.ceil(payload.chats.length / 2));
+          /* The browser's own quota is full. Give back the least valuable
+             things first, and keep going until SOMETHING is stored: a failed
+             save loses the settings, the projects and every rating along with
+             the conversation. Shrinking used to stop at one chat, so a single
+             large conversation (a few attachments store 120k characters of
+             text each) saved nothing at all. */
+          /* Ordered least-destructive first. The big thing a chat carries is
+             the extracted text of its attachments (up to 120k characters
+             each), and it is the least missed: it is only used to redraw a
+             graph on a message that is already answered. Everything a user
+             actually reads — turns, traces, ratings, settings, projects —
+             is kept ahead of it. */
+          const anchor = payload.chats.slice(-1);
+          const newest = anchor.map((c) => ({ ...c, msgs: (c.msgs || []).slice(-40) }));
+          const attempts = [
+            () => payload.chats.slice(-Math.max(1, Math.ceil(payload.chats.length / 2))),
+            () => newest,
+            /* drop the attachment text, keep every turn, trace and rating */
+            () => newest.map((c) => ({ ...c, msgs: c.msgs.map((m) => ({ ...m, files: undefined, attachments: undefined })) })),
+            () => newest.map((c) => ({ ...c, msgs: c.msgs.slice(-16).map((m) => ({ ...m, files: undefined, attachments: undefined, content: String(m.content || "").slice(0, 12000) })) })),
+            () => newest.map((c) => ({ ...c, msgs: c.msgs.slice(-4).map((m) => ({ ...m, files: undefined, attachments: undefined, content: String(m.content || "").slice(0, 4000) })) })),
+            () => [],
+          ];
+          for (const shrink of attempts) {
+            payload.chats = shrink();
             json = JSON.stringify(payload);
             try {
               localStorage.setItem(CFG.storeKey, json);
@@ -11346,6 +11366,8 @@ Rules: only save personal, durable facts about the user — never secrets, crede
         traceStart,
         traceSpan,
         traceFreeze,
+        /* force a synchronous write-through save; used by the storage tests */
+        save: () => save(true),
       },
     };
     // browser-local file-extraction tools (clawpdf / officeParser / native

@@ -55,6 +55,12 @@ const server = http.createServer((req, res) => {
       res.end("[]");
       return;
     }
+    if (url.startsWith("/__grader")) {
+      graderMode = url.includes("bad") ? "bad" : "score";
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ graderMode }));
+      return;
+    }
     if (url.startsWith("/__fail")) {
       failMode = url.includes("on");
       res.writeHead(200, { "content-type": "application/json" });
