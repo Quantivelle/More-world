@@ -242,13 +242,23 @@
       : "";
     const topics = graph.topics.slice(0, 14);
     const chip = (name) => '<span class="fg-file">' + esc(name) + "</span>";
+    const total = graph.nodes.length || 1;
+    /* Say what the tie MEANS, not just that it exists: a word in every file is
+       the weakest evidence there is, a word that bridges two of five is the
+       pair it explains. Without this the list reads as arbitrary. */
+    const scope = (n) =>
+      n >= total
+        ? "in every file"
+        : n === 2
+          ? "links 2 files"
+          : "in " + n + " of " + total;
     const rows = topics.length
       ? topics
           .map(
             (t) =>
               '<div class="fg-topic">' +
               '<div class="fg-topic-head"><span class="fg-word">' + esc(t.word) + "</span>" +
-              '<span class="fg-count">' + t.files.length + " files</span></div>" +
+              '<span class="fg-count">' + scope(t.files.length) + "</span></div>" +
               '<div class="fg-files">' + t.files.map(chip).join("") + "</div>" +
               "</div>"
           )
@@ -259,7 +269,11 @@
     const top = graph.edges[0];
     const lead = top
       ? '<p class="fg-lead">Closest pair: <b>' + esc(top.a) + "</b> and <b>" + esc(top.b) + "</b> share " +
-        top.weight + " topic" + (top.weight === 1 ? "" : "s") + ".</p>"
+        top.weight + " topic" + (top.weight === 1 ? "" : "s") +
+        (top.shared && top.shared.length
+          ? " — " + top.shared.slice(0, 4).map((w) => "<b>" + esc(w) + "</b>").join(", ") + "."
+          : ".") +
+        "</p>"
       : "";
     openSheet(
       "File graph",
@@ -2190,6 +2204,16 @@
     /* an off-scale rating (0, 99, null, "abc") draws no stars at all rather
        than a full row of them with no number beside it */
     const rating = m.rating ? ratingScore(m.rating.score) : null;
+    /* Grading is opt-in, so "no stars" has three very different meanings:
+       not asked for, still running, or it ran and could not. Saying which one
+       is the difference between a working switch and one that looks broken. */
+    if (rating === null && m.ratingState === "pending") {
+      parts.push('<span class="tr-rating is-pending" title="Grading this answer">Grading…</span>');
+    } else if (rating === null && m.ratingState === "unavailable") {
+      parts.push(
+        '<span class="tr-rating is-unavailable" title="The grading call did not return a score. The answer itself is unaffected.">Not graded</span>'
+      );
+    }
     if (rating !== null) {
       const why = m.rating && m.rating.why ? " — " + esc(String(m.rating.why).slice(0, 300)) : "";
       parts.push(
@@ -2476,6 +2500,13 @@ Output exactly one line.`;
     if (!S.settings.evaluate) return null;
     const model = S.settings.model || (S.models[0] && S.models[0].id) || "";
     if (!model || !String(answer || "").trim()) return null;
+    /* there is an answer to grade, so the row can honestly say "grading…"
+       until this settles one way or the other */
+    const pendingMsg = ((S.chats.find((c) => c.id === chatIdAtCall) || {}).msgs || []).find((m) => m.id === assistantId);
+    if (pendingMsg) {
+      pendingMsg.ratingState = "pending";
+      if (activeChat() && activeChat().id === chatIdAtCall) paintMeta(pendingMsg);
+    }
     let ev = null;
     try {
       ev = await evModule();
@@ -2523,6 +2554,7 @@ Output exactly one line.`;
       const msg = live && (live.msgs || []).find((m) => m.id === assistantId);
       if (!msg) return null;
       msg.rating = { score: rating.score, why: rating.why || "" };
+      msg.ratingState = "done";
       /* write through: this lands seconds after the turn's own save, so a
          debounced save could be dropped by a quick tab close and the rating
          would never survive a reload */
@@ -3976,7 +4008,20 @@ Never explain. Output only the JSON.`;
          reply is already on screen and must never wait for a second call. */
       if (!failed && S.settings.evaluate && acc) {
         const asked = lastUserMsg ? String(lastUserMsg.content || "") : "";
-        rateAnswer(chat, chat.id, assistant.id, asked, acc).catch(() => {});
+        /* Grading is opt-in and fire-and-forget, but a silent failure is
+           indistinguishable from "the switch does nothing". Mark the answer as
+           pending so the row says so, then settle it to a rating, a reason, or
+           nothing — never to silence. */
+        rateAnswer(chat, chat.id, assistant.id, asked, acc)
+          .then((rating) => {
+            if (rating) return;
+            const live = S.chats.find((c) => c.id === chat.id);
+            const msg = live && (live.msgs || []).find((m) => m.id === assistant.id);
+            if (!msg) return;
+            msg.ratingState = "unavailable";
+            if (activeChat() && activeChat().id === live.id) paintMeta(msg);
+          })
+          .catch(() => {});
       }
 
       chat.updated = Date.now();
@@ -5164,6 +5209,10 @@ Never explain. Output only the JSON.`;
          <div class="lbl"><b>Rate answers</b><small>One extra call per answer, scored 1–5</small></div>
          <div class="switch" role="switch" id="swEval" aria-checked="${st.evaluate}"></div>
        </div>
+       <div class="rowset">
+         <div class="lbl"><b>Shorten old turns</b><small>Trim repeated detail from older messages before sending; checkable facts are never dropped</small></div>
+         <div class="switch" role="switch" id="swCompress" aria-checked="${st.compress !== false}"></div>
+       </div>
         <div class="rowset">
           <div class="lbl"><b>Model</b><small>${S.settings.model ? esc(S.settings.model) : "Automatic (first free model)"}</small></div>
           <button class="btn ghost" id="btnSheetModel">Change</button>
@@ -5244,6 +5293,7 @@ Never explain. Output only the JSON.`;
         bindSwitch("#swWebAuto", "webAuto");
         bindSwitch("#swThink", "think");
         bindSwitch("#swEval", "evaluate");
+        bindSwitch("#swCompress", "compress");
         on($("#btnSheetModel"), "click", () => sheetModels());
         on($("#btnAbout"), "click", () => sheetAbout());
         on($("#btnExport"), "click", exportAll);

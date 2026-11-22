@@ -1752,6 +1752,9 @@ input[type=range]{width:100%;height:22px;margin:0;accent-color:var(--brand);curs
 .tr-rating i{font-style:normal;font-size:10px;line-height:1;letter-spacing:-.5px;color:var(--line-2)}
 .tr-rating i.on{color:var(--accent)}
 .tr-rating b{font-weight:600;font-size:11px;margin-left:2px}
+/* "no stars" has three meanings; the row says which one */
+.tr-rating.is-pending{color:var(--faint);font-size:11px;font-style:italic}
+.tr-rating.is-unavailable{color:var(--faint);font-size:11px;text-decoration:underline dotted;text-underline-offset:2px}
 .tr-rating.s1 b,.tr-rating.s2 b{color:#d9534f}
 
 .tr-list{display:flex;flex-direction:column;gap:2px}
