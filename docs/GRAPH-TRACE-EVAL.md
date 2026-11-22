@@ -226,6 +226,20 @@ text. A test fills storage with a 6 MB chat and asserts the conversation, its
 ratings, its traces and the settings all survive, that the attachment text is
 what got dropped, and that the payload fits the budget.
 
+## The slides build is part of the path too
+
+Two defects made a deck turn lie about itself:
+
+- A slides build can throw before returning a value, and the `catch` swallowed
+  it. The trace showed four steps and no hint the deck was never built. It now
+  records `Build slides` with the real reason.
+- Any ```pptx fence counted as "the retired format", including the fence the
+  app's own retry prompt asks for. A model that followed the instructions
+  exactly had its deck discarded and was told it had used the old format.
+  The signal is now the parser's rejection, not the fence.
+- The retry also concatenated its prose twice (`"Here is the plan.Here is the
+  plan."`) because `acc` carried over between rounds.
+
 ## A rating is either honest or absent
 
 `ratingScore()` normalises a stored score once, in one place, so the stars and
@@ -246,7 +260,7 @@ draws nothing rather than a misleading badge.
 
 ```bash
 npm run test:graph        # 153 checks — the three modules in isolation
-npm run test:graph:e2e    # 102 checks — the real page, real server, real send
+npm run test:graph:e2e    # 109 checks — the real page, real server, real send
 ```
 
 The e2e suite boots `test/mock-model.cjs` and the real `server.js`, then:

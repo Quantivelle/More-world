@@ -536,6 +536,41 @@ const done = (code) => { kids.forEach((c) => { try { c.kill("SIGTERM"); } catch 
   })();
 
   /* ============================================================
+     3e2. a deck that is built, and a deck that fails
+     ============================================================
+     A slides build can THROW before it returns anything, and the catch used
+     to swallow it, so the trace showed four steps and no sign the deck was
+     never built. A correct semantic deck was also thrown away: any ```pptx
+     fence counted as the retired format, including the one the retry prompt
+     asks for. */
+  await get(`http://127.0.0.1:${MOCK}/__reply?pptx`);
+  input.value = "Build a deck please.";
+  input.dispatchEvent(new window.Event("input", { bubbles: true }));
+  doc.querySelector("#composer").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  await wait(6000);
+  const deckAns = [...chat.msgs].reverse().find((m) => m.role === "assistant");
+  const deckSpan = deckAns && deckAns.trace && deckAns.trace.find((x) => /slides/i.test(x.step));
+  check("deck: a semantic pptx reply is built, not rejected as retired format", !!deckSpan && deckSpan.status === "ok",
+    deckSpan ? deckSpan.step + ":" + deckSpan.status : "no slides span");
+  check("deck: the span names the file", !!deckSpan && /\.pptx$/.test(String(deckSpan.detail || "")), deckSpan && deckSpan.detail);
+  check("deck: the prose is not duplicated by the retry",
+    !/^(\s*)([\s\S]{10,})\2/.test(String(deckAns.content || "")), JSON.stringify(String(deckAns.content || "").slice(0, 50)));
+
+  /* now a deck the builder rejects: the failure must be visible */
+  await get(`http://127.0.0.1:${MOCK}/__reply?pptx-bad`);
+  input.value = "Build a broken deck.";
+  input.dispatchEvent(new window.Event("input", { bubbles: true }));
+  doc.querySelector("#composer").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  await wait(7000);
+  const badAns = [...chat.msgs].reverse().find((m) => m.role === "assistant");
+  const badSpan = badAns && badAns.trace && badAns.trace.find((x) => /slides/i.test(x.step));
+  check("deck: a slides build that throws is recorded", !!badSpan, badSpan ? JSON.stringify(badSpan) : "no slides span at all");
+  check("deck: it is recorded as failed", !!badSpan && badSpan.status === "fail", badSpan && badSpan.status);
+  check("deck: the span carries the real reason", !!badSpan && /slide|div|presentation/i.test(String(badSpan.detail || "")), badSpan && badSpan.detail);
+  check("deck: the answer survives the failed build", !!badAns && String(badAns.content || "").length > 10);
+  await get(`http://127.0.0.1:${MOCK}/__reply?plain`);
+
+  /* ============================================================
      3f. a full disk never costs the conversation
      ============================================================
      The feature stores the extracted text of every attachment inside the
