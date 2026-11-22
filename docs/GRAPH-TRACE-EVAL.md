@@ -145,6 +145,30 @@ latency to the reply the user is reading. It uses `max_tokens: 24`,
 or `2/5` badge so a weak answer is visible at a glance; the app does not
 regenerate automatically.
 
+## When the graph is reachable
+
+A graph is only useful *after* you have asked the summary question — and that
+was the original flaw: the attachment list is cleared on send, so the popover
+and its Graph view button vanished exactly when the graph became interesting.
+
+There are now two entry points, and both call one builder (`showGraphSheet`) so
+they cannot drift apart:
+
+1. **Before sending** — "Graph view" in the attachment popover.
+2. **After sending** — a **Graph** link in the meta row of any message that
+   carries file text. The files ride on the message (`msg.files`), so the panel
+   still works after a reload.
+
+## Accessibility and layout
+
+- Opening the attachment popover moves focus **into** it, and closing it
+  returns focus to the pill. Without that, the Graph view button was
+  unreachable by keyboard.
+- The meta row now wraps (`flex-wrap:wrap`). It was a single nowrap line, so
+  adding "View trace" and five stars overflowed a narrow phone instead of
+  wrapping; the rating and the trace link are `flex:none` so neither is
+  squashed, and the trace link has a visible focus ring.
+
 ## Turning things off
 
 | Want | Do |
@@ -156,8 +180,8 @@ regenerate automatically.
 ## Tests
 
 ```bash
-npm run test:graph        # 97 checks — the three modules in isolation
-npm run test:graph:e2e    # 69 checks — the real page, real server, real send
+npm run test:graph        # 106 checks — the three modules in isolation
+npm run test:graph:e2e    # 77 checks — the real page, real server, real send
 ```
 
 The e2e suite boots `test/mock-model.cjs` and the real `server.js`, then:

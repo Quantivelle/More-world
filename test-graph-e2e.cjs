@@ -112,6 +112,15 @@ const done = (code) => { kids.forEach((c) => { try { c.kill("SIGTERM"); } catch 
      ============================================================ */
   const gbtn = doc.querySelector("#attGraph");
   check("the graph button is bound", !!gbtn && gbtn.dataset.bound === "1");
+  /* a keyboard user must be able to reach it: opening the popover has to move
+     focus into the popover rather than leaving it on the pill */
+  if (gbtn) {
+    click(doc.querySelector("#envelopeBtn"));
+    await wait(80);
+    const inside = doc.querySelector("#attPopover").contains(doc.activeElement);
+    check("opening the popover moves focus inside it", inside, String(doc.activeElement && doc.activeElement.id));
+    check("the graph button is reachable by focus", doc.activeElement === gbtn || doc.querySelector("#attPopover").contains(doc.activeElement));
+  }
   const t0 = Date.now();
   if (gbtn) click(gbtn);
   let opened = 0;
@@ -354,6 +363,37 @@ const done = (code) => { kids.forEach((c) => { try { c.kill("SIGTERM"); } catch 
   }
   /* restore the accepted three for the send below */
   OC.__test.seedPending(FILES.map((f) => ({ name: f.name, size: f.size, kind: "file", text: f._text })));
+
+  /* ============================================================
+     3b. the graph AFTER sending
+     ============================================================
+     Sending clears the attachment list, so the popover — and the Graph view
+     button with it — disappears exactly when a summary question has been
+     asked. The files ride on the sent message, so its row carries the link. */
+  const sentUser = chat.msgs.find((m) => m.role === "user" && Array.isArray(m.files) && m.files.length);
+  check("a sent turn keeps its file text", !!(sentUser && sentUser.files.some((f) => String(f.text || "").trim())),
+    sentUser ? String(sentUser.files.length) : "no user msg");
+  const fgLink = doc.querySelector("[data-fg]");
+  check("the sent message offers the graph", !!fgLink);
+  if (fgLink) {
+    /* the previous sheet's body is still in the DOM; clear it or the wait
+       loop matches yesterday's topics and reports a false pass/fail */
+    const w0 = doc.querySelector("#sheetWrap"); if (w0) w0.hidden = true;
+    const b0 = doc.querySelector("#sheetBody"); if (b0) b0.innerHTML = "";
+    click(fgLink);
+    for (let i = 0; i < 120; i++) { if (doc.querySelector(".fg-topic") || doc.querySelector(".fg-empty")) break; await wait(25); }
+    const ft = doc.body.textContent.replace(/\s+/g, " ");
+    check("the post-send graph renders topics", doc.querySelectorAll(".fg-topic").length >= 2, String(doc.querySelectorAll(".fg-topic").length));
+    check("the post-send graph names the real files", /q3-report\.pdf/.test(ft), ft.slice(-120));
+    check("the post-send graph is not empty-state noise", !/Not enough files yet|Still reading/.test(ft));
+    const c3 = doc.querySelector("[data-sheet-close]") || doc.querySelector(".sheet .x, .sheet-close");
+    if (c3) click(c3); else doc.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape" }));
+    await wait(120);
+  }
+  check("a turn with no files offers no graph link", (() => {
+    const empty = chat.msgs.find((m) => m.role === "user" && (!m.files || !m.files.length));
+    return !empty || !doc.querySelector('[data-fg="' + empty.id + '"]');
+  })());
 
   /* ============================================================
      3c. a late rating must not destroy a live answer

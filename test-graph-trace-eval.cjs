@@ -308,6 +308,26 @@ const ONE_FILE = [{ name: "solo.pdf", text: "Revenue grew. Enterprise grew. Reve
   check("regression: a rating never rebuilds the thread", !/renderThread\(\)\s*;/.test(rateBody));
   check("regression: a rating repaints only its own meta row", /paintMeta\(msg\)/.test(rateBody));
 
+  /* Regression: opening the popover never moved focus into it, so a keyboard
+     user could not reach the Graph view button at all. */
+  check("a11y: opening the popover moves focus inside it", /first\.focus\(\{ preventScroll: true \}\)/.test(appSrc));
+  check("a11y: closing returns focus to the pill", /wasOpen && a && el\.contains\(a\)/.test(appSrc));
+
+  /* Regression: sending clears the attachment list, so the graph used to be
+     unreachable exactly when a summary question had been asked. */
+  check("graph: a sent message can still open the graph", /function openGraphForMessage/.test(appSrc));
+  check("graph: the meta row links the graph for a message with files", /data-fg=/.test(appSrc));
+  check("graph: one panel builder serves both entry points", (appSrc.match(/function showGraphSheet/g) || []).length === 1);
+  check("graph: both entry points call the shared builder", (appSrc.match(/showGraphSheet\(mod\.fgBuild\(files\)\)/g) || []).length === 2);
+
+  /* Regression: the trace link and the stars lengthen the meta row, which was
+     a nowrap flex line — it overflowed a phone screen instead of wrapping. */
+  const css = fs.readFileSync(path.join(ROOT, "style.css"), "utf8");
+  const metaRule = css.slice(css.indexOf(".msg .meta{"), css.indexOf("}", css.indexOf(".msg .meta{")));
+  check("layout: the meta row wraps", /flex-wrap:\s*wrap/.test(metaRule), metaRule.slice(0, 80));
+  check("layout: the rating never squashes", /\.tr-rating\{[^}]*flex:none/.test(css));
+  check("layout: the trace link has a focus ring", /\.trace-link:focus-visible/.test(css));
+
   /* Regression: "still reading" was inferred from empty text, so a file that
      legitimately extracted to nothing claimed to be reading forever. It must
      be driven by the settled flag on the extraction promise. */

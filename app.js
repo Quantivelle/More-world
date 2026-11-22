@@ -132,6 +132,14 @@
     el.setAttribute("aria-expanded", "true");
     const pill = $("#envelopeBtn");
     if (pill) pill.setAttribute("aria-expanded", "true");
+    /* Move focus into the popover, or a keyboard user can never reach the
+       Graph view button: the pill opens the list and Tab would otherwise
+       walk straight past it. The first focusable row is preferred; with no
+       removable rows yet, the graph button is the only target. */
+    const first = el.querySelector(".att-remove, .att-graph");
+    if (first && typeof first.focus === "function") {
+      try { first.focus({ preventScroll: true }); } catch { try { first.focus(); } catch {} }
+    }
   }
   /* ---------------------------------------------------------
      graph view — how the pending attachments relate
@@ -180,8 +188,28 @@
     }
     const mod = await fgModule();
     if (!mod || typeof mod.fgBuild !== "function") return toast("Graph view is unavailable.");
-    const graph = mod.fgBuild(files);
+    showGraphSheet(mod.fgBuild(files));
+  }
 
+  /* The graph a sent message can still open.
+     Sending clears `pending`, so the attachment popover — and the Graph view
+     button with it — disappears exactly when a summary question has been
+     asked and the user wants to see what the documents share. The files ride
+     on the message (`msg.files`), so a sent turn can open the same panel from
+     its own row. */
+  async function openGraphForMessage(msg) {
+    const files = (Array.isArray(msg && msg.files) ? msg.files : [])
+      .filter((f) => f && typeof f.text === "string" && f.text.trim())
+      .map((f) => ({ name: f.name || "file", text: f.text }));
+    if (!files.length) return toast("This message has no readable file text.");
+    const mod = await fgModule();
+    if (!mod || typeof mod.fgBuild !== "function") return toast("Graph view is unavailable.");
+    showGraphSheet(mod.fgBuild(files));
+  }
+
+  /* the panel itself, shared so the live popover and a sent message can never
+     drift into two different renderings */
+  function showGraphSheet(graph) {
     if (graph.insufficient) {
       const dups = Number(graph.duplicates) || 0;
       return openSheet(
@@ -195,19 +223,16 @@
           "</div>"
       );
     }
-
-    /* honesty first: say which documents this tokeniser could not read,
-       rather than implying they are simply unrelated */
     const unread = Array.isArray(graph.unreadable) ? graph.unreadable : [];
-    const dupNote = graph.duplicates
-      ? '<p class="fg-hint">' + graph.duplicates + " duplicate attachment" + (graph.duplicates === 1 ? " was" : "s were") +
-        " ignored — the same document counts once.</p>"
-      : "";
+    const dupNote =
+      graph.duplicates
+        ? '<p class="fg-hint">' + graph.duplicates + " duplicate attachment" + (graph.duplicates === 1 ? " was" : "s were") +
+          " ignored — the same document counts once.</p>"
+        : "";
     const unreadNote = unread.length
       ? '<p class="fg-hint">Not read by the graph: <b>' + unread.map(esc).join(", ") +
         "</b>. Their text has no word boundaries this graph can split on (for example a language without spaces, or an image-only scan).</p>"
       : "";
-
     const topics = graph.topics.slice(0, 14);
     const chip = (name) => '<span class="fg-file">' + esc(name) + "</span>";
     const rows = topics.length
@@ -224,14 +249,11 @@
       : unread.length
         ? '<div class="fg-empty"><b>Nothing to compare yet</b><span>No keywords could be read from these files, so there is nothing to match.</span></div>'
         : '<div class="fg-empty"><b>No shared topics found</b><span>The files read as unrelated — nothing in common surfaced.</span></div>';
-
-    /* the strongest pair, if any */
     const top = graph.edges[0];
     const lead = top
       ? '<p class="fg-lead">Closest pair: <b>' + esc(top.a) + "</b> and <b>" + esc(top.b) + "</b> share " +
         top.weight + " topic" + (top.weight === 1 ? "" : "s") + ".</p>"
       : "";
-
     openSheet(
       "File graph",
       lead +
@@ -281,10 +303,19 @@
   function closeAttPopover() {
     const el = envelopeEl();
     if (!el) return;
+    const wasOpen = el.classList.contains("open");
     el.classList.remove("open");
     el.removeAttribute("aria-expanded");
     const pill = $("#envelopeBtn");
-    if (pill) pill.setAttribute("aria-expanded", "false");
+    if (pill) {
+      pill.setAttribute("aria-expanded", "false");
+      /* only pull focus back if it was inside the popover — otherwise this
+         steals focus from the composer on every unrelated click */
+      const a = document.activeElement;
+      if (wasOpen && a && el.contains(a) && typeof pill.focus === "function") {
+        try { pill.focus({ preventScroll: true }); } catch {}
+      }
+    }
   }
   function toggleAttPopover() {
     const el = envelopeEl();
@@ -2080,6 +2111,9 @@
       (m.steps && m.steps.length ? `<span>·</span><span>${m.steps.length} steps</span>` : "") +
       (m.compressed && m.compressed.pct > 0
         ? `<span>·</span><span class="cmp-note" title="Older turns were shortened for this request; nothing checkable was removed">Context compressed ~${m.compressed.pct}%</span>`
+        : "") +
+      (m.role === "user" && Array.isArray(m.files) && m.files.some((f) => f && typeof f.text === "string" && f.text.trim())
+        ? `<span>·</span><button type="button" class="trace-link fg-link" data-fg="${esc(m.id)}" title="What these files share">Graph</button>`
         : "") +
       (m.trace && m.trace.length
         ? `<span>·</span><button type="button" class="trace-link" data-trace="${esc(m.id)}" title="What the app did for this answer">View trace</button>`
@@ -10946,6 +10980,15 @@ Rules: only save personal, durable facts about the user — never secrets, crede
         return;
       }
 
+      // "Graph": what the files on this message share
+      const fgLink = e.target.closest("[data-fg]");
+      if (fgLink) {
+        const fgChat = activeChat();
+        const fgMsg = fgChat && (fgChat.msgs || []).find((x) => x.id === fgLink.getAttribute("data-fg"));
+        if (fgMsg) openGraphForMessage(fgMsg).catch(() => toast("Graph view is unavailable."));
+        return;
+      }
+
       // "View trace": open the frozen spans for this answer
       const trLink = e.target.closest("[data-trace]");
       if (trLink) {
@@ -11262,6 +11305,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
         buildTracePanelHtml,
         paintMeta,
         metaRowHtml,
+        openGraphForMessage,
         /* graph + trace are exposed so the suites can drive the real
            renderers without fabricating a whole attachment flow */
         seedPending: (items) => {
