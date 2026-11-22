@@ -38,10 +38,6 @@ const PUBLIC_FILES = new Set([
 ]);
 const TEMPLATE_FILE_RE = /^templates\/[a-z0-9][a-z0-9_-]*(?:\.docx|\.pdf|\.json)$/;
 const JS_FILE_RE = /^js\/[a-z0-9][a-z0-9._-]*\.js$/;
-/* the vendored compression engine: a flat directory of ES modules, nothing
-   executable from the server's point of view, and no .json (its scoped
-   package.json must not be reachable) */
-const VENDOR_ENGINE_RE = /^vendor\/context-compression-engine\/[a-z0-9][a-z0-9._-]*\.js$/;
 const VENDORED_LIBRARY_RE = /^tools\/(?:clawpdf|officeParser|litert-ocr)\/dist\/[a-z0-9][a-z0-9._-]*(?:\/[a-z0-9][a-z0-9._-]*)*\.(?:js|mjs|wasm)$/;
 
 function isInside(root, target) {
@@ -83,7 +79,6 @@ function resolveStaticPath(root, requestedName, options = {}) {
   if (PUBLIC_FILES.has(normalized)) file = path.join(root, normalized);
   else if (TEMPLATE_FILE_RE.test(normalized)) file = path.join(root, normalized);
   else if (JS_FILE_RE.test(normalized)) file = path.join(root, normalized);
-  else if (VENDOR_ENGINE_RE.test(normalized)) file = path.join(root, normalized);
   else if (VENDORED_LIBRARY_RE.test(normalized)) file = path.join(root, normalized);
   else return { status: 404 };
 

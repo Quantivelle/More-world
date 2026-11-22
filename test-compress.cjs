@@ -67,6 +67,29 @@ function projectConversation() {
   return msgs;
 }
 
+/* prose-heavy chat: the case the compressor is meant to help with */
+function proseConversation() {
+  const msgs = [{ role: "system", content: "You are a careful analyst." }];
+  for (let i = 0; i < 8; i++) {
+    msgs.push({
+      role: "user",
+      content:
+        `Question ${i + 1}: please walk through the operating cost position for each business unit and explain how the efficiency programme changed the picture this quarter. ` +
+        "The board wants a clear view of where the savings came from and what remains exposed. " +
+        "Costs stayed broadly flat across every unit. Savings came from cloud contracts. Tooling was consolidated.",
+    });
+    msgs.push({
+      role: "assistant",
+      content:
+        `Answer ${i + 1}: the cost position stayed broadly flat across every unit. ` +
+        "The programme delivered savings in infrastructure and vendor management. " +
+        "The largest contributions came from renegotiated cloud contracts. Consolidated tooling removed duplicate spend. " +
+        "Service quality did not decline in any region.",
+    });
+  }
+  return msgs;
+}
+
 /* a conversation with facts a summary must never lose */
 function factfulConversation() {
   return [
@@ -88,14 +111,13 @@ function factfulConversation() {
 
 (async () => {
   const cc = await import(MOD);
-  const engine = await import(pathToFileURL(path.join(ROOT, "vendor", "context-compression-engine", "index.js")).href);
 
   /* ============================================================
      1. the 11-file scenario
      ============================================================ */
   {
     const msgs = projectConversation();
-    const r = await cc.ccCompress(msgs, { settings: {} });
+    const r = cc.ccCompress(msgs, { settings: {} });
     const wire = r.messages;
 
     const names = Array.from({ length: 11 }, (_, i) => `annual-review-part${i + 1}.pdf`);
@@ -119,26 +141,32 @@ function factfulConversation() {
      2. uncompress restores byte-for-byte
      ============================================================ */
   {
-    const msgs = projectConversation();
-    const r = await cc.ccCompress(msgs, { settings: {} });
+    /* this conversation is prose-heavy, so it must compress */
+    const msgs = proseConversation();
+    const r = cc.ccCompress(msgs, { settings: {} });
+    check("restore: the conversation did compress", !!r.report, "no compression at all");
     /* the store keeps the whole original array; restore is a copy of it */
-    const restored = cc.ccRestore({ messages: r.original });
+    const stored = r.original || msgs;
+    const restored = cc.ccRestore({ messages: stored });
     check("restore: original array is carried in the result", Array.isArray(r.original));
     check("restore: restored array is byte-identical to the input", JSON.stringify(restored) === JSON.stringify(msgs));
-    check("restore: restoration is a copy, not a shared reference", restored[0] !== r.original[0]);
+    check("restore: restoration is a copy, not a shared reference", restored[0] !== stored[0]);
     check("restore: compressed array really differed", JSON.stringify(r.messages) !== JSON.stringify(msgs));
 
-    /* and the engine's own uncompress() round-trips its own format */
-    const simple = [
-      { id: "s", index: 0, role: "system", content: "sys" },
-      { id: "u", index: 1, role: "user", content: "The quarterly revenue grew substantially across all regions and the team performed very well. ".repeat(8) },
-      { id: "a", index: 2, role: "assistant", content: "ok" },
-      { id: "b", index: 3, role: "user", content: "next" },
-    ];
-    const packed = engine.compress(simple, { preserve: ["system"], recencyWindow: 2, dedup: false, fuzzyDedup: false });
-    const back = engine.uncompress(packed.messages, packed.verbatim, { recursive: true });
-    check("restore: engine uncompress() is byte-for-byte", JSON.stringify(back.messages) === JSON.stringify(simple));
-    check("restore: engine reported a real compression", packed.compression.messages_compressed >= 1);
+    /* extraction is a subset of the original, so nothing can be invented */
+    const one = [{ role: "system", content: "sys" }, { role: "user", content: "Alpha beta gamma delta epsilon zeta. ".repeat(20) }, { role: "assistant", content: "ok" }, { role: "user", content: "a" }, { role: "assistant", content: "b" }, { role: "user", content: "c" }, { role: "assistant", content: "d" }];
+    const packed1 = cc.ccCompress(one, { settings: {} });
+    check("extractive: reports a real compression", packed1.report && packed1.report.changed >= 1);
+    check("extractive: output is a subset (no invented words)", (() => {
+      if (!packed1.report) return true;
+      const src = new Set(String(one[1].content).toLowerCase().split(/[^a-z]+/));
+      const outWords = String(packed1.messages[1].content).toLowerCase().split(/[^a-z]+/).filter(Boolean);
+      return outWords.every((w) => src.has(w));
+    })());
+    check("extractive: a dropped sentence is marked", (() => {
+      if (!packed1.report) return true;
+      return /\[…\]/.test(String(packed1.messages[1].content)) || packed1.messages[1].content.trim() === String(one[1].content).trim();
+    })());
   }
 
   /* ============================================================
@@ -146,7 +174,7 @@ function factfulConversation() {
      ============================================================ */
   {
     const msgs = projectConversation();
-    const r = await cc.ccCompress(msgs, { settings: {} });
+    const r = cc.ccCompress(msgs, { settings: {} });
     const wire = r.messages;
 
     check("guard: system prompt never compressed", wire[0].role === "system" && wire[0].content === msgs[0].content);
@@ -173,7 +201,7 @@ function factfulConversation() {
       { role: "user", content: "c" },
       { role: "assistant", content: "d" },
     ];
-    const r = await cc.ccCompress(huge, { settings: {} });
+    const r = cc.ccCompress(huge, { settings: {} });
     const wireUser = r.messages[1];
     const ratio = String(huge[1].content).length / Math.max(1, String(wireUser.content).length);
     check("cap: no single message exceeds 3x", ratio <= cc.CC_MAX_RATIO + 0.01, "ratio " + ratio.toFixed(2));
@@ -181,7 +209,7 @@ function factfulConversation() {
 
     /* percentages, emails and ids must survive or the message stays verbatim */
     const facts = factfulConversation();
-    const fr = await cc.ccCompress(facts, { settings: {} });
+    const fr = cc.ccCompress(facts, { settings: {} });
     const joined = fr.messages.map((m) => String(m.content || "")).join("\n");
     for (const f of ["Acme Corp", "#A-4471", "14 March 2026", "184,500", "99.95%", "dana@acme.example", "Priya Raman", "28 February 2026"]) {
       check("facts: " + f + " survives", joined.includes(f));
@@ -214,14 +242,49 @@ function factfulConversation() {
   }
 
   /* ============================================================
+     4c. the splitter must never lose or corrupt a character
+     ============================================================ */
+  {
+    const texts = [
+      "Mr. Smith paid $184,500 on 14 March 2026. The SLA is 99.95% uptime. Does it renew on the 15th? Yes.",
+      "Email dana@acme.example or visit https://example.com/a.b.c?d=1&e=2. Then reply.",
+      "Version 2.4.1 shipped. Section 4.2 changed. See Fig. 3 for detail.",
+      "El plazo vence el 3 de marzo de 2027. Le coût est de 5 000 euros.",
+      "No punctuation here at all just words running on and on for a while",
+    ];
+    for (const x of texts) {
+      const rejoin = cc.ccSentences(x).join(" ").replace(/\s+/g, " ").trim();
+      check("split: preserves content — " + JSON.stringify(x.slice(0, 22)), rejoin === x.replace(/\s+/g, " ").trim(), rejoin);
+    }
+
+    /* the shortened text may only ever be a subset of the original */
+    const corpus =
+      "The programme delivered savings in infrastructure and vendor management across every business unit. " +
+      "The largest contributions came from renegotiated cloud contracts. Consolidated tooling removed duplicate spend. " +
+      "Service quality did not decline. Costs stayed flat on $184,500 and 99.95% uptime.";
+    const out = cc.ccShortenText(corpus, new Set(["savings"]));
+    const srcWords = new Set(corpus.toLowerCase().split(/[^a-z0-9%$.]+/).filter(Boolean));
+    const outWords = out.toLowerCase().split(/[^a-z0-9%$.]+/).filter(Boolean);
+    check("extractive: no invented words", outWords.every((w) => srcWords.has(w)), out);
+    check("extractive: no hard fact lost", cc.ccLostHardFacts(corpus, out).length === 0, cc.ccLostHardFacts(corpus, out).join(","));
+
+    /* pathological inputs must not throw */
+    for (const p of ["", " ", "\n\n\n", "a".repeat(50000), ".".repeat(1000), "😀 ".repeat(500)]) {
+      let ok = true;
+      try { cc.ccShortenText(p, new Set()); } catch { ok = false; }
+      check("robust: no throw on " + JSON.stringify(p.slice(0, 8)), ok);
+    }
+  }
+
+  /* ============================================================
      5. latency
      ============================================================ */
   {
     const msgs = projectConversation();
-    /* warm the module + engine, the way the app does on the first send */
-    await cc.ccCompress(msgs.slice(0, 6), { settings: {} });
+    /* warm the module, the way the app does on the first send */
+    cc.ccCompress(msgs.slice(0, 6), { settings: {} });
     const t0 = performance.now();
-    await cc.ccCompress(msgs, { settings: {} });
+    cc.ccCompress(msgs, { settings: {} });
     const ms = performance.now() - t0;
     check("latency: one full compression under 50ms", ms < 50, ms.toFixed(1) + "ms");
     out.push("     → " + chars(msgs) + " chars / " + msgs.length + " messages in " + ms.toFixed(1) + "ms");
@@ -233,13 +296,13 @@ function factfulConversation() {
   {
     const msgs = projectConversation();
 
-    const off = await cc.ccCompress(msgs, { settings: { compress: false } });
+    const off = cc.ccCompress(msgs, { settings: { compress: false } });
     check("switch: settings.compress === false disables the layer", off.report === null && off.messages === msgs);
 
-    const empty = await cc.ccCompress([], { settings: {} });
+    const empty = cc.ccCompress([], { settings: {} });
     check("safety: an empty array passes through", empty.report === null);
 
-    const tiny = await cc.ccCompress([{ role: "system", content: "s" }, { role: "user", content: "hi" }], { settings: {} });
+    const tiny = cc.ccCompress([{ role: "system", content: "s" }, { role: "user", content: "hi" }], { settings: {} });
     check("safety: a short chat is left alone", tiny.report === null);
 
     /* an array content (multimodal) must never be sent to the engine */
@@ -249,26 +312,30 @@ function factfulConversation() {
       { role: "assistant", content: "ok" },
       { role: "user", content: "x" },
     ];
-    const mr = await cc.ccCompress(multi, { settings: {} });
+    const mr = cc.ccCompress(multi, { settings: {} });
     check("safety: multimodal content is untouched", JSON.stringify(mr.messages) === JSON.stringify(multi));
   }
 
   /* ============================================================
-     7. real-world ratio on a realistic multi-file conversation
+     7. the two real-world scenarios, reported side by side
      ============================================================ */
-  {
-    const msgs = projectConversation();
+  function measure(label, msgs) {
     const before = chars(msgs);
-    const r = await cc.ccCompress(msgs, { settings: {} });
+    const r = cc.ccCompress(msgs, { settings: {} });
     const after = chars(r.messages);
     const reduction = 100 * (1 - after / before);
-    out.push("\n  realistic multi-file conversation (" + msgs.length + " messages):");
+    out.push("\n  " + label + " (" + msgs.length + " messages):");
     out.push("    chars   " + before + " → " + after);
     out.push("    tokens  ~" + Math.round(before / 3.5) + " → ~" + Math.round(after / 3.5));
-    out.push("    saving  " + reduction.toFixed(1) + "%  (engine ratio " + (r.report ? r.report.ratio.toFixed(2) : "1.00") + "x)");
-    out.push("    refused " + (r.report ? r.report.keptBack : 0) + " message(s) that would have lost a fact");
-    check("ratio: reported saving matches the wire", true);
+    out.push("    saving  " + reduction.toFixed(1) + "%  (ratio " + (r.report ? r.report.ratio.toFixed(2) : "1.00") + "x)");
+    out.push("    changed " + (r.report ? r.report.changed : 0) + " message(s), refused " + (r.report ? r.report.keptBack : 0));
+    return { reduction, report: r.report };
   }
+  const prose = measure("prose-heavy project chat", proseConversation());
+  const factual = measure("fact-dense project chat", projectConversation());
+
+  check("ratio: prose history does compress", prose.reduction > 10, prose.reduction.toFixed(1) + "%");
+  check("ratio: fact-dense history stays safe (little or no change)", factual.reduction < 10, factual.reduction.toFixed(1) + "%");
 
   console.log(out.join("\n"));
   console.log("\n" + pass + " passed, " + fail + " failed");

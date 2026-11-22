@@ -2584,9 +2584,10 @@ Never explain. Output only the JSON.`;
   /* ---------------------------------------------------------
      context compression — a lazy bridge to js/compress.js
      ---------------------------------------------------------
-     The module owns the engine and the fact guard; this wrapper only
+     The module owns the compressor and the fact guard; this wrapper only
      keeps one import promise and returns the pass-through shape when
-     the module is unavailable, so a missing file can never break a send. */
+     the module is unavailable, so a missing file can never break a send.
+     The compressor is synchronous — it is pure string work, no engine. */
   let ccModulePromise = null;
   function ccModule() {
     if (!ccModulePromise) ccModulePromise = import("./js/compress.js").catch(() => null);
@@ -2594,7 +2595,7 @@ Never explain. Output only the JSON.`;
   }
   async function ccCompress(messages, opts2 = {}) {
     const mod = await ccModule();
-    if (!mod || typeof mod.ccCompress !== "function") return { messages, report: null, verbatim: {} };
+    if (!mod || typeof mod.ccCompress !== "function") return { messages, report: null, verbatim: {}, original: null };
     return mod.ccCompress(messages, { ...opts2, settings: S.settings });
   }
   /* restore is a copy of the stored original array (see js/compress.js) */

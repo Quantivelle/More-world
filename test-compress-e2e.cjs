@@ -71,7 +71,7 @@ const done = (code) => { kids.forEach((c) => { try { c.kill("SIGTERM"); } catch 
   /* a long chat: 10 completed turns of prose, then a send */
   const chat = { id: "c1", title: "Long chat", created: Date.now(), updated: Date.now(), project: null, msgs: [] };
   for (let i = 0; i < 10; i++) {
-    chat.msgs.push({ id: "u" + i, role: "user", created: Date.now(), content: `Question ${i+1}: please walk through the operating cost position for each business unit and explain how the efficiency programme changed the picture this quarter, naming the specific drivers and the exact figures involved.`.repeat(2) });
+    chat.msgs.push({ id: "u" + i, role: "user", created: Date.now(), content: `Question ${i+1}: please walk through the operating cost position for each business unit and explain how the efficiency programme changed the picture this quarter. The board wants a clear view of where the savings came from and what remains exposed. Costs stayed broadly flat across every unit. Savings came from cloud contracts. Tooling was consolidated.` });
     chat.msgs.push({ id: "a" + i, role: "assistant", created: Date.now(), content: `Answer ${i+1}: the cost position stayed broadly flat, and the programme delivered savings in infrastructure and vendor management across every business unit, with the largest contributions coming from renegotiated cloud contracts and from consolidating duplicate tooling.`.repeat(3) });
   }
   S.chats.push(chat);
@@ -105,9 +105,10 @@ const done = (code) => { kids.forEach((c) => { try { c.kill("SIGTERM"); } catch 
     check("system prompt was not compressed", !!sys && !String(sys.content).startsWith("[summary:"));
     out.push("     conversation turns on the wire: " + wireChars + " chars (raw history " + before + ")");
     check("the conversation on the wire is smaller than the raw history", wireChars < before, wireChars + " vs " + before);
-    check("a summary marker reached the model", JSON.stringify(call.messages).includes("[summary:"));
+    /* extraction marks each shortened message with […] and never rewrites it */
+    check("a shortened message reached the model", JSON.stringify(call.messages).includes("[…]"));
     const tail = call.messages.slice(-4).map((m) => String(m.content));
-    check("last 4 wire messages are not summaries", !tail.some((t) => t.startsWith("[summary:")));
+    check("last 4 wire messages are untouched", !tail.some((t) => t.includes("[…]")));
   }
   check("the reply streamed in", /used the project files/.test(doc.querySelector("#threadInner").textContent));
   check("originals were stored on the chat", Array.isArray(chat.compressedOriginals) && chat.compressedOriginals.length > 0);
