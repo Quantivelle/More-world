@@ -18,6 +18,8 @@ let graderMode = "score";
 /* "plain" (default) or "doc" — a document-building reply, so a test can see
    what the trace does with work that happens after the model stops writing */
 let replyMode = "plain";
+/* when on, every completion answers 500 — a turn that really fails */
+let failMode = false;
 const PORT = Number(process.env.MOCK_PORT || 5312);
 
 /* a reply that asks the app to build a Word file — the tool phase then runs
@@ -53,6 +55,12 @@ const server = http.createServer((req, res) => {
       res.end("[]");
       return;
     }
+    if (url.startsWith("/__fail")) {
+      failMode = url.includes("on");
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ failMode }));
+      return;
+    }
     if (url.startsWith("/__reply")) {
       replyMode = url.includes("doc") ? "doc" : "plain";
       res.writeHead(200, { "content-type": "application/json" });
@@ -85,6 +93,11 @@ const server = http.createServer((req, res) => {
         : replyMode === "doc"
         ? docReply()
         : "This is the answer for the project chat. It used the project files.";
+      if (failMode) {
+        res.writeHead(500, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: { message: "upstream exploded" } }));
+        return;
+      }
       res.writeHead(200, { "content-type": "text/event-stream" });
       res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: text }, finish_reason: "stop" }] })}\n\n`);
       res.write("data: [DONE]\n\n");

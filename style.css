@@ -243,11 +243,14 @@ svg.sprite{position:absolute;width:0;height:0;overflow:hidden}
   padding:9px 13px; display:inline-block; max-width:100%;
 }
 .msg .meta{
-  font-size:11.5px;color:var(--faint);margin-top:5px;display:flex;gap:8px;align-items:center;
-  /* the trace link and the star rating lengthen this row; on a narrow phone
-     it must wrap instead of pushing the bubble wider than the screen */
-  flex-wrap:wrap;row-gap:3px;min-width:0;
+  font-size:11.5px;color:var(--faint);margin-top:5px;display:flex;align-items:center;
+  /* Each entry is one item (bullet + value together), so a separator can
+     never wrap onto a line of its own. The column gap is 0 because the
+     bullet carries its own spacing. */
+  flex-wrap:wrap;column-gap:0;row-gap:3px;min-width:0;
 }
+.msg .meta .mi{display:inline-flex;align-items:center;min-width:0}
+.msg .meta .msep{opacity:.62;margin:0 7px}
 .msg .acts{display:flex;gap:2px;opacity:0;transition:opacity .15s;margin-top:4px}
 .msg:hover .acts,.msg:focus-within .acts{opacity:1}
 .msg .acts button{width:28px;height:28px;display:grid;place-items:center;border-radius:8px;color:var(--faint)}

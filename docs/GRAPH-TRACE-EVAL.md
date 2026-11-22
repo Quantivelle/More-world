@@ -164,10 +164,15 @@ they cannot drift apart:
 - Opening the attachment popover moves focus **into** it, and closing it
   returns focus to the pill. Without that, the Graph view button was
   unreachable by keyboard.
-- The meta row now wraps (`flex-wrap:wrap`). It was a single nowrap line, so
-  adding "View trace" and five stars overflowed a narrow phone instead of
-  wrapping; the rating and the trace link are `flex:none` so neither is
-  squashed, and the trace link has a visible focus ring.
+- The meta row now wraps (`flex-wrap:wrap`, `column-gap:0`). It was a single
+  nowrap line, so adding "View trace" and five stars overflowed a narrow phone.
+- **A separator belongs to the value it introduces.** The row used to emit the
+  bullet and the value as *separate* flex items, which is fine on one line and
+  visibly wrong the moment it wraps — a lone "·" would start a line with
+  nothing after it. Each entry is now a single item (`.mi`) holding its own
+  bullet (`.msep`), so a break can only happen between whole entries. The
+  rating and the trace link are `flex:none` so neither is squashed, and the
+  link has a visible focus ring.
 
 ## What persists
 
@@ -196,8 +201,8 @@ quick tab close would silently lose the rating forever.
 ## Tests
 
 ```bash
-npm run test:graph        # 106 checks — the three modules in isolation
-npm run test:graph:e2e    # 87 checks — the real page, real server, real send
+npm run test:graph        # 121 checks — the three modules in isolation
+npm run test:graph:e2e    # 93 checks — the real page, real server, real send
 ```
 
 The e2e suite boots `test/mock-model.cjs` and the real `server.js`, then:

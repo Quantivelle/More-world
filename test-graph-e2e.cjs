@@ -484,6 +484,32 @@ const done = (code) => { kids.forEach((c) => { try { c.kill("SIGTERM"); } catch 
   await get(`http://127.0.0.1:${MOCK}/__reply`);
 
   /* ============================================================
+     3d2. a failed turn still explains itself
+     ============================================================
+     The trace matters most when something went wrong, so a 500 from upstream
+     must still produce a trace with a failed step — and must not attempt a
+     rating on an answer that does not exist. */
+  await get(`http://127.0.0.1:${MOCK}/__fail?on`);
+  input.value = "This one must fail.";
+  input.dispatchEvent(new window.Event("input", { bubbles: true }));
+  doc.querySelector("#composer").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  await wait(3000);
+  await get(`http://127.0.0.1:${MOCK}/__fail?off`);
+  const failedAns = [...chat.msgs].reverse().find((m) => m.role === "assistant");
+  check("failed turn: it is marked as an error", !!(failedAns && failedAns.error));
+  check("failed turn: it still carries a trace", !!(failedAns && failedAns.trace && failedAns.trace.length));
+  if (failedAns && failedAns.trace) {
+    check("failed turn: the answer step is recorded as failed",
+      failedAns.trace.some((x) => /Answer/.test(x.step) && x.status === "fail"),
+      JSON.stringify(failedAns.trace.map((x) => x.step + ":" + x.status)));
+    check("failed turn: the steps before it are still ok",
+      failedAns.trace.some((x) => /Prepare|Send/.test(x.step) && x.status === "ok"));
+  }
+  check("failed turn: no rating is invented for a failed answer", !!(failedAns && !failedAns.rating));
+  check("failed turn: the trace link is still offered",
+    !!(failedAns && doc.querySelector('[data-trace="' + failedAns.id + '"]')));
+
+  /* ============================================================
      3e. everything survives a reload
      ============================================================
      The trace and the rating are stored on the message, so a reload must

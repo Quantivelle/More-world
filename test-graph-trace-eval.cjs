@@ -328,12 +328,66 @@ const ONE_FILE = [{ name: "solo.pdf", text: "Revenue grew. Enterprise grew. Reve
   check("layout: the rating never squashes", /\.tr-rating\{[^}]*flex:none/.test(css));
   check("layout: the trace link has a focus ring", /\.trace-link:focus-visible/.test(css));
 
+  /* Regression: the separators were their own flex items, so once the row
+     wrapped a "·" could start a line with nothing after it. Each entry is now
+     one item holding its own bullet. */
+  check("layout: a separator is bound to its value", /\.msep\{[^}]*margin:0 7px/.test(css));
+  check("layout: entries are single flex items", /\.msg \.meta \.mi\{display:inline-flex/.test(css));
+  check("layout: the row has no column gap to split bullets from values",
+    /\.msg \.meta\{[^}]*column-gap:0/.test(css));
+
   /* Regression: "still reading" was inferred from empty text, so a file that
      legitimately extracted to nothing claimed to be reading forever. It must
      be driven by the settled flag on the extraction promise. */
   check("regression: still-reading uses the settled flag", /item\.ready\.settled !== true/.test(appSrc));
   check("regression: both extraction paths tag their promise", (appSrc.match(/item\.ready\.settled = true/g) || []).length === 2);
   check("regression: an empty extraction is named, not left hanging", /No text to compare/.test(appSrc));
+
+  /* ============================================================
+     6. the meta row structure, from the real renderer
+     ============================================================
+     A source check cannot prove the separators are bound correctly, so this
+     runs the shipped function against three message shapes. */
+  section("meta row");
+
+  const metaHtml = (() => {
+    /* metaRowHtml is a pure function of the message, so it can be lifted out
+       and run: it depends only on esc/stars/evalLabel helpers declared above. */
+    const start = appSrc.indexOf("  function metaRowHtml(m) {");
+    /* brace-match, because the body contains nested blocks */
+    let i = appSrc.indexOf("{", start), depth = 0, end = -1;
+    for (; i < appSrc.length; i++) {
+      if (appSrc[i] === "{") depth++;
+      else if (appSrc[i] === "}") {
+        depth--;
+        if (depth === 0) { end = i + 1; break; }
+      }
+    }
+    return appSrc.slice(start, end);
+  })();
+  const evalHelpers = `
+    const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    const stars = (n) => Array.from({ length: 5 }, (_, i) => '<i class="' + (i < n ? "on" : "off") + '">*</i>').join("");
+    const evalLabel = (n) => n + "/5";
+  `;
+  const build = new Function(evalHelpers + metaHtml + "\n return metaRowHtml;")();
+  const strip = (h) => h.replace(/<[^>]+>/g, "|").replace(/\|+/g, "|");
+  const shapes = {
+    full: { id: "a", role: "assistant", created: 0, steps: [1, 2, 3], compressed: { pct: 18 }, trace: [{ step: "x" }], rating: { score: 4, why: "ok" } },
+    userWithFiles: { id: "u", role: "user", created: 0, files: [{ name: "q.pdf", text: "enterprise revenue" }] },
+    bare: { id: "b", role: "assistant", created: 0 },
+    failed: { id: "f", role: "assistant", created: 0, error: true, trace: [{ step: "x" }] },
+  };
+  for (const [label, msg] of Object.entries(shapes)) {
+    const html = build(msg);
+    const items = (html.match(/class="mi"/g) || []).length;
+    const seps = (html.match(/class="msep"/g) || []).length;
+    const leading = /^<span class="mi"><span class="msep"/.test(html);
+    check("meta (" + label + "): the first item has no leading separator", !leading);
+    check("meta (" + label + "): every later item carries exactly one separator", seps === Math.max(0, items - 1), items + " items, " + seps + " separators");
+    check("meta (" + label + "): no empty items are emitted", !/class="mi"><span class="msep"[^>]*><\/span><\/span>/.test(html));
+    out.push("     " + label + ": " + strip(html));
+  }
 
   console.log(out.join("\n"));
   console.log("\n" + pass + " passed, " + fail + " failed");

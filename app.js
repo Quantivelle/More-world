@@ -2105,24 +2105,37 @@
      from drifting apart. */
   function metaRowHtml(m) {
     const t = new Date(m.created || Date.now());
-    return (
-      `<span>${m.role === "user" ? "You" : "OpenChat"}</span>` +
-      `<span>·</span><span>${t.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>` +
-      (m.steps && m.steps.length ? `<span>·</span><span>${m.steps.length} steps</span>` : "") +
-      (m.compressed && m.compressed.pct > 0
-        ? `<span>·</span><span class="cmp-note" title="Older turns were shortened for this request; nothing checkable was removed">Context compressed ~${m.compressed.pct}%</span>`
-        : "") +
-      (m.role === "user" && Array.isArray(m.files) && m.files.some((f) => f && typeof f.text === "string" && f.text.trim())
-        ? `<span>·</span><button type="button" class="trace-link fg-link" data-fg="${esc(m.id)}" title="What these files share">Graph</button>`
-        : "") +
-      (m.trace && m.trace.length
-        ? `<span>·</span><button type="button" class="trace-link" data-trace="${esc(m.id)}" title="What the app did for this answer">View trace</button>`
-        : "") +
-      (m.rating && m.rating.score
-        ? `<span>·</span><span class="tr-rating s${esc(String(m.rating.score))}" title="Rated ${esc(String(m.rating.score))} of 5${m.rating.why ? " — " + esc(m.rating.why) : ""}">${stars(m.rating.score)}<b>${esc(evalLabel(m.rating.score))}</b></span>`
-        : "") +
-      (m.error ? `<span>·</span><span style="color:var(--err)">failed</span>` : "")
-    );
+    /* The row is a wrapping flex line. A separator and its value are ONE
+       item, because as separate flex items a "·" can wrap onto a line of its
+       own. `parts` keeps the first entry bare and prefixes the rest. */
+    const parts = [];
+    parts.push(`${m.role === "user" ? "You" : "OpenChat"}`);
+    parts.push(t.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
+    if (m.steps && m.steps.length) parts.push(`${m.steps.length} steps`);
+    if (m.compressed && m.compressed.pct > 0) {
+      parts.push(
+        `<span class="cmp-note" title="Older turns were shortened for this request; nothing checkable was removed">Context compressed ~${m.compressed.pct}%</span>`
+      );
+    }
+    if (m.role === "user" && Array.isArray(m.files) && m.files.some((f) => f && typeof f.text === "string" && f.text.trim())) {
+      parts.push(
+        `<button type="button" class="trace-link fg-link" data-fg="${esc(m.id)}" title="What these files share">Graph</button>`
+      );
+    }
+    if (m.trace && m.trace.length) {
+      parts.push(
+        `<button type="button" class="trace-link" data-trace="${esc(m.id)}" title="What the app did for this answer">View trace</button>`
+      );
+    }
+    if (m.rating && m.rating.score) {
+      parts.push(
+        `<span class="tr-rating s${esc(String(m.rating.score))}" title="Rated ${esc(String(m.rating.score))} of 5${m.rating.why ? " — " + esc(m.rating.why) : ""}">${stars(m.rating.score)}<b>${esc(evalLabel(m.rating.score))}</b></span>`
+      );
+    }
+    if (m.error) parts.push(`<span style="color:var(--err)">failed</span>`);
+    return parts
+      .map((p, i) => `<span class="mi">${i ? '<span class="msep" aria-hidden="true">·</span>' : ""}${p}</span>`)
+      .join("");
   }
 
   /* Rewrite just the meta row of a message that is already on screen. Never
