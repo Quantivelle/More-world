@@ -2172,9 +2172,13 @@
         `<button type="button" class="trace-link" data-trace="${esc(m.id)}" title="What the app did for this answer">View trace</button>`
       );
     }
-    if (m.rating && m.rating.score) {
+    /* an off-scale rating (0, 99, null, "abc") draws no stars at all rather
+       than a full row of them with no number beside it */
+    const rating = m.rating ? ratingScore(m.rating.score) : null;
+    if (rating !== null) {
+      const why = m.rating && m.rating.why ? " — " + esc(String(m.rating.why).slice(0, 300)) : "";
       parts.push(
-        `<span class="tr-rating s${esc(String(m.rating.score))}" title="Rated ${esc(String(m.rating.score))} of 5${m.rating.why ? " — " + esc(m.rating.why) : ""}">${stars(m.rating.score)}<b>${esc(evalLabel(m.rating.score))}</b></span>`
+        `<span class="tr-rating s${rating}" title="Rated ${rating} of 5${why}">${stars(rating)}<b>${rating}/5</b></span>`
       );
     }
     if (m.error) parts.push(`<span style="color:var(--err)">failed</span>`);
@@ -2196,9 +2200,20 @@
     meta.innerHTML = metaRowHtml(m);
   }
 
+  /* A stored rating is user data: the model may have answered "4.4", a
+     hand-edited state file may hold 99, null or a string. Normalise once, in
+     one place, so the stars and the number beside them can never disagree —
+     they used to (99 drew five lit stars and no label, 4.4 claimed "4.4/5"
+     on a 1-5 scale). Returns null when the score is not on the scale. */
+  function ratingScore(score) {
+    const n = Number(score);
+    if (!Number.isFinite(n) || n < 1 || n > 5) return null;
+    return Math.round(n);
+  }
+
   /* five glyphs, filled up to the score — no icon font, no images */
   function stars(score) {
-    const n = Math.max(0, Math.min(5, Math.round(Number(score) || 0)));
+    const n = ratingScore(score) || 0;
     let out = "";
     for (let i = 0; i < 5; i++) out += '<i class="' + (i < n ? "on" : "off") + '">★</i>';
     return out;
@@ -2206,9 +2221,8 @@
 
   /* the rating label, kept local so msgNode never awaits a module */
   function evalLabel(score) {
-    const n = Number(score);
-    if (!(n >= 1 && n <= 5)) return "";
-    return n + "/5";
+    const n = ratingScore(score);
+    return n === null ? "" : n + "/5";
   }
 
   function msgNode(m, opts = {}) {

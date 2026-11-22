@@ -226,6 +226,14 @@ text. A test fills storage with a 6 MB chat and asserts the conversation, its
 ratings, its traces and the settings all survive, that the attachment text is
 what got dropped, and that the payload fits the budget.
 
+## A rating is either honest or absent
+
+`ratingScore()` normalises a stored score once, in one place, so the stars and
+the number beside them can never disagree. Before this they could: `99` drew a
+full row of lit stars with no label at all, and `"4.4"` claimed "4.4/5" on a
+1-5 scale. Anything not on the scale (0, 99, null, `"abc"`, `Infinity`) now
+draws nothing rather than a misleading badge.
+
 ## Turning things off
 
 | Want | Do |
@@ -237,7 +245,7 @@ what got dropped, and that the payload fits the budget.
 ## Tests
 
 ```bash
-npm run test:graph        # 133 checks — the three modules in isolation
+npm run test:graph        # 152 checks — the three modules in isolation
 npm run test:graph:e2e    # 102 checks — the real page, real server, real send
 ```
 
