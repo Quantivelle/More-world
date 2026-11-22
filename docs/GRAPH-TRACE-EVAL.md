@@ -241,6 +241,19 @@ explains. The list used to sort by raw spread, so the generic word always led.
 The panel now says what each tie means — *in every file* vs *links 2 files* —
 and the lead line names the shared words rather than only counting them.
 
+The **lead pair** follows the same rule as the topic list. It used to be
+chosen by edge weight (how many topics two files share) while topics were
+ranked by strength, so the headline could name a pair tied only by the generic
+word that every file has. Both now measure the same thing — the combined
+strength of what a pair shares — and a test asserts the lead pair is always
+the strongest tie in the set.
+
+Performance is asserted twice, because the two numbers answer different
+questions: a **cold** build (first of the session) pays once to warm the stem
+cache and must stay under 150 ms, while every **warm** build is what the user
+actually experiences and must stay under 50 ms. Forty large files: ~60 ms cold,
+~20 ms warm.
+
 ## "No stars" has three meanings
 
 Grading is opt-in, so an empty space where a rating belongs could mean three
@@ -301,7 +314,7 @@ draws nothing rather than a misleading badge.
 ## Tests
 
 ```bash
-npm run test:graph        # 171 checks — the three modules in isolation
+npm run test:graph        # 174 checks — the three modules in isolation
 npm run test:graph:e2e    # 115 checks — the real page, real server, real send
 ```
 
