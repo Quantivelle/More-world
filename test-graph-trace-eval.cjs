@@ -344,6 +344,45 @@ const ONE_FILE = [{ name: "solo.pdf", text: "Revenue grew. Enterprise grew. Reve
   check("regression: an empty extraction is named, not left hanging", /No text to compare/.test(appSrc));
 
   /* ============================================================
+     5b. corrupt input must not crash or leak
+     ============================================================
+     Trace spans and file entries are stored user data: they can be old,
+     hand-edited or truncated. Neither may throw, and neither may print
+     "undefined" or "[object Object]" onto the screen. */
+  section("corrupt input");
+
+  /* the graph, directly */
+  check("graph: null file list is handled", (() => { try { G.fgBuild(null); return true; } catch { return false; } })());
+  check("graph: anonymous files still compare by text",
+    G.fgBuild([{ text: "enterprise revenue growth" }, { text: "enterprise margin cost control" }]).insufficient === false);
+  check("graph: anonymous identical files are still duplicates",
+    G.fgBuild([{ text: "enterprise revenue growth" }, { text: "enterprise revenue growth" }]).insufficient === true);
+
+  /* the trace sanitiser, lifted from app.js and run for real */
+  const sanitizeSrc = (() => {
+    const start = appSrc.indexOf("  function sanitizeSpans(spans) {");
+    let i = appSrc.indexOf("{", start), depth = 0, end = -1;
+    for (; i < appSrc.length; i++) {
+      if (appSrc[i] === "{") depth++;
+      else if (appSrc[i] === "}") { depth--; if (depth === 0) { end = i + 1; break; } }
+    }
+    return appSrc.slice(start, end);
+  })();
+  const sanitize = new Function(sanitizeSrc + "\n return sanitizeSpans;")();
+  check("trace: a null span is dropped", sanitize([null]).length === 0);
+  check("trace: junk entries are dropped", sanitize(["nope", 5, true, []]).length === 0);
+  check("trace: a missing step becomes 'step'", sanitize([{ ms: 5 }])[0].step === "step");
+  check("trace: an object step never stringifies", sanitize([{ step: { a: 1 } }])[0].step === "step");
+  check("trace: a bad duration becomes 0", sanitize([{ step: "a", ms: "NaN" }])[0].ms === 0);
+  check("trace: a negative duration becomes 0", sanitize([{ step: "a", ms: -5 }])[0].ms === 0);
+  check("trace: an unknown status becomes ok", sanitize([{ step: "a", status: "weird" }])[0].status === "ok");
+  check("trace: valid spans survive untouched",
+    JSON.stringify(sanitize([{ step: "Send", detail: "to the model", status: "ok", ms: 12 }])) ===
+      JSON.stringify([{ step: "Send", detail: "to the model", status: "ok", ms: 12 }]));
+  check("trace: no rendered value can be 'undefined'",
+    !sanitize([{ ms: 1 }, { step: {} }]).some((x) => /undefined|\[object Object\]/.test(x.step + x.detail)));
+
+  /* ============================================================
      6. the meta row structure, from the real renderer
      ============================================================
      A source check cannot prove the separators are bound correctly, so this

@@ -190,6 +190,22 @@ later, when the grader replies. It therefore calls `save(true)` — a
 write-through, not the usual 400 ms debounce — because a dropped debounce on a
 quick tab close would silently lose the rating forever.
 
+## Stored data is untrusted
+
+Trace spans and file text live in the chat that gets written to disk, so they
+can come back old, truncated or hand-edited. Nothing renders them raw:
+
+- `sanitizeSpans()` drops anything that is not an object, turns a missing step
+  into `step`, an unknown status into `ok`, and a bad or negative duration into
+  `0`. Without it, a single `null` span **threw** and a malformed one printed
+  `undefined` / `[object Object]`.
+- The graph compares anonymous attachments by their text, so two unnamed files
+  are compared rather than collapsed, while identical text is still recognised
+  as the same document. (My first attempt at this fix let identical duplicates
+  through; the four dedupe cases are now pinned by tests.)
+- A message with no readable file text opens a sheet that says so, rather than
+  an empty panel or only a toast that can be missed.
+
 ## Turning things off
 
 | Want | Do |
@@ -201,7 +217,7 @@ quick tab close would silently lose the rating forever.
 ## Tests
 
 ```bash
-npm run test:graph        # 121 checks — the three modules in isolation
+npm run test:graph        # 133 checks — the three modules in isolation
 npm run test:graph:e2e    # 93 checks — the real page, real server, real send
 ```
 

@@ -92,10 +92,16 @@ function fgBuild(files) {
      between a file and itself — a claim about two documents that were never
      two. Identity is the name plus the text, so two genuinely different
      files that happen to share a name are both kept. */
+  /* Identity is name + text: two different files that happen to share a name
+     are both kept, while the same document attached twice is one document.
+     An unnamed file falls back to a fixed placeholder, so two unnamed
+     attachments are compared by their text — identical text is still a
+     duplicate, different text is still two documents. */
   const seen = new Set();
   const list = [];
   for (const f of raw) {
-    const key = String(f.name || "file") + "\u0000" + f.text;
+    const name = typeof f.name === "string" && f.name.trim() ? f.name : "file";
+    const key = name + "\u0000" + f.text;
     if (seen.has(key)) continue;
     seen.add(key);
     list.push(f);

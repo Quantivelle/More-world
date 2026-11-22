@@ -201,7 +201,14 @@
     const files = (Array.isArray(msg && msg.files) ? msg.files : [])
       .filter((f) => f && typeof f.text === "string" && f.text.trim())
       .map((f) => ({ name: f.name || "file", text: f.text }));
-    if (!files.length) return toast("This message has no readable file text.");
+    if (!files.length) {
+      /* say it on screen as well as in a toast: a toast can be missed, and an
+         empty sheet looks like a broken button */
+      return openSheet(
+        "File graph",
+        '<div class="fg-empty"><b>No file text on this message</b><span>Its attachments produced no readable text, so there is nothing to map.</span></div>'
+      );
+    }
     const mod = await fgModule();
     if (!mod || typeof mod.fgBuild !== "function") return toast("Graph view is unavailable.");
     showGraphSheet(mod.fgBuild(files));
@@ -271,12 +278,30 @@
      ---------------------------------------------------------
      A frozen span list is stored on the assistant message, so the panel is
      a pure render: no work on the send path beyond the appends themselves. */
-  function buildTracePanelHtml(spans) {
+  /* Stored traces are user data and can be old, hand-edited or truncated, so
+     the panel renders defensively: a span that is not an object is dropped, and
+     a missing step name or duration becomes "step"/0 instead of leaking
+     "undefined" or "[object Object]" onto the screen. */
+  function sanitizeSpans(spans) {
     const list = Array.isArray(spans) ? spans : [];
+    const out = [];
+    for (const s of list) {
+      if (!s || typeof s !== "object" || Array.isArray(s)) continue;
+      const step = typeof s.step === "string" && s.step.trim() ? s.step.trim().slice(0, 80) : "step";
+      const detail = typeof s.detail === "string" ? s.detail.slice(0, 200) : "";
+      const status = s.status === "fail" || s.status === "skip" ? s.status : "ok";
+      const n = Number(s.ms);
+      out.push({ step, detail, status, ms: Number.isFinite(n) && n >= 0 ? Math.round(n) : 0 });
+    }
+    return out;
+  }
+
+  function buildTracePanelHtml(spans) {
+    const list = sanitizeSpans(spans);
     if (!list.length) {
       return '<div class="tr-empty"><b>No trace recorded</b><span>This answer did not take any traceable steps.</span></div>';
     }
-    const total = list.reduce((n, s) => n + (Number(s.ms) || 0), 0);
+    const total = list.reduce((n, s) => n + s.ms, 0);
     return (
       '<div class="tr-list">' +
       list
@@ -286,7 +311,7 @@
             '<span class="tr-dot ' + (s.status === "fail" ? "is-fail" : s.status === "skip" ? "is-skip" : "is-ok") + '" aria-hidden="true"></span>' +
             '<span class="tr-main"><span class="tr-step">' + esc(s.step) + "</span>" +
             (s.detail ? '<span class="tr-detail">' + esc(s.detail) + "</span>" : "") + "</span>" +
-            '<span class="tr-ms">' + (Number(s.ms) || 0) + " ms</span>" +
+            '<span class="tr-ms">' + s.ms + " ms</span>" +
             "</div>"
         )
         .join("") +
@@ -2949,21 +2974,6 @@ Never explain. Output only the JSON.`;
       at: now,
       end: now,
     });
-  }
-  /* Time an awaited call and record it as one span. Always awaits, so a
-     caller's control flow is unchanged; a thrown error is recorded and
-     re-thrown, so a failed file build still shows up in the trace. */
-  async function traceDo(trace, step, detail, fn) {
-    if (trApi && trApi.traceDo) return trApi.traceDo(trace, step, detail, fn);
-    const t0 = Date.now();
-    try {
-      const out = await fn();
-      traceSpan(trace, step, detail, "ok", Date.now() - t0);
-      return out;
-    } catch (e) {
-      traceSpan(trace, step, (e && e.message) || "failed", "fail", Date.now() - t0);
-      throw e;
-    }
   }
   function traceFreeze(trace) {
     if (trApi && trApi.traceFreeze) return trApi.traceFreeze(trace);
@@ -11319,6 +11329,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
         openGraphView,
         openTracePanel,
         buildTracePanelHtml,
+        sanitizeSpans,
         paintMeta,
         metaRowHtml,
         openGraphForMessage,
