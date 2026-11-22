@@ -2436,7 +2436,10 @@ Output exactly one line.`;
       const msg = live && (live.msgs || []).find((m) => m.id === assistantId);
       if (!msg) return null;
       msg.rating = { score: rating.score, why: rating.why || "" };
-      save();
+      /* write through: this lands seconds after the turn's own save, so a
+         debounced save could be dropped by a quick tab close and the rating
+         would never survive a reload */
+      save(true);
       /* Update the badge in place. renderThread() would empty and rebuild the
          whole thread — and if the user has already sent their next question,
          that rebuild throws away the answer currently streaming into it. */

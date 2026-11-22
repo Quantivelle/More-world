@@ -230,6 +230,30 @@ const done = (code) => { kids.forEach((c) => { try { c.kill("SIGTERM"); } catch 
     await wait(150);
   }
 
+  /* the switch itself: a user has to be able to turn this on, and it has to
+     survive the reload — a setting that resets is a setting that does not
+     exist */
+  doc.querySelector("#btnSettings")?.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+  await wait(400);
+  const evalSwitch = doc.querySelector("#swEval");
+  check("settings offers the Rate answers switch", !!evalSwitch);
+  if (evalSwitch) {
+    check("the switch starts off", evalSwitch.getAttribute("aria-checked") === "false");
+    click(evalSwitch);
+    await wait(80);
+    check("the switch turns on", S.settings.evaluate === true && evalSwitch.getAttribute("aria-checked") === "true");
+    await wait(700); // the save is debounced by 400ms
+    const stored = JSON.parse(window.localStorage.getItem("openchat.v1") || "{}");
+    check("the choice is persisted", !!(stored.settings && stored.settings.evaluate === true));
+    /* put it back so the "no grading call while off" check below is honest */
+    click(evalSwitch);
+    await wait(80);
+    check("the switch turns back off", S.settings.evaluate === false);
+  }
+  const closeSet = doc.querySelector("[data-sheet-close]") || doc.querySelector(".sheet .x, .sheet-close");
+  if (closeSet) click(closeSet); else doc.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape" }));
+  await wait(200);
+
   /* rating is opt-in: with the default settings no grader call may happen */
   const seen1 = JSON.parse(await get(`http://127.0.0.1:${MOCK}/__seen`));
   check("evaluation is off by default in the settings", S.settings.evaluate === false, String(S.settings.evaluate));
@@ -255,6 +279,7 @@ const done = (code) => { kids.forEach((c) => { try { c.kill("SIGTERM"); } catch 
     check("the grader sees the question", /biggest risk/i.test(JSON.stringify(grader.messages)));
   }
   const rated = [...chat.msgs].reverse().find((m) => m.role === "assistant" && m.rating);
+
   check("the answer stores its rating", !!rated && rated.rating.score >= 1 && rated.rating.score <= 5,
     rated ? JSON.stringify(rated.rating) : "no rating");
   const badge = doc.querySelector(".tr-rating");
@@ -457,6 +482,32 @@ const done = (code) => { kids.forEach((c) => { try { c.kill("SIGTERM"); } catch 
     check("doc turn: the trace records the build step", false, "no trace");
   }
   await get(`http://127.0.0.1:${MOCK}/__reply`);
+
+  /* ============================================================
+     3e. everything survives a reload
+     ============================================================
+     The trace and the rating are stored on the message, so a reload must
+     bring both back — and the graph must still open from the sent message,
+     which is the whole point of putting the link there. */
+  (function () {
+    window.OpenChat.__test.saveNow ? window.OpenChat.__test.saveNow() : null;
+    const stored = JSON.parse(window.localStorage.getItem("openchat.v1") || "{}");
+    const live = stored.chats && stored.chats.find((c) => c.id === chat.id);
+    /* look for the message that actually carries each field — the thread has
+       several answers and only the graded one has a rating */
+    const withTrace = live && live.msgs.find((m) => m.role === "assistant" && m.trace && m.trace.length);
+    const withRating = live && live.msgs.find((m) => m.role === "assistant" && m.rating && m.rating.score);
+    check("reload: the trace is written to storage", !!withTrace);
+    /* the rating is written through (save(true)) rather than debounced, so a
+       quick tab close can never drop it */
+    check("reload: the rating is not left to the debounce",
+      !/msg\.rating[\s\S]{0,200}?\n\s*save\(\);/.test(fs.readFileSync(path.join(ROOT, "app.js"), "utf8")));
+    check("reload: the rating is written to storage", !!withRating,
+      live ? live.msgs.map((m) => (m.rating ? m.rating.score : "-")).join("") : "no chats");
+    check("reload: the trace carries its steps", !!(withTrace && withTrace.trace.some((s) => s.step)));
+    const usr = live && live.msgs.find((m) => m.role === "user" && m.files && m.files.length);
+    check("reload: file text is written to storage", !!(usr && usr.files.some((f) => String(f.text || "").trim())));
+  })();
 
   /* ============================================================
      4. the UI is still intact

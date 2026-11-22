@@ -169,6 +169,22 @@ they cannot drift apart:
   wrapping; the rating and the trace link are `flex:none` so neither is
   squashed, and the trace link has a visible focus ring.
 
+## What persists
+
+Everything is stored on the message, not in transient page state, so a reload
+keeps it all:
+
+| Thing | Where it lives | Survives reload |
+| --- | --- | --- |
+| Trace steps | `msg.trace` | yes |
+| Rating | `msg.rating` | yes |
+| Graph source | `msg.files[].text` | yes |
+
+The rating is the one field written **after** the turn has finished, seconds
+later, when the grader replies. It therefore calls `save(true)` — a
+write-through, not the usual 400 ms debounce — because a dropped debounce on a
+quick tab close would silently lose the rating forever.
+
 ## Turning things off
 
 | Want | Do |
@@ -181,7 +197,7 @@ they cannot drift apart:
 
 ```bash
 npm run test:graph        # 106 checks — the three modules in isolation
-npm run test:graph:e2e    # 77 checks — the real page, real server, real send
+npm run test:graph:e2e    # 87 checks — the real page, real server, real send
 ```
 
 The e2e suite boots `test/mock-model.cjs` and the real `server.js`, then:
