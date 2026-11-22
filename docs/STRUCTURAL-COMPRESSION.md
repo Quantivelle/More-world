@@ -133,10 +133,13 @@ repeating on every line. The gain there is the interning of repeated values
 (`north`, `paid`), not the removal of labels.
 
 In the real send path (server + mock model, jsdom): a 12 181-char invoice
-message went out at 3 463 chars, the meta row read
-`Structural compression: 52% saved`, the system prompt and the last four
-messages were byte-identical, and `INV-*` / date values were all still on the
-wire. Switching it off put the raw JSON back.
+message went out at 3 463 chars, the meta row read `Compressed 72%`, the
+system prompt and the last four messages were byte-identical, and `INV-*` /
+date values were all still on the wire. Switching it off put the raw JSON back.
+
+The row text is exactly `Compressed N%` — there is no `Structural compression:`
+prefix, and the note sits on the **answer**, not on the question that carried
+the file. Hover it for what was packed.
 
 ## Where the level is shown
 
