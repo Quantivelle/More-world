@@ -1981,9 +1981,19 @@
       const pct = Number(m.structural.pct) || 0;
       if (pct > 0) {
         const n = Number(m.structural.changed) || 0;
-        parts.push(
-          `<span class="st-note" title="Repeated fields and values were moved into a table header in ${n} earlier message${n === 1 ? "" : "s"}. Every value is still present — the result was decoded and compared to the original before sending.">Compressed ${pct}%</span>`
-        );
+        const nf = Number(m.structural.files) || 0;
+        /* An attached file is packed on its own, so say so instead of claiming
+           that earlier messages were rewritten when they were not. */
+        let why;
+        if (nf > 0 && m.structural.filePct) {
+          why = `The attached ${nf === 1 ? "file" : "files"} had repeated structure, which was tabulated (${m.structural.filePct}% of the file text saved). Every value is still present — the result was decoded and compared to the original before sending.`;
+          if (n > 0 && m.structural.pct && m.structural.pct !== m.structural.filePct) {
+            why += " Earlier messages with repeated payloads were tabulated as well.";
+          }
+        } else {
+          why = `Repeated fields and values were moved into a table header in ${n} earlier message${n === 1 ? "" : "s"}. Every value is still present — the result was decoded and compared to the original before sending.`;
+        }
+        parts.push(`<span class="st-note" title="${why}">Compressed ${pct}%</span>`);
       } else if (m.structural.off) {
         parts.push('<span class="st-note is-off" title="Structural compression is switched off in Settings">Compression off</span>');
       } else {
@@ -2699,6 +2709,55 @@ Never explain. Output only the JSON.`;
     }
   }
 
+  /**
+   * Turn a message's attached files into the text block that goes on the wire.
+   *
+   * The block is built file by file so that each file can be offered to the
+   * structural codec on its own: a file is bulk data, not prose the user typed,
+   * so it is compressed even when its message is recent. The codec only keeps a
+   * result that round-trips and is at least 6% shorter, and returns null for
+   * anything it cannot describe — so an unreadable file is passed through
+   * exactly as extracted. `stats` accumulates what happened, for the answer's
+   * own note.
+   */
+  async function stPackFiles(files, stats) {
+    let mod = null;
+    try {
+      mod = await stModule();
+    } catch {
+      mod = null;
+    }
+    return (files || [])
+      .filter((f) => f && typeof f.text === "string" && f.text.trim())
+      .map((f) => {
+        const text = f.text;
+        let body = text;
+        if (mod) {
+          try {
+            const got = mod.stCompressText(text);
+            if (got && got.text.length < text.length) {
+              body = got.text;
+              if (stats) {
+                stats.files += 1;
+                stats.packed += 1;
+                stats.before += text.length;
+                stats.after += body.length;
+                stats.how.push(got.how);
+              }
+            } else if (stats) {
+              stats.files += 1;
+              stats.before += text.length;
+              stats.after += text.length;
+            }
+          } catch {
+            /* a codec failure must never cost the user their file */
+          }
+        }
+        return `\n\n[Attached file: ${f.name || "Attachment"}]\n${body}`;
+      })
+      .join("");
+  }
+
   async function stream(chat, opts = {}) {
     const models = S.models;
     const model = opts.model || S.settings.model || (models[0] && models[0].id);
@@ -2767,16 +2826,18 @@ Never explain. Output only the JSON.`;
     const messages = [];
     if (sys) messages.push({ role: "system", content: sys });
     // a regeneration only shows the model the history up to that point
+    /* Attached files are bulk data, not something the user typed, so they go
+       through the codec even when the message holding them is one of the last
+       four that stay verbatim. Gathering the numbers here lets the answer show
+       what actually happened to the attachments. */
+    const fileStats = { files: 0, packed: 0, before: 0, after: 0, how: [] };
     for (const m of opts.history || chat.msgs) {
       if (m.role !== "user" && m.role !== "assistant") continue;
       if (m.error) continue; // never feed a failed reply back to the model
       if (!m.content && !(m.images && m.images.length) && !(m.files && m.files.length) && !(m.attachments && m.attachments.length)) continue;
       let fileTextBlock = "";
       if (m.role === "user" && Array.isArray(m.files) && m.files.length) {
-        fileTextBlock = m.files
-          .filter((f) => f && typeof f.text === "string" && f.text.trim())
-          .map((f) => `\n\n[Attached file: ${f.name || "Attachment"}]\n${f.text}`)
-          .join("");
+        fileTextBlock = await stPackFiles(m.files, fileStats);
       } else if (m.role === "user" && Array.isArray(m.attachments) && m.attachments.length) {
         fileTextBlock = "\n\nAttached files: " + m.attachments.map((file) => `${file.name || "Attachment"} (${Number(file.size) || 0} bytes)`).join(", ");
       }
@@ -2808,14 +2869,42 @@ Never explain. Output only the JSON.`;
        request went out compressed. A value is always set so the row can say
        "no compression needed" instead of saying nothing. */
     let structuralOutcome = S.settings.structural === false ? { pct: 0, changed: 0, off: true } : { pct: 0, changed: 0 };
+    let historySaved = 0;
+    let historyChars = 0;
     try {
       const packed = await stCompressStructural(messages);
       if (packed && packed.changed > 0) {
         outMessages = packed.messages;
+        historySaved = packed.saved;
+        historyChars = packed.chars;
         structuralOutcome = { pct: packed.pct, changed: packed.changed };
       }
     } catch {
       outMessages = messages;
+    }
+    /* Files were compressed as they were appended, so their saving is not in
+       the figure above. Fold it in, measuring against the whole request, so the
+       note never claims "no compression needed" while an attachment was packed. */
+    if (fileStats.packed > 0 && S.settings.structural !== false) {
+      const fileSaved = fileStats.before - fileStats.after;
+      const filePct = Math.round(100 * (1 - fileStats.after / Math.max(1, fileStats.before)));
+      if (fileSaved > 0) {
+        /* Measure the request that is actually being sent, rather than
+           inferring a total from whichever parts happened to change. `after`
+           is the wire size now; `before` puts back everything that was
+           removed. This stays correct whether the history pass ran or not. */
+        const afterChars = outMessages.reduce(
+          (n, m) => n + (typeof m.content === "string" ? m.content.length : JSON.stringify(m.content || "").length),
+          0
+        );
+        const beforeChars = afterChars + historySaved + fileSaved;
+        structuralOutcome = {
+          pct: Math.max(1, Math.round(100 * (1 - afterChars / Math.max(1, beforeChars)))),
+          changed: historySaved > 0 ? structuralOutcome.changed : 0,
+          files: fileStats.packed,
+          filePct,
+        };
+      }
     }
 
     const assistant = {
@@ -2829,6 +2918,12 @@ Never explain. Output only the JSON.`;
     statusMsgId = assistant.id;
     const node = appendMsg(assistant, opts.before);
     node.classList.add("is-stream");
+    /* Real time: the compression figure is already known (it is computed
+       before the request goes out), so show it the moment the answer appears
+       instead of waiting for the turn to finish. */
+    try {
+      paintMeta(assistant);
+    } catch {}
 
     let acc = "";
     let reason = "";

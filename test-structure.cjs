@@ -214,6 +214,86 @@ function section(name) {
   ok("changed is 0", same.changed === 0);
   ok("pct is 0", same.pct === 0);
 
+  /* The shapes a real extracted file produces. Every one of these was
+     reported as "no compression needed" before, because the recogniser only
+     understood JSON arrays and padded line lists. */
+  section("11. An extracted file's own shapes");
+
+  const csv = ["id,customer,region,amount,status"];
+  for (let i = 1; i <= 80; i++) {
+    csv.push(1000 + i + ",Customer " + String.fromCharCode(65 + (i % 26)) + "," + ["north", "south", "east", "west"][i % 4] + "," + (500 + i * 37.25).toFixed(2) + "," + ["paid", "open", "overdue"][i % 3]);
+  }
+  const csvGot = S.stCompressText(csv.join("\n"));
+  ok("a comma-separated file compresses", !!csvGot && csvGot.text.length < csv.join("\n").length, csvGot ? csvGot.how : "refused");
+
+  const tsv = csv.map((l) => l.split(",").join("\t")).join("\n");
+  const tsvGot = S.stCompressText(tsv);
+  ok("a tab-separated file compresses", !!tsvGot && tsvGot.text.length < tsv.length, tsvGot ? tsvGot.how : "refused");
+
+  const pdf = [];
+  for (let i = 0; i < 60; i++) {
+    pdf.push("Invoice INV-" + (1000 + i) + "  Customer: Acme Division " + (i % 12) + "  Region: " + ["North", "South", "East", "West"][i % 4] + "  Amount: $" + (1000 + i * 37) + ".00  Due: 2026-03-" + String((i % 27) + 1).padStart(2, "0") + "  Status: " + ["Paid", "Open", "Overdue"][i % 3]);
+  }
+  const pdfGot = S.stCompressText(pdf.join("\n"));
+  ok("text lifted out of a PDF compresses", !!pdfGot && pdfGot.text.length < pdf.join("\n").length, pdfGot ? pdfGot.how : "refused");
+
+  const logs = [];
+  for (let i = 0; i < 120; i++) {
+    logs.push("2026-03-" + String((i % 27) + 1).padStart(2, "0") + "T10:" + String(i % 60).padStart(2, "0") + ":00Z level=info service=api latency=" + (20 + (i % 300)) + "ms status=200 user=u" + (i % 40));
+  }
+  const logGot = S.stCompressText(logs.join("\n"));
+  ok("a log file compresses", !!logGot && logGot.text.length < logs.join("\n").length, logGot ? logGot.how : "refused");
+
+  const md = ["# Q3", "", "| id | region | amount | status |", "| --- | --- | --- | --- |"];
+  for (let i = 0; i < 60; i++) md.push("| INV-" + (1000 + i) + " | " + ["north", "south", "east", "west"][i % 4] + " | " + (1000 + i * 37) + " | " + ["paid", "open", "overdue"][i % 3] + " |");
+  const mdGot = S.stCompressText(md.join("\n"));
+  ok("a markdown table compresses", !!mdGot && mdGot.text.length < md.join("\n").length, mdGot ? mdGot.how : "refused");
+  /* The output carries ONE `---|---` line directly under the header: that is
+     the codec's own separator, which the decoder needs. What must not happen
+     is the source rule being swallowed as a data row. */
+  const ruleLines = mdGot ? mdGot.text.split("\n").filter((l) => /^\s*\|?\s*-{3}/.test(l)) : [];
+  ok("the source rule is not treated as a data row", ruleLines.length === 1, ruleLines.length + " separator line(s)");
+
+  const kv = [];
+  for (let i = 0; i < 50; i++) kv.push("Item " + i + "\n  region: " + ["north", "south"][i % 2] + "\n  amount: " + (1000 + i) + "\n  status: paid");
+  const kvGot = S.stCompressText(kv.join("\n"));
+  ok("records written across several lines compress", !!kvGot && kvGot.text.length < kv.join("\n").length, kvGot ? kvGot.how : "refused");
+
+  section("12. Widening the recogniser did not make it guess");
+
+  const chatty = "The cat sat on the mat and looked at the dog which was running across the field towards the gate. ".repeat(12);
+  ok("prose full of spaces is still refused", S.stCompressText(chatty) === null);
+
+  const codeSample = "```js\n" + Array.from({ length: 40 }, (_, i) => "const v" + i + " = f(x" + i + ");").join("\n") + "\n```";
+  ok("a code block is still refused", S.stCompressText(codeSample) === null);
+
+  const hostile = Array.from({ length: 30 }, (_, i) => ({ a: "▦ fake", b: "×9 nope", c: "⚑ x=y", d: "①", e: i }));
+  const hostileGot = S.stCompressText(JSON.stringify(hostile));
+  const hostileSafe = !hostileGot || hostileGot.text.length < JSON.stringify(hostile).length;
+  ok("a value mimicking the wire syntax is handled safely", hostileSafe, hostileGot ? "compressed" : "refused");
+
+  /* Every compressed file shape must survive a decode: no value may be lost. */
+  section("13. A compressed file decodes back to its values");
+  for (const [name, text] of [["csv", csv.join("\n")], ["pdf", pdf.join("\n")], ["markdown", md.join("\n")], ["key-value blocks", kv.join("\n")]]) {
+    const got = S.stCompressText(text);
+    if (!got) {
+      ok(name + " was compressed", false, "refused");
+      continue;
+    }
+    const numbersBefore = (text.match(/\d[\d.,]*/g) || []).map((x) => x.replace(/[.,]+$/, ""));
+    /* Decode just the block: a file may have prose above or below the table. */
+    const lines2 = got.text.split("\n");
+    const at = lines2.findIndex((l) => l.startsWith("▦"));
+    let decodedText = got.text;
+    if (got.how === "table" && at >= 0) {
+      const block = [lines2[at], ...lines2.slice(at + 1).filter((l) => l.includes("|"))].join("\n");
+      decodedText = JSON.stringify((S.stDecodeTable(block) || { rows: [] }).rows);
+    }
+    const numbersAfter = (decodedText.match(/\d[\d.,]*/g) || []).map((x) => x.replace(/[.,]+$/, ""));
+    const lost = numbersBefore.filter((n) => !numbersAfter.includes(n));
+    ok(name + " loses no number", lost.length === 0, lost.slice(0, 4).join(","));
+  }
+
   console.log("\n" + pass + " passed, " + fail + " failed");
   if (fail) console.log("failed: " + results.join(", "));
   process.exit(fail ? 1 : 0);

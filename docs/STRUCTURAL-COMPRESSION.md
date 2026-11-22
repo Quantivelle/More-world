@@ -27,7 +27,7 @@ here under rules that cannot lose a value.
 
 ## What it does
 
-Two shapes are recognised. Everything else is returned untouched.
+Five shapes are recognised. Everything else is returned untouched.
 
 **1. Records.** A JSON array of flat objects, either as the whole message or
 embedded in prose:
@@ -42,8 +42,54 @@ and values that repeat many times (`USD`, `paid`, `north`) become one-character
 symbols defined in the header. Rows that are identical collapse to `×50`.
 
 **2. Line lists.** A run of ≥8 consecutive lines splitting into the same number
-of fields on the same separator, where fields carry a label
-(`region north` or `region: north`). The label is hoisted into the header.
+of fields on the same separator. This is the shape that extracted files
+actually have, so it is what makes an attachment compressible:
+
+- A **header row** is detected and used for the field names instead of
+  requiring labels on every line. This is what a CSV, a TSV and a markdown
+  table look like. (`id,customer,region,amount` → `id|customer|region|amount`.)
+- A **markdown rule row** (`| --- | --- |`) is recognised as formatting and
+  skipped, so it is not tabulated as data.
+- Outer pipes are stripped before splitting, so `| a | b |` is two fields, not
+  three with a stray pipe in the first.
+- Separators are tried in order of how unambiguous they are: ` | `, ` — `,
+  ` – `, ` ; `, ` :: `, tab, two spaces, `;`, `,`, `|`, and finally a single
+  space. A bare space is only accepted for a **wide** row (4+ fields), so
+  ordinary prose cannot qualify.
+- Labels are understood as both `Label: value` and `label=value`, which is
+  what a log line looks like (`level=info service=api latency=20ms`).
+
+**3. Multi-line records.** A heading line followed by indented `key: value`
+lines, repeated. No single line holds a record, so the line table cannot see
+it:
+
+```
+Item 7
+  region: north
+  amount: 1007
+  status: paid
+```
+
+Requires ≥6 records with exactly the same keys, and is verified by decoding
+before use.
+
+## Files and other context
+
+An attached file is compressed **where it is appended to the request**, not by
+the history pass. The reason is the freeze rule: an attachment almost always
+rides on the newest user message, and the last 4 messages are verbatim, so the
+history pass could never reach it. A file's text is bulk data rather than
+words the user typed, so it is offered to the codec on its own.
+
+- The user's typed words and the file's name are never altered.
+- A file the codec cannot describe is passed through exactly as extracted.
+- The saving is folded into the figure on the answer, and the note says it was
+  the attachment that was tabulated, rather than claiming earlier messages
+  were rewritten.
+
+This matters in practice: before file text was routed this way, a chat whose
+only bulk data was an attachment always read **No compression needed** — which
+was true of the chat history and completely misleading about the request.
 
 ## The safety rules
 
@@ -69,14 +115,22 @@ Every one of these is enforced in code and covered by a test.
 
 | payload | before | after | saved |
 |---|---|---|---|
-| 120 invoice records (JSON) | 15 537 | 5 625 | **64%** |
-| 500 inventory rows (JSON) | 33 201 | 9 350 | **72%** |
-| 120 records embedded in prose | 15 565 | 5 653 | **64%** |
-| 40-line pipe-separated export | 2 793 | 1 831 | **34%** |
-| 50 identical records | 2 401 | 55 | **98%** |
+| 120 invoice records (JSON) | 15 498 | 5 586 | **64%** |
+| 500 inventory rows (JSON) | 36 795 | 12 766 | **65%** |
+| 50 identical records | 3 651 | 78 | **98%** |
+| PDF text, 60 labelled records | 6 579 | 2 637 | **60%** |
+| multi-line records, 50 | 2 689 | 1 217 | **55%** |
+| log lines, 120 | 9 249 | 4 389 | **53%** |
+| markdown table, 60 rows | 2 195 | 1 183 | **46%** |
+| CSV text, 80 rows + header | 2 860 | 2 566 | **10%** |
+| TSV text, 80 rows | 2 860 | 2 566 | **10%** |
 | code block | 789 | 789 | 0% — left alone |
-| plain prose | 1 100 | 1 100 | 0% — left alone |
-| log lines with a repeated prefix | 2 989 | 2 989 | 0% — left alone |
+| plain prose | 2 760 | 2 760 | 0% — left alone |
+
+A CSV gains less than a PDF export of the same data because a CSV is already
+close to a table: the field names appear once and there is no `amount:` label
+repeating on every line. The gain there is the interning of repeated values
+(`north`, `paid`), not the removal of labels.
 
 In the real send path (server + mock model, jsdom): a 12 181-char invoice
 message went out at 3 463 chars, the meta row read
@@ -91,13 +145,18 @@ indistinguishable from a broken switch:
 
 | row text | meaning |
 |---|---|
-| `Compressed 57%` | one or more earlier messages went out as a table; hover for how many |
+| `Compressed 57%` | the request went out smaller; hover for whether it was earlier messages or an attached file |
 | `No compression needed` | the request had nothing repetitive to tabulate, so everything was sent verbatim |
 | `Compression off` | the switch in Settings is off |
 
-It is stored on the **assistant** message (`m.structural`), not the question,
-and the row is repainted when the turn settles — finished, stopped or failed —
-so it appears without a reload and survives one.
+It is stored on the **assistant** message (`m.structural`), not the question.
+
+**In real time.** The figure is known before the answer starts, because
+compression runs before the request goes out. So the row is painted the moment
+the answer appears, not when the turn ends, and it is repainted when the turn
+settles — finished, stopped or failed — so it survives a reload. Watching a
+long answer arrive, you can see how much of the request was packed before the
+first word is written.
 
 This was a real bug: the first version recorded the saving on the *asking* user
 message and repainted it before the answer streamed, so the next render threw
@@ -110,3 +169,8 @@ it away. Users could not see the level on any response.
 - It will not help a conversation of ordinary prose — there is nothing
   periodic to encode. The saving is for **data**, not for chat.
 - It does not touch code, and it does not touch the system prompt.
+- It does not rewrite the user's typed words, and it never changes a file's
+  name. Only a file's extracted text is re-encoded, and only when the result
+  decodes back to the same values.
+- Image-only attachments have no text to pack. A scanned PDF with no text
+  layer yields nothing to compress, and is sent as extracted.

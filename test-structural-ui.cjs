@@ -168,7 +168,40 @@ fs.mkdirSync(TMP, { recursive: true });
     return n.length ? n[n.length - 1].textContent.trim() : "";
   };
 
-  /* 1. a turn that HAS something to compress */
+  /* 0. an ATTACHED FILE on the newest message. The last four messages stay
+     verbatim, so a file's text never reaches the line codec that way: it is
+     compressed as it is appended. Before this, a chat whose only bulk data was
+     an attachment always read "No compression needed". */
+  const csvFile = (() => {
+    const rows = ["id,customer,region,amount,status"];
+    for (let i = 1; i <= 200; i++) {
+      rows.push(1000 + i + ",Customer " + String.fromCharCode(65 + (i % 26)) + "," + ["north", "south", "east", "west"][i % 4] + "," + (500 + i * 37.25).toFixed(2) + "," + ["paid", "open", "overdue"][i % 3]);
+    }
+    return rows.join("\n");
+  })();
+  const fileChat = {
+    id: "cfile",
+    title: "cfile",
+    created: Date.now(),
+    msgs: [
+      { id: "f1", role: "user", content: "Here is the export.", created: Date.now() - 3000, files: [{ name: "invoices.csv", size: csvFile.length, text: csvFile }] },
+    ],
+  };
+  app.S.chats.length = 0;
+  app.S.chats.push(fileChat);
+  app.S.activeChatId = "cfile";
+  app.__test.renderAll && app.__test.renderAll();
+  ok("a turn carrying an attached file is sent", await send("Summarise this file."));
+  await new Promise((r) => setTimeout(r, 500));
+  const fileMeta = lastAssistantMeta();
+  ok("an attached file is compressed, not shipped verbatim", /Compressed \d+%/.test(fileMeta), JSON.stringify(fileMeta));
+  const filePct = Number((fileMeta.match(/Compressed (\d+)%/) || [])[1] || 0);
+  ok("the attached file's saving is real", filePct >= 5, filePct + "%");
+  /* A CSV goes from ~2 900 to ~2 600 chars, so anything near 100% would mean
+     the percentage is computed from a part instead of from the request. */
+  ok("the figure describes the whole request, not one part", filePct < 60, filePct + "%");
+
+
   app.S.chats.length = 0;
   app.S.chats.push(chatWith("Export:\n" + table, "c1"));
   app.S.activeChatId = "c1";
