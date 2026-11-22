@@ -193,15 +193,19 @@ function stEncodeRecords(records) {
  * for their own definition are interned, and a value already used as a field
  * name is left alone — a code must never collide with a real value.
  */
-function stBuildIntern(grid, fields) {
+function stBuildIntern(grid, fields, budget) {
   const codes = fields.map(() => new Map());
   const defs = [];
+  const byCode = new Map();
   const reserved = new Set(fields);
+  /* A caller that already has to verify its own round-trip passes its own
+     budget, so a long column cannot exhaust the code space before the fields
+     that matter are reached. */
+  const state = budget && typeof budget === "object" ? budget : { next: 0 };
   /* A code must be unique across EVERY column, not just its own: two columns
      interned separately both started at ①, so zzz and qqq decoded to the same
      value. The round-trip verifier caught it; the counter is global now. */
   const takes = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳";
-  let next = 0;
   for (let c = 0; c < fields.length; c++) {
     const freq = new Map();
     for (const row of grid) freq.set(row[c], (freq.get(row[c]) || 0) + 1);
@@ -212,14 +216,15 @@ function stBuildIntern(grid, fields) {
       .filter((x) => x.gain > 12)
       .sort((a, b) => b.gain - a.gain);
     for (const x of cands) {
-      if (next >= takes.length) break;
-      const code = takes[next++];
+      if (state.next >= takes.length) break;
+      const code = takes[state.next++];
       codes[c].set(x.v, code);
       defs.push(x.v + "=" + code);
       reserved.add(code);
+      byCode.set(code, x.v);
     }
   }
-  return { codes, defs };
+  return { codes, defs, byCode };
 }
 
 
@@ -360,6 +365,13 @@ function stCompressText(text, opts = {}) {
   /* ---- shape 2: a numbered or repeated-prefix list of records ---- */
   const lines = src.split("\n");
   if (lines.length < 8) return null;
+  /* A record is sometimes written across several lines rather than one:
+       Item 0
+         region: north
+         amount: 1000
+     No single line holds the record, so the line table cannot see it. */
+  const blocks = stEncodeBlocks(src);
+  if (blocks) return blocks;
   const tab = stEncodeLineList(lines, opts);
   if (tab) return tab;
 
@@ -409,6 +421,77 @@ function stLargestJsonArray(src) {
   return best && best.text.length >= 200 ? best : null;
 }
 
+
+/**
+ * Compress a run of multi-line records — a heading line followed by indented
+ * `key: value` lines, repeated. The shape a PDF report or an inventory dump
+ * produces.
+ *
+ * Requires >= 6 records, every record carrying the same keys, and a verified
+ * decode before the result is used.
+ */
+function stEncodeBlocks(text) {
+  const src = String(text || "");
+  const lines = src.split("\n");
+  const recs = [];
+  let cur = null;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const kv = /^\s+([A-Za-z][A-Za-z _-]{0,20})\s*[:=]\s*(\S[\s\S]*)$/.exec(line);
+    if (kv) {
+      if (!cur) return null; /* a field with no heading above it */
+      const k = stKey(kv[1]);
+      if (k in cur.fields) return null; /* duplicate key in one record */
+      cur.fields[k] = kv[2].trim();
+      cur.end = i;
+      continue;
+    }
+    /* a non-indented, non-empty line starts a record */
+    if (line.trim()) {
+      if (cur) recs.push(cur);
+      cur = { head: line.trim(), fields: {}, start: i, end: i };
+    } else if (cur) {
+      /* a blank line ends the record */
+      recs.push(cur);
+      cur = null;
+    }
+  }
+  if (cur) recs.push(cur);
+  const good = recs.filter((r) => Object.keys(r.fields).length >= 2);
+  if (good.length < 6) return null;
+  const keys = Object.keys(good[0].fields);
+  if (!keys.length || keys.length > 12) return null;
+  /* every record must carry exactly the same fields, or it is not a table */
+  if (!good.every((r) => Object.keys(r.fields).length === keys.length && keys.every((k) => k in r.fields))) return null;
+
+  const fields = ["item", ...keys];
+  const rows = good.map((r) => [r.head, ...keys.map((k) => r.fields[k])].join(ST_SEP));
+  /* collapse identical rows */
+  const seen = new Map();
+  const kept = [];
+  for (const r of rows) {
+    const p = seen.get(r);
+    if (p) p.n += 1;
+    else {
+      const e = { line: r, n: 1 };
+      seen.set(r, e);
+      kept.push(e);
+    }
+  }
+  /* VERIFY: decoding the rows must give back every value, in order */
+  const decoded = kept.flatMap((k) => Array.from({ length: k.n }, () => k.line.split(ST_SEP)));
+  const expect = good.map((r) => [r.head, ...keys.map((k) => r.fields[k])]);
+  if (JSON.stringify(decoded) !== JSON.stringify(expect)) return null;
+
+  const head = ST_HEADER + " " + fields.join(ST_SEP);
+  const body = kept.map((k) => (k.n > 1 ? "×" + k.n + " " + k.line : k.line)).join("\n");
+  const first = good[0].start;
+  const last = good[good.length - 1].end;
+  const out = [...lines.slice(0, first), head + "\n" + body, ...lines.slice(last + 1)].join("\n");
+  if (out.length >= src.length) return null;
+  return { text: out, how: "blocks", saved: src.length - out.length };
+}
+
 /**
  * Compress a run of records written the way a file export writes them — the
  * shape of an invoice list, an inventory dump or a log excerpt.
@@ -425,77 +508,80 @@ function stLargestJsonArray(src) {
  */
 function stEncodeLineList(lines, opts = {}) {
   const srcLen = lines.join("\n").length;
-  const SEPS = [" | ", " — ", " – ", "\t", " ; ", " :: ", ", "];
-  const runs = [];
-  let cur = null;
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    let sep = null;
-    let parts = null;
-    if (line && line.trim()) {
-      for (const s of SEPS) {
-        const p = line.split(s);
-        if (p.length >= 3 && p.every((x) => x.trim())) {
-          sep = s;
-          parts = p;
-          break;
-        }
-      }
-    }
-    if (!sep) {
-      cur = null;
-      continue;
-    }
-    if (cur && cur.sep === sep && cur.width === parts.length) cur.items.push(i);
-    else {
-      cur = { sep, width: parts.length, items: [i] };
-      runs.push(cur);
-    }
-  }
-  let best = null;
-  for (const r of runs) if (r.items.length >= 8 && (!best || r.items.length > best.items.length)) best = r;
+
+  /* Detect the separator from the data instead of assuming one. A real CSV is
+     comma-separated with no padding; a real TSV is tab-separated with no
+     padding; a PDF export often pads with two spaces; a markdown table wraps
+     every row in pipes. The first version only tried padded separators, so it
+     matched none of these and every file looked structureless. */
+  const best = stFindBlock(lines);
   if (!best) return null;
 
-  /* Split every line in the run the same way, then strip the LABEL off each
-     field. This is where the saving comes from: `region: north` becomes the
-     header word `region` plus the bare value `north`, once instead of forty
-     times. A field with no label keeps its bare value and gets a neutral
-     heading, so nothing is moved or altered — only the repetition goes. */
-  const split = best.items.map((i) => lines[i].split(best.sep).map((x) => x.trim()));
+  const split = best.items.map((i) => stSplitLine(lines[i], best.sep).map((x) => x.trim()));
+  if (split.some((r) => r.length !== best.width)) return null;
+
+  /* Strip the LABEL off each field, where a field carries one:
+       region: north   ->  label "region", value "north"
+       region=north    ->  label "region", value "north"
+       region north    ->  label "region", value "north"   (leading word)
+     A field with no label keeps its bare value and gets a neutral heading, so
+     nothing is moved or altered — only the repetition goes. */
   const labelled = [];
   let labelHits = 0;
   for (const row of split) {
-    const stripped = [];
-    for (const cell of row) {
-      const m = /^([A-Za-z][A-Za-z _-]{0,18}):\s*(.+)$/.exec(cell);
+    const stripped = row.map((cell) => {
+      const m = stSplitLabel(cell);
       if (m) {
         labelHits += 1;
-        stripped.push({ label: m[1].trim().toLowerCase().replace(/\s+/g, "_"), value: m[2].trim() });
-      } else {
-        stripped.push({ label: null, value: cell });
+        return { label: m.label, value: m.value };
       }
-    }
+      return { label: null, value: cell };
+    });
     labelled.push(stripped);
   }
-  /* A file export often writes `region south` rather than `region: south`.
-     When the same leading word opens the same column on every line, that word
-     is the label, and hoisting it into the header is exactly the saving. */
+
+  /* A column whose every field opens with the same leading word has that word
+     as its label. */
   for (let c = 0; c < best.width; c++) {
-    const words = labelled.map((r) => /^([A-Za-z][A-Za-z _-]{0,18}?)\s+(\S.*)$/.exec(r[c].value));
+    const words = labelled.map((r) => /^([A-Za-z][A-Za-z _-]{0,18}?)[\s]+(\S.*)$/.exec(r[c].value));
     if (!words.every(Boolean)) continue;
-    const w = words[0][1].trim().toLowerCase().replace(/\s+/g, "_");
-    if (!words.every((m) => m[1].trim().toLowerCase().replace(/\s+/g, "_") === w)) continue;
+    const w = stKey(words[0][1]);
+    if (!words.every((m) => stKey(m[1]) === w)) continue;
     for (let r = 0; r < labelled.length; r++) {
-      const m = words[r];
-      labelled[r][c] = { label: labelled[r][c].label || w, value: m[2].trim() };
+      if (labelled[r][c].label) continue;
+      labelled[r][c] = { label: w, value: words[r][2].trim() };
       labelHits += 1;
     }
   }
-  /* there must be real labels to hoist, or this is not worth doing */
-  if (labelHits < split.length * 2) return null;
+
+  /* A CSV row is `1001,Acme,north,500,paid` — there is no label on any cell,
+     so "hoist the labels" saves nothing and the first version refused every
+     CSV outright. When the block has a HEADER ROW (a first row whose cells are
+     all single short words that do not look like data), that row supplies the
+     field names instead. The header row itself is dropped from the body, which
+     is only safe because it is reproduced exactly in the table header below. */
+  let consumedHeader = 0;
+  /* skip a markdown separator row wherever it sits at the top of the block */
+  while (
+    consumedHeader < split.length &&
+    split[consumedHeader].every((c) => /^:?-{2,}:?$/.test(c))
+  ) consumedHeader += 1;
+  const headerCells = split[consumedHeader] || [];
+  const looksLikeHeader =
+    split.length >= 9 &&
+    headerCells.length === best.width &&
+    headerCells.every((c) => /^[A-Za-z][A-Za-z0-9 _-]{0,24}$/.test(c)) &&
+    new Set(headerCells.map((c) => c.toLowerCase())).size === headerCells.length;
+  if (looksLikeHeader) consumedHeader += 1;
+
+  if (labelHits < split.length * 2 && !looksLikeHeader) return null;
 
   const fields = [];
   for (let c = 0; c < best.width; c++) {
+    if (looksLikeHeader) {
+      fields.push(stKey(headerCells[c]));
+      continue;
+    }
     const col = labelled.map((r) => r[c]);
     const labels = col.map((x) => x.label);
     if (labels.every((x) => x && x === labels[0])) fields.push(labels[0]);
@@ -503,20 +589,33 @@ function stEncodeLineList(lines, opts = {}) {
   }
   const uniq = new Set(fields);
   if (uniq.size !== fields.length) for (let c = 0; c < fields.length; c++) fields[c] = "f" + (c + 1);
-  const rows = labelled.map((r) => r.map((x) => x.value).join(" | "));
-  /* de-duplicate identical rows, keeping the order and the count */
+
+  const body = labelled.slice(consumedHeader);
+  const values = body.map((r) => r.map((x) => x.value));
+  /* Intern the values that repeat across every row. A CSV of 80 invoices
+     repeats `Paid`/`Open`/`North` on every line and a plain re-separation
+     saves nothing — the separator is already one character. The repeated
+     VALUES are where the saving actually is. */
+  const budget = { next: 0 };
+  const intern = stBuildIntern(values, fields, budget);
+  const encodedValues = values.map((r) => r.map((v, i) => (intern.codes[i] && intern.codes[i].has(v) ? intern.codes[i].get(v) : v)));
+  /* Verify before trusting it: decode must give back every cell exactly. */
+  const decodedRows = encodedValues.map((r) => r.map((v) => (intern.byCode.has(v) ? intern.byCode.get(v) : v)));
+  if (JSON.stringify(decodedRows) !== JSON.stringify(values)) return null;
+  const rows = encodedValues.map((r) => r.join(ST_SEP));
   const seen = new Map();
   const kept = [];
   for (const r of rows) {
-    const p = seen.get(r);
-    if (p) p.n += 1;
+    const prev = seen.get(r);
+    if (prev) prev.n += 1;
     else {
       const e = { line: r, n: 1 };
       seen.set(r, e);
       kept.push(e);
     }
   }
-  const head = ST_HEADER + " " + fields.join(" | ");
+  const defs = intern.defs.length ? " ⚑ " + intern.defs.join(",") : "";
+  const head = ST_HEADER + " " + fields.join(ST_SEP) + defs;
   const bodyOut = kept.map((k) => (k.n > 1 ? "×" + k.n + " " + k.line : k.line)).join("\n");
 
   /* the untouched lines ride along, verbatim, in order */
@@ -524,20 +623,125 @@ function stEncodeLineList(lines, opts = {}) {
   const after = lines.slice(best.items[best.items.length - 1] + 1);
   const text = [...before, head + "\n" + bodyOut, ...after].join("\n");
 
-  /* VERIFY: every number in the run must still be present, in order */
-  const original = best.items.map((i) => lines[i]).join("\n");
-  const numbers = original.match(/-?\$?\d[\d.,]*/g) || [];
-  const encoded = bodyOut.match(/-?\$?\d[\d.,]*/g) || [];
-  /* the table repeats a collapsed row once plus a count, so compare the
-     multiset only when nothing was duplicated */
-  const dups = kept.some((k) => k.n > 1);
-  if (!dups) {
+  /* VERIFY: with nothing collapsed, every number in the block must still be
+     present in the same order. */
+  const original = best.items.slice(consumedHeader).map((i) => lines[i]).join("\n");
+  /* Strip the trailing separator from each captured number. `\d[\d.,]*` glues
+     the FOLLOWING delimiter onto the number, so a comma-separated `1001,` and
+     the re-encoded `1001|` looked different when they are the same value. That
+     made this check reject every CSV it had just built. */
+  const nums = (t) => (t.match(/-?\$?\d[\d.,]*/g) || []).map((x) => x.replace(/[.,]+$/, ""));
+  const numbers = nums(original);
+  const decodedBody = decodedRows.map((r) => r.join(ST_SEP)).join("\n");
+  const encoded = nums(decodedBody);
+  if (!kept.some((k) => k.n > 1)) {
     if (numbers.length !== encoded.length) return null;
     for (let i = 0; i < numbers.length; i++) if (numbers[i] !== encoded[i]) return null;
   }
-  /* no line may be lost: every original line is either in the table or kept */
   if (text.length >= srcLen) return null;
   return { text, how: "list", saved: srcLen - text.length };
+}
+
+/** Normalise a label to a header word. */
+function stKey(s) {
+  return String(s || "").trim().toLowerCase().replace(/\s+/g, "_");
+}
+
+/**
+ * Split one cell into { label, value } when it carries a label.
+ * Accepts `Label: v`, `Label=v`, and refuses anything where the label or the
+ * value is empty — an empty label would hoist nothing and could collide.
+ */
+function stSplitLabel(cell) {
+  const m = /^([A-Za-z][A-Za-z0-9 _-]{0,24}?)\s*[:=]\s*(\S[\s\S]*)$/.exec(cell);
+  if (!m) return null;
+  const label = stKey(m[1]);
+  const value = m[2].trim();
+  if (!label || !value) return null;
+  return { label, value };
+}
+
+/**
+ * Split a line into cells for a given separator.
+ *
+ * Markdown needs its own path: a row is `| a | b |`, so splitting on `" | "`
+ * leaves a `|` stuck to the first and last cells (`"| a"`, `"b |"`). Those are
+ * stripped, which is what makes the `| --- |` rule detectable and the header
+ * row usable.
+ */
+function stSplitLine(line, sep) {
+  const raw = String(line);
+  if (sep === " | ") {
+    const t = raw.trim().replace(/^\|/, "").replace(/\|$/, "");
+    return t.split(" | ");
+  }
+  return raw.split(sep);
+}
+
+/**
+ * Find the longest run of `>= 8` consecutive lines that all split into the same
+ * number of non-empty cells on the same separator. Returns
+ * `{ sep, width, items }` or null.
+ *
+ * Separators are tried in order of how unambiguous they are. A bare comma is
+ * tried last because prose is full of them; it only wins when the comma-split
+ * is consistent across the whole run.
+ */
+function stFindBlock(lines) {
+  /* Ordered by how unambiguous each separator is. A bare space is last and is
+     only accepted for a WIDE row (4+ cells): "the quick brown fox" would
+     otherwise look like a table. */
+  const SEPS = [" | ", " — ", " – ", " ; ", " :: ", "\t", "  ", ";", ",", "|", " "];
+  const runs = [];
+  let cur = null;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    let found = null;
+    if (line && line.trim()) {
+      for (const sep of SEPS) {
+        const p = stSplitLine(line, sep);
+        const wide = sep !== " " || p.length >= 4;
+        if (p.length >= 2 && wide && p.every((x) => x.trim()) && !stIsMarkdownRule(p)) {
+          found = { sep, width: p.length };
+          break;
+        }
+      }
+    }
+    if (!found) {
+      cur = null;
+      continue;
+    }
+    if (cur && cur.sep === found.sep && cur.width === found.width) cur.items.push(i);
+    else {
+      cur = { sep: found.sep, width: found.width, items: [i] };
+      runs.push(cur);
+    }
+  }
+  let best = null;
+  for (const r of runs) {
+    if (r.items.length < 8) continue;
+    /* prefer longer runs, then wider rows */
+    if (!best || r.items.length > best.items.length || (r.items.length === best.items.length && r.width > best.width)) best = r;
+  }
+  if (!best) return null;
+
+  /* Grow the run upwards over a header row and a markdown `| --- |` rule.
+     Those lines do not split into the same width (the rule is all dashes), so
+     they break the run even though they belong to the table they open. */
+  const first = best.items[0];
+  if (first > 0 && /^\s*\|?[\s:-]*-{2,}[\s:|-]*$/.test(lines[first - 1])) {
+    best.items.unshift(first - 1);
+    if (first > 1) {
+      const h = stSplitLine(lines[first - 2], best.sep);
+      if (h.length === best.width) best.items.unshift(first - 2);
+    }
+  }
+  return best;
+}
+
+/** A markdown table's `| --- | --- |` rule is not data. */
+function stIsMarkdownRule(cells) {
+  return cells.every((c) => /^:?-{2,}:?$/.test(c.trim()));
 }
 
 /* ------------------------------------------------------------------
