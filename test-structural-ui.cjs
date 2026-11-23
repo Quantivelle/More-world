@@ -95,6 +95,45 @@ fs.mkdirSync(TMP, { recursive: true });
   await new Promise((r) => setTimeout(r, 800));
   const pageBase = `http://127.0.0.1:${port + 500}`;
 
+  /* A payload the codec must handle, used to prove the real module works. */
+  const pdfProbe = (() => {
+    const out = [];
+    for (let i = 0; i < 60; i++) {
+      out.push("Invoice INV-" + (1000 + i) + "  Customer: Acme Division " + (i % 12) + "  Region: " + ["North", "South", "East", "West"][i % 4] + "  Amount: $" + (1000 + i * 37) + ".00  Status: " + ["Paid", "Open", "Overdue"][i % 3]);
+    }
+    return out.join("\n");
+  })();
+
+  /* jsdom cannot run an ES module, so the page gets the codec through a
+     global. That patching could hide a real failure: the app's own
+     `import("./js/structure.js")` might be broken and this suite would never
+     notice. So load the module exactly as the browser would -- from the real
+     server, by URL -- and check it is a working module. */
+  {
+    const servedUrl = base + "/js/structure.js";
+    const res = await fetch(servedUrl);
+    const type = res.headers.get("content-type") || "";
+    const body = await res.text();
+    let mod = null;
+    let loadErr = "";
+    /* Node cannot `import()` an http URL, but a browser fetches the module and
+       then evaluates it. Do the same: write what the server actually sent to a
+       file and import that. This still proves the SERVED bytes are a valid,
+       working ES module -- which is the thing worth knowing. */
+    try {
+      const copy = path.join(TMP, "served-structure.mjs");
+      fs.writeFileSync(copy, body);
+      mod = await import("file://" + copy.replace(/\\/g, "/") + "?t=" + Date.now());
+    } catch (e) {
+      loadErr = String((e && e.message) || e);
+    }
+    ok("the codec is served as a JavaScript module", /javascript/.test(type), type);
+    ok("the codec loads through a real import", !!mod, loadErr);
+    ok("the codec exports stCompressText", !!mod && typeof mod.stCompressText === "function");
+    const probe = mod && mod.stCompressText ? mod.stCompressText(pdfProbe) : null;
+    ok("the module the browser loads really compresses", !!probe && probe.text.length < pdfProbe.length, probe ? Math.round(100 * (1 - probe.text.length / pdfProbe.length)) + "%" : "refused");
+  }
+
   const pageErrors = [];
   const vc = new VirtualConsole();
   vc.on("jsdomError", (e) => {
@@ -201,6 +240,59 @@ fs.mkdirSync(TMP, { recursive: true });
      the percentage is computed from a part instead of from the request. */
   ok("the figure describes the whole request, not one part", filePct < 60, filePct + "%");
 
+
+  /* THE BUG THE USER HIT: one single turn, the bulk payload on the newest
+     message. The recency rule used to skip the last four messages, so this
+     -- the most common shape of all -- always reported "No compression
+     needed" while a compressible table went out verbatim. */
+  {
+    /* Build the JSON with JSON.stringify, not by hand: a hand-built row is
+       easy to get subtly wrong, and the codec is right to refuse malformed
+       JSON, so a typo here looks exactly like a compression bug. */
+    const rows = [];
+    for (let i = 1; i <= 120; i++) rows.push(JSON.stringify({ id: i, region: i % 2 ? "north" : "south", amount: 1000 + i, status: i % 2 ? "paid" : "open" }));
+    const pasted = "Summarise this export:\n" + rows.join("\n");
+    app.S.chats.length = 0;
+    app.S.chats.push({ id: "cone", title: "cone", created: Date.now(), msgs: [] });
+    app.S.activeChatId = "cone";
+    app.__test.renderAll && app.__test.renderAll();
+    ok("a single-turn chat with a pasted table is sent", await send(pasted));
+    await new Promise((r) => setTimeout(r, 500));
+    const oneMeta = lastAssistantMeta();
+    ok("a pasted table on the FIRST turn is compressed", /Compressed \d+%/.test(oneMeta), JSON.stringify(oneMeta));
+  /* REAL TIME: the level is known before the answer streams, so it must be
+     readable WHILE the answer is still arriving, not only once the turn ends. */
+  {
+    const liveMeta = () => {
+      const n = doc.querySelectorAll(".msg.assistant .meta");
+      return n.length ? n[n.length - 1].textContent.trim() : "";
+    };
+    app.S.chats.length = 0;
+    app.S.chats.push({ id: "clive", title: "clive", created: Date.now(), msgs: [] });
+    app.S.activeChatId = "clive";
+    app.__test.renderAll && app.__test.renderAll();
+    const before = seen.length;
+    const form = doc.getElementById("composer");
+    const input = doc.getElementById("input");
+    input.value = pasted;
+    input.dispatchEvent(new w.Event("input", { bubbles: true }));
+    form.dispatchEvent(new w.Event("submit", { bubbles: true, cancelable: true }));
+    let sawWhileStreaming = "";
+    for (let i = 0; i < 80; i++) {
+      await new Promise((r) => setTimeout(r, 20));
+      const streaming = !!doc.querySelector(".is-stream");
+      const m = liveMeta();
+      if (streaming && /Compressed \d+%/.test(m)) {
+        sawWhileStreaming = m;
+        break;
+      }
+      if (!streaming && seen.length > before && /Compressed/.test(m)) break;
+    }
+    ok("the level shows while the answer is still streaming", !!sawWhileStreaming, JSON.stringify(sawWhileStreaming || liveMeta()));
+  }
+    const onePct = Number((oneMeta.match(/Compressed (\d+)%/) || [])[1] || 0);
+    ok("that figure is substantial", onePct >= 20, onePct + "%");
+  }
 
   app.S.chats.length = 0;
   app.S.chats.push(chatWith("Export:\n" + table, "c1"));
