@@ -362,6 +362,14 @@ function stCompressText(text, opts = {}) {
     }
   }
 
+  /* ---- shape 1c: JSON LINES -- one object per line ---- 
+     Many exporters, logs and tool results write `{...}` per line instead of a
+     JSON array. Without this, the most machine-readable shape of all was the
+     one shape refused. The parsed records go through the same verified table
+     path as a real array, so the safety guarantee is unchanged. */
+  const jsonl = stEncodeJsonLines(src);
+  if (jsonl) return jsonl;
+
   /* ---- shape 2: a numbered or repeated-prefix list of records ---- */
   const lines = src.split("\n");
   if (lines.length < 8) return null;
@@ -421,6 +429,58 @@ function stLargestJsonArray(src) {
   return best && best.text.length >= 200 ? best : null;
 }
 
+
+/**
+ * Compress a run of JSON objects written one per line.
+ *
+ * Only a CONTIGUOUS run of lines that each parse as a flat object is taken, and
+ * the run is decoded and compared to the originals before it is used. Text
+ * above and below the run is kept byte-identical.
+ */
+function stEncodeJsonLines(src) {
+  const lines = String(src || "").split("\n");
+  if (lines.length < 8) return null;
+  const runs = [];
+  let cur = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    let obj = null;
+    if (line.startsWith("{") && line.endsWith("}")) {
+      try {
+        obj = JSON.parse(line);
+      } catch {
+        obj = null;
+      }
+    }
+    if (obj && !Array.isArray(obj) && Object.keys(obj).length) {
+      cur.push({ at: i, obj });
+    } else if (cur.length) {
+      runs.push(cur);
+      cur = [];
+    }
+  }
+  if (cur.length) runs.push(cur);
+  /* the longest run, and it must be worth doing */
+  runs.sort((a, b) => b.length - a.length);
+  const run = runs[0];
+  if (!run || run.length < 8) return null;
+  const raw = run.map((r) => r.obj);
+  /* stRecordsOf does the flat-object and scalar checks; it refuses nested
+     objects, arrays and a table of pure integers. */
+  const records = stRecordsOf(raw);
+  if (!records) return null;
+  const enc = stEncodeRecords(records);
+  if (!enc) return null;
+  /* VERIFY against the parsed originals, not against the text */
+  const back = stDecodedObjects(stDecodeTable(enc.text), raw);
+  if (!back || JSON.stringify(back) !== JSON.stringify(raw)) return null;
+
+  const first = run[0].at;
+  const last = run[run.length - 1].at;
+  const out = [...lines.slice(0, first), enc.text, ...lines.slice(last + 1)].join("\n");
+  if (out.length >= src.length) return null;
+  return { text: out, how: "table", saved: src.length - out.length };
+}
 
 /**
  * Compress a run of multi-line records — a heading line followed by indented
@@ -574,7 +634,36 @@ function stEncodeLineList(lines, opts = {}) {
     new Set(headerCells.map((c) => c.toLowerCase())).size === headerCells.length;
   if (looksLikeHeader) consumedHeader += 1;
 
-  if (labelHits < split.length * 2 && !looksLikeHeader) return null;
+  /* A header row gives the field names, and repeated labels give them too. But
+     a plain export often has NEITHER: `1001|Acme|north|500.00` on every line.
+     There is nothing to hoist there -- yet the rows are still repetitive,
+     because the same few values recur in a column, and interning those is
+     exactly what saves the space. So a third route is allowed: a wide block
+     whose columns repeat values often enough to be worth it. */
+  const columnRepetition = (() => {
+    if (!split.length || best.width < 2) return 0;
+    let repeated = 0;
+    for (let c = 0; c < best.width; c++) {
+      const vals = split.map((r) => r[c]);
+      const uniq = new Set(vals).size;
+      if (uniq <= Math.max(2, Math.floor(vals.length * 0.5))) repeated += 1;
+    }
+    return repeated / best.width;
+  })();
+  /* Guard rails, learned the hard way: bullets and indented code look like
+     repetitive 3+ column blocks once you split on a space. A bullet list is
+     prose with markers, and a code block is code -- neither is a record table,
+     so neither may take this route. */
+  const firstCell = (r) => String((r && r[0]) || "").trim();
+  const bulletish = split.filter((r) => /^([-*•]|\d+[.)])$/.test(firstCell(r))).length;
+  const codeish = split.filter((r) => /[;{}]|=>|\b(const|let|var|function|return|import|export|class)\b/.test(r.join(" "))).length;
+  const repetitiveEnough =
+    split.length >= 16 &&
+    best.width >= 3 &&
+    columnRepetition >= 0.5 &&
+    bulletish < split.length * 0.2 &&
+    codeish < split.length * 0.2;
+  if (labelHits < split.length * 2 && !looksLikeHeader && !repetitiveEnough) return null;
 
   const fields = [];
   for (let c = 0; c < best.width; c++) {
@@ -749,6 +838,29 @@ function stIsMarkdownRule(cells) {
    ------------------------------------------------------------------ */
 
 /**
+ * Is this message bulk data rather than ordinary conversation?
+ *
+ * Used to decide whether a RECENT message may still be packed. Two things make
+ * something bulk: it is large in absolute terms (a pasted table, a file's text)
+ * or the codec found structure dense enough that the saving is big. A short
+ * question that happens to contain a two-row table must stay as typed.
+ */
+function stIsBulkPayload(text, got) {
+  const src = String(text || "");
+  if (!got || !got.text) return false;
+  /* A file's text and a pasted export are long; a chat message is not. */
+  const BULK_CHARS = 1200;
+  if (src.length >= BULK_CHARS) return true;
+  /* Short, but almost all of it is a table: at least half the text is rows. */
+  const headerAt = src.indexOf("\u25a6");
+  if (headerAt >= 0 && headerAt < BULK_CHARS) {
+    const pct = 1 - got.text.length / Math.max(1, src.length);
+    if (pct >= 0.5) return true;
+  }
+  return false;
+}
+
+/**
  * Compress a message array for the wire.
  *
  * Returns { messages, changed, saved, chars, pct, notes }.
@@ -769,18 +881,33 @@ function stCompress(messages, opts = {}) {
   let saved = 0;
   const notes = [];
 
-  for (let i = 0; i < limit; i++) {
+  /* The recency freeze protects CONVERSATION, not payload. Skipping the last
+     four messages outright was wrong: in a normal chat the bulk data is on the
+     newest message -- a pasted table, an attachment, the question being asked
+     right now -- so the one message that could actually be compressed was the
+     one message never looked at, and every turn reported "no compression
+     needed" while an 80%-compressible table went out verbatim.
+
+     So the last `recency` messages are still protected from being rewritten,
+     but a message that is mostly PAYLOAD is packed even there. The test is
+     whether the text compresses at all, not how old it is. */
+  for (let i = 0; i < list.length; i++) {
     const m = list[i];
     if (!m || m.role === "system") continue; // the system prompt is never touched
     if (typeof m.content !== "string") continue; // multimodal parts are skipped
+    const recent = i >= limit;
     const got = stCompressText(m.content, opts);
     if (!got) continue;
     const gain = got.text.length / m.content.length;
     if (1 - gain < minGain) continue;
+    /* A recent message is only rewritten when what is inside it is bulk data.
+       Ordinary conversational text is much smaller than its own structure, so
+       requiring a real payload keeps the newest exchange readable in place. */
+    if (recent && !stIsBulkPayload(m.content, got)) continue;
     out[i] = { ...m, content: got.text };
     changed += 1;
     saved += m.content.length - got.text.length;
-    notes.push({ index: i, how: got.how, saved: got.saved });
+    notes.push({ index: i, how: got.how, saved: got.saved, recent });
   }
 
   if (!changed) return none;

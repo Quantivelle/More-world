@@ -27,7 +27,7 @@ here under rules that cannot lose a value.
 
 ## What it does
 
-Five shapes are recognised. Everything else is returned untouched.
+Six shapes are recognised. Everything else is returned untouched.
 
 **1. Records.** A JSON array of flat objects, either as the whole message or
 embedded in prose:
@@ -59,7 +59,19 @@ actually have, so it is what makes an attachment compressible:
 - Labels are understood as both `Label: value` and `label=value`, which is
   what a log line looks like (`level=info service=api latency=20ms`).
 
-**3. Multi-line records.** A heading line followed by indented `key: value`
+**3. JSON lines.** One object per line (`{"id":1,...}` repeated), the shape many
+exporters, logs and tool results emit. The objects are tabulated by the same
+verified path as a JSON array, and any text above or below the run is kept
+byte-identical.
+
+**4. Headerless exports.** `1001|Acme|north|500.00` repeated, with no header row
+and no labels. There is nothing to hoist — but the columns repeat the same few
+values, so interning them still pays. This route requires a wide block (3+
+columns), at least 16 rows, and at least half the columns repeating. Bullets and
+code are excluded by pattern, because both split into repetitive-looking
+columns once you split on a space.
+
+**5. Multi-line records.** A heading line followed by indented `key: value`
 lines, repeated. No single line holds a record, so the line table cannot see
 it:
 
@@ -96,7 +108,12 @@ was true of the chat history and completely misleading about the request.
 Every one of these is enforced in code and covered by a test.
 
 - The **`system` prompt is never touched**.
-- The **last 4 messages are frozen**, verbatim.
+- **Ordinary conversation is never rewritten.** The last few messages are
+  protected from being re-encoded as conversational text — but a message that
+  is mostly PAYLOAD is packed wherever it sits, including the newest one. That
+  distinction matters: bulk data almost always arrives on the newest message,
+  so freezing it by age meant the one message worth compressing was the one
+  never looked at.
 - A message must save **≥6%** or it is left byte-identical.
 - A table is only emitted if it is **shorter** than the original.
 - **Round-trip verification.** `stCompress` decodes its own output and compares
@@ -115,17 +132,23 @@ Every one of these is enforced in code and covered by a test.
 
 | payload | before | after | saved |
 |---|---|---|---|
-| 120 invoice records (JSON) | 15 498 | 5 586 | **64%** |
-| 500 inventory rows (JSON) | 36 795 | 12 766 | **65%** |
-| 50 identical records | 3 651 | 78 | **98%** |
-| PDF text, 60 labelled records | 6 579 | 2 637 | **60%** |
-| multi-line records, 50 | 2 689 | 1 217 | **55%** |
-| log lines, 120 | 9 249 | 4 389 | **53%** |
-| markdown table, 60 rows | 2 195 | 1 183 | **46%** |
-| CSV text, 80 rows + header | 2 860 | 2 566 | **10%** |
-| TSV text, 80 rows | 2 860 | 2 566 | **10%** |
+| JSON array, pretty (120 records) | 15 252 | 2 400 | **84%** |
+| JSON lines, one object per line | 6 849 | 1 507 | **78%** |
+| log lines, 120 | 9 249 | 2 312 | **75%** |
+| JSON array, compact (120) | 7 571 | 1 968 | **74%** |
+| PDF labelled lines, 120 | 8 059 | 2 821 | **65%** |
+| multi-line records, 120 | 6 489 | 2 920 | **55%** |
+| markdown table, 120 rows | 2 694 | 1 267 | **53%** |
+| headerless semicolon rows | 2 849 | 1 795 | **37%** |
+| headerless pipe rows | 3 195 | 2 140 | **33%** |
+| emoji/accented table | 3 449 | 2 483 | **28%** |
+| TSV, 120 rows | 1 706 | 1 245 | **27%** |
+| CSV, 120 rows + header | 3 888 | 3 033 | **22%** |
 | code block | 789 | 789 | 0% — left alone |
 | plain prose | 2 760 | 2 760 | 0% — left alone |
+| bullet list | 529 | 529 | 0% — left alone |
+
+Every one of those was decoded and compared to its source; no number was lost.
 
 A CSV gains less than a PDF export of the same data because a CSV is already
 close to a table: the field names appear once and there is no `amount:` label

@@ -189,7 +189,7 @@ function section(name) {
   }
   ok("no hostile input throws", threw === null, threw || "");
 
-  section("9. The message contract: system and recency are untouchable");
+  section("9. The message contract: system is untouchable, bulk data is packed");
   const big = JSON.stringify(invoiceRows(100));
   const msgs = [
     { role: "system", content: big },
@@ -203,8 +203,12 @@ function section(name) {
   const packed = S.stCompress(msgs);
   ok("at least one message compressed", packed.changed > 0, packed.changed + " changed");
   ok("the system prompt is untouched (same object)", packed.messages[0] === msgs[0]);
-  ok("the last 4 messages are untouched", packed.messages.slice(-4).every((m, i) => m === msgs.slice(-4)[i]));
-  ok("only the compressible message changed", packed.messages[1] !== msgs[1] && packed.messages[3] === msgs[3], "changed: " + packed.notes.map((n) => n.index).join(","));
+  /* Every message here holds the same 100-record payload, so every one of them
+     is bulk data and may be packed -- including recent ones. What must never
+     happen is a message of ordinary conversation being rewritten. */
+  ok("bulk data is packed even when recent", packed.notes.some((n) => n.recent), "recent packed: " + packed.notes.filter((n) => n.recent).map((n) => n.index).join(","));
+  ok("a plain short line is never rewritten", packed.messages[6] === msgs[6], "index 6 kept: " + (packed.messages[6] === msgs[6]));
+  ok("every rewritten message really holds bulk data", packed.messages.every((m, i) => m === msgs[i] || String(msgs[i].content).length >= 1200), "all bulk: true");
   ok("all messages and roles are preserved", packed.messages.length === msgs.length && packed.messages.every((m, i) => m.role === msgs[i].role));
   ok("saving is reported as a percentage", packed.pct > 0 && packed.pct < 100, packed.pct + "%");
 
@@ -293,6 +297,52 @@ function section(name) {
     const lost = numbersBefore.filter((n) => !numbersAfter.includes(n));
     ok(name + " loses no number", lost.length === 0, lost.slice(0, 4).join(","));
   }
+
+  section("14. The shapes that were still refused");
+
+  const mk = (n) => Array.from({ length: n }, (_, i) => i);
+
+  /* JSON LINES: one object per line, the shape many exporters emit. */
+  const jsonl = mk(120).map((i) => JSON.stringify({ id: i, region: i % 2 ? "north" : "south", amount: 1000 + i, status: "paid" })).join("\n");
+  const jl = S.stCompressText(jsonl);
+  ok("JSON lines (one object per line) compress", !!jl && jl.text.length < jsonl.length, jl ? jl.how : "refused");
+
+  /* Headerless, label-free exports: nothing to hoist, but the values repeat. */
+  const pipe = mk(120).map((i) => 1000 + i + "|Cust " + (i % 40) + "|" + (i % 2 ? "north" : "south") + "|" + (500 + i * 37.25).toFixed(2)).join("\n");
+  const pi = S.stCompressText(pipe);
+  ok("headerless pipe-separated rows compress", !!pi && pi.text.length < pipe.length, pi ? pi.how : "refused");
+
+  const semi = mk(120).map((i) => 1000 + i + ";Cust " + (i % 40) + ";" + (i % 2 ? "north" : "south") + ";" + (1000 + i)).join("\n");
+  const se = S.stCompressText(semi);
+  ok("headerless semicolon-separated rows compress", !!se && se.text.length < semi.length, se ? se.how : "refused");
+
+  /* ...and the guard rails that route must not break. */
+  const bullets = mk(20).map((i) => "- point " + i + " about the thing").join("\n");
+  ok("a bullet list is still refused", S.stCompressText(bullets) === null);
+  const codeBlock = "```js\n" + mk(40).map((i) => "const v" + i + " = f(x" + i + ");").join("\n") + "\n```";
+  ok("a code block is still refused", S.stCompressText(codeBlock) === null);
+
+  section("15. A bulk payload is packed even on the newest message");
+
+  /* The bug the user reported: one turn, the payload on the newest message.
+     The recency rule used to skip it, so every such chat read "no compression". */
+  const oneTurn = [
+    { role: "system", content: "You are OpenChat." },
+    { role: "user", content: "Summarise this export:\n" + jsonl },
+  ];
+  const one = S.stCompress(oneTurn, { recency: 4 });
+  ok("a single-turn chat compresses its payload", one.changed === 1, one.changed + " changed");
+  ok("the figure is real", one.pct > 10, one.pct + "%");
+  ok("the system prompt is still untouched", one.messages[0] === oneTurn[0]);
+
+  /* A short conversational message must never be rewritten, recent or not. */
+  const chat = [
+    { role: "user", content: "What is the capital of France?" },
+    { role: "assistant", content: "Paris." },
+    { role: "user", content: "And how many people live there?" },
+  ];
+  const cc = S.stCompress(chat, { recency: 4 });
+  ok("ordinary conversation is never rewritten", cc.changed === 0, cc.changed + " changed");
 
   console.log("\n" + pass + " passed, " + fail + " failed");
   if (fail) console.log("failed: " + results.join(", "));
