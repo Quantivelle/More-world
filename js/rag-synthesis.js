@@ -18,15 +18,16 @@ export function packTexts(texts, budget) {
   if (current) batches.push(current);
   return batches;
 }
-export function retryDelay(headers, attempt, now = Date.now(), status) {
+export function retryDelay(headers, attempt, now = Date.now()) {
+  // Respect longer upstream limits; never hammer an exhausted chain faster than 30 seconds.
   const after = headers?.get('retry-after');
   if (after != null) {
     const ms = /^\d+(\.\d+)?$/.test(after.trim()) ? Number(after) * 1000 : Date.parse(after) - now;
-    if (Number.isFinite(ms)) return Math.max(0, ms);
+    if (Number.isFinite(ms)) return Math.max(30000, ms);
   }
   const reset = Number(headers?.get('x-ratelimit-reset'));
-  if (reset > 0) return Math.max(0, (reset > 1e12 ? reset : reset * 1000) - now);
-  return status === 429 ? 60000 : 2000 * 2 ** attempt;
+  if (reset > 0) return Math.max(30000, (reset > 1e12 ? reset : reset * 1000) - now);
+  return 30000;
 }
 export function sleep(ms, signal) {
   return new Promise((resolve, reject) => {
@@ -37,12 +38,10 @@ export function sleep(ms, signal) {
   });
 }
 export async function resilient(task, { signal, onStatus = () => {}, wait = sleep, now = Date.now } = {}) {
-  let failures = 0;
-  while (true) {
+  for (let failures = 1; failures <= 5; failures++) {
     signal?.throwIfAborted();
     try { return await task(); }
     catch (error) {
-      failures++;
       if (signal?.aborted || failures >= 5 || (error.status && error.status !== 429 && error.status < 500)) {
         if (error.status === 429 && !signal?.aborted) {
           error.message = 'API limit reached. Please try again in a few minutes.';
@@ -52,9 +51,9 @@ export async function resilient(task, { signal, onStatus = () => {}, wait = slee
       }
       const delay = retryDelay(error.headers, failures - 1, now(), error.status);
       const deadline = now() + delay;
-      const label = error.status === 429 ? 'Rate limit hit.' : 'Request interrupted.';
-      onStatus(`${label} Waiting ${Math.ceil(delay / 1000)} seconds...`);
-      const ticker = setInterval(() => onStatus(`${label} Waiting ${Math.max(0, Math.ceil((deadline - now()) / 1000))} seconds...`), 1000);
+      const label = 'API limit reached.';
+      onStatus(`${label} Waiting ${Math.ceil(delay / 1000)} seconds to resume...`);
+      const ticker = setInterval(() => onStatus(`${label} Waiting ${Math.max(0, Math.ceil((deadline - now()) / 1000))} seconds to resume...`), 1000);
       try { await wait(delay, signal); } finally { clearInterval(ticker); }
     }
   }
@@ -62,7 +61,9 @@ export async function resilient(task, { signal, onStatus = () => {}, wait = slee
 const checkpoints = new Map();
 export async function synthesize(texts, { context, extract, signal, onStatus = () => {}, wait, now, jobKey }) {
   const budget = batchBudget(context);
-  const batches = packTexts(texts, budget);
+  // One selected source chunk per map call. Split only an oversized chunk for safety;
+  // never coalesce separate source chunks into a single extraction request.
+  const batches = texts.flatMap(text => packTexts([text], budget));
   let results = jobKey && checkpoints.get(jobKey);
   if (!results) {
     results = [];
@@ -75,7 +76,13 @@ export async function synthesize(texts, { context, extract, signal, onStatus = (
   const run = text => resilient(() => extract(text), { signal, onStatus, wait, now });
   for (let i = results.length; i < batches.length; i++) {
     onStatus(`Extracting batch ${i + 1} of ${batches.length}…`);
-    try { results.push(await run(batches[i])); }
+    try {
+      const facts = await run(batches[i]);
+      signal?.throwIfAborted();
+      if (typeof facts !== 'string' || !facts.trim()) throw new Error('Empty extracted facts; no partial report generated.');
+      results.push(facts);
+      onStatus(`Processed chunk ${i + 1} of ${batches.length}...`);
+    }
     catch (error) { error.completed = results; error.pending = batches.slice(i); throw error; }
   }
   let master = results.join('\n');

@@ -16,18 +16,19 @@ test('429 pauses and retries the same batch without losing inputs', async () => 
       return 'facts';
     },
   });
-  assert.equal(waits[0], 15000);
+  assert.equal(waits[0], 30000);
   assert.equal(seen[0], seen[1]);
   assert.ok(seen.join('').includes('alpha'));
   assert.ok(seen.join('').includes('beta'));
-  assert.ok(statuses.some(s => s.includes('15 seconds')));
+  assert.ok(statuses.some(s => s.includes('30 seconds')));
   assert.ok(result.master.includes('facts'));
 });
-test('headers and exponential fallback; exhaustion never returns partial evidence', async () => {
-  assert.equal(retryDelay(new Headers(), 0), 2000);
-  assert.equal(retryDelay(new Headers(), 2), 8000);
-  assert.equal(retryDelay(new Headers({ 'X-RateLimit-Reset': '1700000015' }), 0, 1700000000000), 15000);
-  assert.equal(retryDelay(new Headers({ 'Retry-After': new Date(1700000015000).toUTCString() }), 0, 1700000000000), 15000);
+test('headers and chain-level retry delay; exhaustion never returns partial evidence', async () => {
+  assert.equal(retryDelay(new Headers(), 0), 30000);
+  assert.equal(retryDelay(new Headers(), 2), 30000);
+  assert.equal(retryDelay(new Headers({ 'X-RateLimit-Reset': '1700000015' }), 0, 1700000000000), 30000);
+  assert.equal(retryDelay(new Headers({ 'Retry-After': new Date(1700000015000).toUTCString() }), 0, 1700000000000), 30000);
+  assert.equal(retryDelay(new Headers({ 'Retry-After': '90' }), 0), 90000);
   let calls = 0;
   await assert.rejects(resilient(async () => { calls++; throw Object.assign(new Error('429'), { status: 429 }); }, { wait: async () => {} }), /API limit reached/);
   assert.equal(calls, 5);
@@ -76,13 +77,13 @@ test('three-batch queue locks on batch 2 until the rate-limit wait completes', a
     },
   });
   await waiting;
-  assert.deepEqual(events, ['a', 'b', 'wait:60000']);
+  assert.deepEqual(events, ['a', 'b', 'wait:30000']);
   // A later microtask must not be able to advance to the next batch while locked.
   await Promise.resolve(); assert.equal(events.includes('c'), false);
   releaseWait();
   const result = await run;
-  assert.deepEqual(events, ['a', 'b', 'wait:60000', 'wait-finished', 'b', 'c']);
+  assert.deepEqual(events, ['a', 'b', 'wait:30000', 'wait-finished', 'b', 'c']);
   assert.equal(maxActive, 1);
   assert.equal(result.master, 'facts-a\nfacts-b\nfacts-c');
-  assert.ok(statuses.includes('Rate limit hit. Waiting 60 seconds...'));
+  assert.ok(statuses.includes('API limit reached. Waiting 30 seconds to resume...'));
 });

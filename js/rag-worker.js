@@ -91,7 +91,7 @@ async function handle({ type, payload }) {
       matches.sort((a, b) => Number(a.id.split(':').at(-1)) - Number(b.id.split(':').at(-1)));
       for (const row of matches) texts.push(`[${file.name}] ${row.text}`);
     }
-    if (!texts.length) throw new Error('No relevant file chunks found. Enable Read all files to bypass relevance filtering.');
+    if (!texts.length) throw new Error('No relevant file chunks found. Ask to "read every single word" to bypass relevance filtering.');
     return { texts, selected, total, emptyFiles };
   }
   if (type === 'texts') {

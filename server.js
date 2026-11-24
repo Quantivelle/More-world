@@ -16,6 +16,7 @@ const { URL } = require("node:url");
 const webSearch = require("./websearch.js");
 const webdecide = require("./webdecide.js");
 const webstate = require("./webstate.js");
+const { buildFallbackModels } = require("./model-fallback.cjs");
 const { resolveStaticPath } = require("./static-resolve.cjs");
 
 /* Respan tracing — server-side only, and off until RESPAN_API_KEY is set.
@@ -94,13 +95,13 @@ let API_KEY = readKey();
 
 /* ---------- model cache ---------- */
 let modelCache = { at: 0, list: [] };
-async function freeModels() {
+async function catalogModels() {
   if (Date.now() - modelCache.at < 10 * 60 * 1000 && modelCache.list.length) return modelCache.list;
   const r = await fetch(`${OR}/models`, { headers: { Authorization: `Bearer ${API_KEY}` } });
   if (!r.ok) throw new Error(`models ${r.status}`);
   const j = await r.json();
   const list = (j.data || [])
-    .filter((m) => typeof m.id === "string" && m.id.endsWith(":free"))
+    .filter((m) => typeof m.id === "string")
     .map((m) => ({
       id: m.id,
       name: (m.name || m.id).replace(/:free$/i, "").trim(),
@@ -112,6 +113,10 @@ async function freeModels() {
     .sort((a, b) => b.ctx - a.ctx);
   modelCache = { at: Date.now(), list };
   return list;
+}
+
+async function freeModels() {
+  return (await catalogModels()).filter(m => m.id.endsWith(":free"));
 }
 
 /* ---------- helpers ---------- */
@@ -209,7 +214,7 @@ function loadWorkspaceSkills() {
   }
 }
 
-/* ---------- chat: proxy OpenRouter with automatic free-model fallback ---------- */
+/* ---------- chat: proxy OpenRouter with native multi-model fallback ---------- */
 async function chat(req, res) {
   if (!API_KEY) return json(res, 503, { error: "no_api_key", message: "Set OPENROUTER_API_KEY on the server." });
 
@@ -266,20 +271,19 @@ async function chat(req, res) {
     console.error("[webdecide]", decision.decision, "score=" + decision.score, decision.reasons[0] || "");
   }
 
-  const wanted = typeof payload.model === "string" ? payload.model : "";
-  let chain = [wanted].filter(Boolean);
-  try {
-    const list = await freeModels();
-    const ids = list.map((m) => m.id);
-    if (!chain.length) chain = ids.slice(0, 4);
-    else chain = [chain[0], ...ids.filter((id) => id !== chain[0])];
-  } catch {
-    /* keep the requested model only */
-  }
-  chain = [...new Set(chain)].slice(0, payload.synthesis ? 1 : 8);
+  const requested = Array.isArray(payload.models) ? payload.models.filter(id => typeof id === "string").slice(0, 3) :
+    typeof payload.model === "string" ? [payload.model] : [];
+  let catalog = [];
+  try { catalog = await catalogModels(); } catch { /* retain explicit primary on catalog outage */ }
+  const chain = buildFallbackModels({ requested, catalog,
+    paidModel: process.env.OPENROUTER_PAID_FALLBACK_MODEL || "",
+    vision: messages.some(m => Array.isArray(m.content) && m.content.some(p => p.type === "image_url")),
+    tools: Boolean(webOn && decision && decision.decision !== "offline"),
+  });
+  if (!chain.length) return json(res, 503, { error: "no_models", message: "No model is selected or available." });
 
   const body = {
-    model: chain[0],
+    models: chain,
     messages,
     stream: true,
     temperature: typeof payload.temperature === "number" ? payload.temperature : 0.7,
@@ -495,7 +499,7 @@ async function chat(req, res) {
         "cache-control": "no-cache, no-transform",
         connection: "keep-alive",
         "x-accel-buffering": "no",
-        "x-openchat-model": b.model,
+        "x-openchat-model": b.models[0],
         "x-openchat-web-decision": decision ? decision.decision : "off",
       });
       // Client hung up -> cancel the upstream request through the AbortController.
@@ -842,9 +846,10 @@ async function chat(req, res) {
      assistant continues with the snippets and the user is not asked for
      website after website. An explicit web_fetch can still ask. */
   let autoReadRefused = false;
-  for (const model of chain) {
-    body.model = model;
-    // two attempts per model: with the reasoning flag, then without it
+  // Native OpenRouter routing tries the whole chain in one upstream request.
+  {
+    const model = chain[0];
+    // Only compatibility retry: with the reasoning flag, then without it
     for (let attempt = 0; attempt < 2; attempt++) {
       const first = await streamRound(body, true);
       if (first.error) {
@@ -863,7 +868,7 @@ async function chat(req, res) {
           continue;
         }
         lastErr = e;
-        // 403 = model gated to agentic harnesses, 429 = rate limited -> try the next one
+        // Native fallback already exhausted this chain; return the upstream failure.
         if ([400, 402, 403, 404, 408, 425, 429, 500, 502, 503].includes(e.status)) break;
         if (!res.headersSent) return json(res, e.status, { error: "upstream", status: e.status, detail: e.detail });
         try {
@@ -1086,8 +1091,8 @@ async function chat(req, res) {
         "chars of reasoning"
       );
       if (!current.assistantText && !current.reasoningText) {
-        // nothing at all came back - let the next model try
-        console.error("[answer] " + model + " returned nothing - trying the next model");
+        // Native routing completed but returned no usable answer.
+        console.error("[answer] " + model + " returned nothing after native routing");
         break;
       }
       if (!current.assistantText) {
@@ -1123,10 +1128,10 @@ async function chat(req, res) {
     error: "upstream_failed",
     message:
       lastErr?.status === 429
-        ? "OpenRouter rate-limited this key on every free model. Wait a minute and retry."
+        ? "All models are currently busy. Retrying in 30 seconds..."
         : lastErr?.status === 403
           ? "These free models are gated to agentic harnesses. Pick another model or retry."
-          : "No free model could serve this request right now. Retry in a moment.",
+          : "No model in the fallback chain could serve this request. Retry in a moment.",
     detail: lastErr?.detail || lastErr?.message || "all free models unavailable",
   });
 }
