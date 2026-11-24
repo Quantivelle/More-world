@@ -2407,7 +2407,12 @@ When the user asks about the upload/file size limit, answer with these numbers: 
       const raw = value.slice(5).trim();
       if (!raw || raw === "[DONE]") return;
       const data = JSON.parse(raw);
-      if (data.error) throw new Error("RAG summary provider error");
+      if (data.error) {
+        const error = new Error(data.error.message || "Evidence extraction provider error");
+        const status = Number(data.error.code || data.error.status);
+        if (status >= 400 && status <= 599) error.status = status;
+        throw error;
+      }
       const choice = data.choices?.[0];
       if (choice?.finish_reason === "length") throw new Error("Evidence extraction was truncated; retrying batch");
       if (choice?.finish_reason === "stop") finished = true;
@@ -2809,9 +2814,9 @@ Never explain. Output only the JSON.`;
           }
         };
         const query = String(ragUser?.content || opts.trigger || "Describe the uploaded files");
-        const { routeIntent } = await import("./js/rag-router.js");
+        const { routeIntent, wantsEveryWord } = await import("./js/rag-router.js");
         const route = await routeIntent(query, { readAll: Boolean(ragUser?.readAllFiles),
-          model, signal: ctrl.signal, onStatus, notify: toast });
+          signal: ctrl.signal, onStatus });
         const refs = [];
         for (const file of files) {
           if (!file.text?.trim()) continue;
@@ -2825,16 +2830,22 @@ Never explain. Output only the JSON.`;
           const synthesis = await import("./js/rag-synthesis.js");
           synthesisStatus = onStatus;
           try {
-            const texts = await rag.request("texts", { files: refs });
+            const exhaustive = Boolean(ragUser?.readAllFiles) || wantsEveryWord(query);
+            onStatus(exhaustive ? "Reading every source chunk..." : "Selecting up to 10 relevant chunks per file...");
+            const selection = await rag.request("synthesis-texts", { files: refs, query, exhaustive });
+            const texts = selection.texts;
+            const coverage = exhaustive ? "All source chunks included." :
+              `Filtered evidence: ${selection.selected} of ${selection.total} source chunks selected (up to 10 per file). This is not a complete reading of the files. Files without matches: ${selection.emptyFiles.join(", ") || "none"}.`;
+            onStatus(coverage);
             const ctx = S.models.find(m => m.id === model)?.ctx || 8192;
             const result = await synthesis.synthesize(texts, { context: ctx,
               extract: batch => ragSummarize(batch, query, model, ctrl.signal),
               signal: ctrl.signal, onStatus,
-              jobKey: JSON.stringify([model, ctx, query, refs]) });
-            evidence = "Master Context Document\n" + result.master;
-            count = `${result.batches} evidence batches`;
+              jobKey: JSON.stringify(["prefilter-v1", exhaustive, model, ctx, query, refs]) });
+            evidence = coverage + "\nMaster Context Document\n" + result.master;
+            count = `${result.batches} evidence batches; ${exhaustive ? "all" : selection.selected + "/" + selection.total} source chunks`;
           } catch (error) {
-            onStatus(ctrl.signal.aborted ? "Synthesis stopped. No partial report generated." : "Synthesis paused after retry exhaustion or a permanent error. No batches skipped; no partial report generated. Retry the request. " + error.message);
+            onStatus(ctrl.signal.aborted ? "Synthesis stopped. No partial report generated." : error.status === 429 ? "API limit reached. Please try again in a few minutes." : "Synthesis stopped. No pending batches skipped; no partial report generated. " + error.message);
             throw error;
           }
         } else {
@@ -3061,7 +3072,8 @@ Never explain. Output only the JSON.`;
           const { resilient } = await import("./js/rag-synthesis.js");
           return resilient(async () => {
             const response = await fetch(url, init);
-            if (!response.ok) {
+            // Preserve permanent responses for the existing output-limit adjustment path.
+            if (response.status === 429 || response.status >= 500) {
               const error = new Error(`Report generation failed: HTTP ${response.status}`);
               error.status = response.status; error.headers = response.headers;
               await response.body?.cancel(); throw error;

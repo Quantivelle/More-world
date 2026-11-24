@@ -76,6 +76,24 @@ async function handle({ type, payload }) {
     }
     return best.map(({ vector, ...row }) => row);
   }
+  if (type === 'synthesis-texts') {
+    const texts = [], emptyFiles = [];
+    let total = 0, selected = 0;
+    const vector = !payload.exhaustive && mode === 'semantic' ? await embed(payload.query) : null;
+    for (const file of payload.files) {
+      const rows = await rowsFor(file.id);
+      total += rows.length;
+      const matches = payload.exhaustive ? rows : mode === 'keyword'
+        ? new BM25(rows).search(payload.query, 10) : topK(vector, rows, 10);
+      selected += matches.length;
+      if (!matches.length) emptyFiles.push(file.name);
+      // Restore source order after relevance selection for coherent extraction.
+      matches.sort((a, b) => Number(a.id.split(':').at(-1)) - Number(b.id.split(':').at(-1)));
+      for (const row of matches) texts.push(`[${file.name}] ${row.text}`);
+    }
+    if (!texts.length) throw new Error('No relevant file chunks found. Enable Read all files to bypass relevance filtering.');
+    return { texts, selected, total, emptyFiles };
+  }
   if (type === 'texts') {
     const texts = [];
     for (const file of payload.files) {

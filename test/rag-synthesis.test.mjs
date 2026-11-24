@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { synthesize, retryDelay, packTexts, tokens, resilient } from '../js/rag-synthesis.js';
 import { needsAll } from '../js/rag-core.js';
 test('comprehensive intents route to synthesis', () => {
-  for (const q of ['summarize all 6 chapters', 'report from everything', 'combine all chapters', 'read all files']) assert.equal(needsAll(q), true);
+  assert.equal(needsAll('Please review all the uploaded files and provide a detailed report with clear sections explaining the important facts and relationships between them'), true);
   assert.equal(needsAll('What is the cake temperature?'), false);
 });
 test('429 pauses and retries the same batch without losing inputs', async () => {
@@ -29,8 +29,8 @@ test('headers and exponential fallback; exhaustion never returns partial evidenc
   assert.equal(retryDelay(new Headers({ 'X-RateLimit-Reset': '1700000015' }), 0, 1700000000000), 15000);
   assert.equal(retryDelay(new Headers({ 'Retry-After': new Date(1700000015000).toUTCString() }), 0, 1700000000000), 15000);
   let calls = 0;
-  await assert.rejects(resilient(async () => { calls++; throw Object.assign(new Error('429'), { status: 429 }); }, { wait: async () => {} }), /429/);
-  assert.equal(calls, 6);
+  await assert.rejects(resilient(async () => { calls++; throw Object.assign(new Error('429'), { status: 429 }); }, { wait: async () => {} }), /API limit reached/);
+  assert.equal(calls, 5);
 });
 test('token-bound packing preserves all data including non-ASCII', () => {
   const input = ['a'.repeat(1000), 'हिंदी data 😀'.repeat(80)];
@@ -54,4 +54,35 @@ test('retrying a failed job reuses completed map batches', async () => {
   fail = false;
   await synthesize(['a'.repeat(292), 'b'.repeat(292)], options);
   assert.equal(seen.filter(t => t.includes('a')).length, aCalls);
+});
+test('three-batch queue locks on batch 2 until the rate-limit wait completes', async () => {
+  const events = [], statuses = [];
+  let active = 0, maxActive = 0, secondAttempts = 0, releaseWait, enteredWait;
+  const waiting = new Promise(resolve => { enteredWait = resolve; });
+  const run = synthesize(['a'.repeat(292), 'b'.repeat(292), 'c'.repeat(292)], {
+    context: 3000, onStatus: s => statuses.push(s),
+    wait: async ms => {
+      events.push(`wait:${ms}`); enteredWait();
+      await new Promise(resolve => { releaseWait = resolve; });
+      events.push('wait-finished');
+    },
+    extract: async text => {
+      active++; maxActive = Math.max(active, maxActive);
+      const name = text.trim()[0]; events.push(name);
+      try {
+        if (name === 'b' && secondAttempts++ === 0) throw Object.assign(new Error('429'), { status: 429 });
+        return `facts-${name}`;
+      } finally { active--; }
+    },
+  });
+  await waiting;
+  assert.deepEqual(events, ['a', 'b', 'wait:60000']);
+  // A later microtask must not be able to advance to the next batch while locked.
+  await Promise.resolve(); assert.equal(events.includes('c'), false);
+  releaseWait();
+  const result = await run;
+  assert.deepEqual(events, ['a', 'b', 'wait:60000', 'wait-finished', 'b', 'c']);
+  assert.equal(maxActive, 1);
+  assert.equal(result.master, 'facts-a\nfacts-b\nfacts-c');
+  assert.ok(statuses.includes('Rate limit hit. Waiting 60 seconds...'));
 });

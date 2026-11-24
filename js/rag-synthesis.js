@@ -18,7 +18,7 @@ export function packTexts(texts, budget) {
   if (current) batches.push(current);
   return batches;
 }
-export function retryDelay(headers, attempt, now = Date.now()) {
+export function retryDelay(headers, attempt, now = Date.now(), status) {
   const after = headers?.get('retry-after');
   if (after != null) {
     const ms = /^\d+(\.\d+)?$/.test(after.trim()) ? Number(after) * 1000 : Date.parse(after) - now;
@@ -26,7 +26,7 @@ export function retryDelay(headers, attempt, now = Date.now()) {
   }
   const reset = Number(headers?.get('x-ratelimit-reset'));
   if (reset > 0) return Math.max(0, (reset > 1e12 ? reset : reset * 1000) - now);
-  return 2000 * 2 ** attempt;
+  return status === 429 ? 60000 : 2000 * 2 ** attempt;
 }
 export function sleep(ms, signal) {
   return new Promise((resolve, reject) => {
@@ -37,15 +37,24 @@ export function sleep(ms, signal) {
   });
 }
 export async function resilient(task, { signal, onStatus = () => {}, wait = sleep, now = Date.now } = {}) {
-  for (let attempt = 0;; attempt++) {
+  let failures = 0;
+  while (true) {
     signal?.throwIfAborted();
     try { return await task(); }
     catch (error) {
-      if (signal?.aborted || attempt >= 5 || (error.status && error.status !== 429 && error.status < 500)) throw error;
-      const delay = retryDelay(error.headers, attempt, now());
+      failures++;
+      if (signal?.aborted || failures >= 5 || (error.status && error.status !== 429 && error.status < 500)) {
+        if (error.status === 429 && !signal?.aborted) {
+          error.message = 'API limit reached. Please try again in a few minutes.';
+          onStatus(error.message);
+        }
+        throw error;
+      }
+      const delay = retryDelay(error.headers, failures - 1, now(), error.status);
       const deadline = now() + delay;
-      onStatus(`API ${error.status === 429 ? 'limit reached' : 'request interrupted'}. Pausing for ${Math.ceil(delay / 1000)} seconds; no batches skipped.`);
-      const ticker = setInterval(() => onStatus(`Retrying in ${Math.max(0, Math.ceil((deadline - now()) / 1000))} seconds; no batches skipped.`), 1000);
+      const label = error.status === 429 ? 'Rate limit hit.' : 'Request interrupted.';
+      onStatus(`${label} Waiting ${Math.ceil(delay / 1000)} seconds...`);
+      const ticker = setInterval(() => onStatus(`${label} Waiting ${Math.max(0, Math.ceil((deadline - now()) / 1000))} seconds...`), 1000);
       try { await wait(delay, signal); } finally { clearInterval(ticker); }
     }
   }
