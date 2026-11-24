@@ -71,3 +71,11 @@ covered by the PDFium notices.
 - PP-OCRv6-Small-LiteRT: Apache-2.0, converted from PaddlePaddle PP-OCRv6 Small
   (Apache-2.0) — see `tools/litert-ocr/NOTICE`
 
+
+## Browser RAG
+
+`tools/transformers/dist/transformers.min.js` is vendored from
+`@xenova/transformers@2.17.2` (Apache-2.0; see `tools/transformers/LICENSE`).
+The accompanying ONNX Runtime WASM binaries come from the same npm distribution
+(ONNX Runtime, MIT license). MiniLM model weights are separately provisioned;
+see `docs/browser-rag.md`.
