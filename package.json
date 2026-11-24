@@ -15,7 +15,7 @@
     "test:extract": "node test-extract.cjs",
     "test:projects": "node test-projects.cjs",
     "test:all": "npm run check && npm run test:projects && npm run test:rag",
-    "test:rag": "node --test test/rag.test.mjs test/rag-client.test.mjs test/rag-hybrid.test.mjs test/rag-synthesis.test.mjs test/rag-router.test.mjs test/model-fallback.test.mjs test/rag-sequential.test.mjs"
+    "test:rag": "node --test test/rag.test.mjs test/rag-client.test.mjs test/rag-hybrid.test.mjs test/rag-synthesis.test.mjs test/rag-router.test.mjs test/model-fallback.test.mjs test/rag-sequential.test.mjs test/rag-send.test.mjs"
   },
   "engines": {
     "node": ">=18"
@@ -24,6 +24,7 @@
   "devDependencies": {
     "easy-template-x": "7.0.1",
     "fake-indexeddb": "^6.2.4",
+    "jsdom": "^24.1.3",
     "pdf-lib": "^1.17.1",
     "pdfkit": "^0.20.2"
   }

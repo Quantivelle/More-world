@@ -5,7 +5,7 @@ let extractor;
 let offline = false;
 let mode = 'keyword';
 function status(state, message) { self.postMessage({ type: 'model-status', state, message }); }
-async function embed(text) {
+async function embedUnsafe(text) {
   if (mode !== 'semantic') throw new Error('Embedding is disabled in Keyword Search mode');
   if (!extractor) {
     status('loading', 'Preparing embedding model (checking local files and browser cache)…');
@@ -38,6 +38,10 @@ async function embed(text) {
   }
   const output = await extractor(text, { pooling: 'mean', normalize: true });
   return new Float32Array(output.data);
+}
+async function embed(text) {
+  try { return await embedUnsafe(text); }
+  catch (error) { error.semanticFailure = true; throw error; }
 }
 async function index(file) {
   const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(file.text))))
@@ -77,14 +81,21 @@ async function handle({ type, payload }) {
     return best.map(({ vector, ...row }) => row);
   }
   if (type === 'synthesis-texts') {
-    const texts = [], emptyFiles = [];
+    const texts = [], emptyFiles = [], sampledFiles = [];
     let total = 0, selected = 0;
     const vector = !payload.exhaustive && mode === 'semantic' ? await embed(payload.query) : null;
     for (const file of payload.files) {
       const rows = await rowsFor(file.id);
       total += rows.length;
-      const matches = payload.exhaustive ? rows : mode === 'keyword'
+      let matches = payload.exhaustive ? rows : mode === 'keyword'
         ? new BM25(rows).search(payload.query, 10) : topK(vector, rows, 10);
+      // Broad summaries often contain no literal terms from a document. Include a
+      // bounded, evenly-spaced sample rather than failing the entire synthesis.
+      if (!matches.length && rows.length && !payload.exhaustive) {
+        const count = Math.min(10, rows.length);
+        matches = Array.from({ length: count }, (_, i) => rows[count === 1 ? 0 : Math.floor(i * (rows.length - 1) / (count - 1))]);
+        sampledFiles.push(file.name);
+      }
       selected += matches.length;
       if (!matches.length) emptyFiles.push(file.name);
       // Restore source order after relevance selection for coherent extraction.
@@ -92,7 +103,7 @@ async function handle({ type, payload }) {
       for (const row of matches) texts.push(`[${file.name}] ${row.text}`);
     }
     if (!texts.length) throw new Error('No relevant file chunks found. Ask to "read every single word" to bypass relevance filtering.');
-    return { texts, selected, total, emptyFiles };
+    return { texts, selected, total, emptyFiles, sampledFiles };
   }
   if (type === 'texts') {
     const texts = [];
@@ -121,6 +132,12 @@ self.onmessage = ({ data }) => {
   queue = queue.then(async () => {
     try { self.postMessage({ id: data.id, result: await handle(data) }); }
     catch (error) {
+      if (error.semanticFailure && mode === 'semantic') {
+        mode = 'keyword'; extractor = null;
+        self.postMessage({ type: 'mode-change', mode, message: 'Semantic search unavailable. Using local Keyword Search; no file text is sent without retrieval.' });
+        try { self.postMessage({ id: data.id, result: await handle(data) }); return; }
+        catch (fallbackError) { error = fallbackError; }
+      }
       const message = `Local retrieval failed: ${error.message}. ${mode === 'semantic' ? 'Check your connection or locally installed MiniLM model assets' : 'Check browser storage availability'} (docs/browser-rag.md).`;
       status('error', message);
       self.postMessage({ id: data.id, error: message });

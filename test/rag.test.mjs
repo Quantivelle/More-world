@@ -33,8 +33,8 @@ test('IndexedDB typed vectors persist and file scopes stay isolated', async () =
   assert.deepEqual(await rowsFor('b'), []);
 });
 test('all-file intent', () => {
-  assert.equal(needsAll('summary of all files'), false);
-  assert.equal(needsAll('compare all files'), false);
+  assert.equal(needsAll('summary of all files'), true);
+  assert.equal(needsAll('compare all files'), true);
   assert.equal(needsAll('what is topic 2?'), false);
 });
 test('50-file chunking benchmark (not embedding inference)', () => {

@@ -25,6 +25,9 @@ export function topK(query, rows, k = 5, threshold = 0.3) {
     .filter(row => row.score >= threshold).sort((a, b) => b.score - a.score).slice(0, k);
 }
 export function needsAll(text) {
+  if (/\b(summar(?:ize|ise|y)|compar\w*|overview|report|breakdown|combine|synthesi\w*|read)\b/i.test(text) &&
+      /\b(all|every|everything|files|documents|chapters)\b/i.test(text)) return true;
+  if (/\b(tell|explain|describe|give)\b.*\beverything\b/i.test(text)) return true;
   return String(text).trim().split(/\s+/u).filter(Boolean).length > 20 &&
     /\b(files?|documents?|all|everything|summary|report|compare)\b/i.test(text);
 }

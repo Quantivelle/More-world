@@ -106,6 +106,7 @@ async function catalogModels() {
       id: m.id,
       name: (m.name || m.id).replace(/:free$/i, "").trim(),
       ctx: m.context_length || 0,
+      maxOutput: m.top_provider?.max_completion_tokens || 0,
       desc: (m.description || "").slice(0, 180),
       vision: ((m.architecture && m.architecture.input_modalities) || []).includes("image"),
       tools: Array.isArray(m.supported_parameters) && m.supported_parameters.includes("tools"),
@@ -294,6 +295,9 @@ async function chat(req, res) {
     // so it is dropped and the same model is retried.
     reasoning: { effort: "low" },
   };
+  const outputLimits = chain.map(id => catalog.find(m => m.id === id)?.maxOutput).filter(n => Number.isFinite(n) && n > 0);
+  if (outputLimits.length) body.max_tokens = Math.min(body.max_tokens, ...outputLimits);
+  if (payload.synthesis || payload.reasoning === "off") body.reasoning = { enabled: false };
   if (payload.top_p) body.top_p = payload.top_p;
   /* the model may search the web by itself - the same tool the Claude app
      gives its model, in the function format OpenRouter speaks.
