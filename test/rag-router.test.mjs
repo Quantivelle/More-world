@@ -15,8 +15,9 @@ test('local routing: over 20 words plus a document term; no API calls', async ()
     assert.equal(await routeIntent('file ' + 'word '.repeat(20)), 'FULL');
   } finally { globalThis.fetch = original; }
 });
-test('manual and every-word overrides work even on short prompts', async () => {
-  assert.equal(await routeIntent('What date?', { readAll: true }), 'FULL');
+test('every-word requests still work; removed checkbox options cannot override routing', async () => {
+  // Stale callers/options from before removal must not enable exhaustive mode.
+  assert.equal(await routeIntent('What date?', { readAll: true }), 'SPECIFIC');
   assert.equal(await routeIntent('Read every single word'), 'FULL');
   assert.equal(wantsEveryWord('Read all the words in these files'), true);
   assert.equal(wantsEveryWord('find the word cake'), false);

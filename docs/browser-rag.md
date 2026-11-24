@@ -88,9 +88,9 @@ the next request can retry.
 * Retrieval scans one scoped file at a time inside the worker, retaining five matches.
 * Current history only (including regeneration cutoffs) determines allowed file IDs.
 * Semantic cosine cutoff 0.30 is a heuristic, not a guarantee of relevance. BM25 returns only chunks with non-stop-word query term matches.
-* Synthesis uses model-context-budgeted evidence batches, sequential fact extraction,
+* Synthesis processes one selected source chunk per request, with sequential fact extraction,
   recursive reduction, then the normal final answer. By default it selects up to ten
-  relevant chunks per file; manual exhaustive mode bypasses filtering. This
+  relevant chunks per file; explicit every-word requests bypass filtering. This
   can make many paid model calls. Stop aborts summary requests; queued worker indexing
   may finish and remain cached.
 * File evidence is explicitly untrusted. The prompt asks the model to acknowledge
@@ -143,7 +143,7 @@ If you already have that branch checked out, use `git pull --ff-only` instead of
    beneath your message. X is between zero and five; exactly one is not guaranteed.
 5. Ask about an unrelated fact absent from every file. Check that the model acknowledges
    missing evidence. Prompting does not guarantee this for every LLM.
-6. Enable **Read all files** and ask “Summarize all files” to exercise exhaustive map-reduce (this makes extra model calls). Short prompts alone now use standard RAG.
+6. Ask “Read every single word and summarize the files” to exercise exhaustive map-reduce (this makes extra model calls). Short prompts alone now use standard RAG.
 7. Reload and ask another question; unchanged files should reuse IndexedDB embeddings.
    For offline weights, also run the manual-install test above.
 8. If something fails, capture the exact visible error and browser Network/Console errors.
@@ -163,25 +163,28 @@ fetching explicitly forbidden. Real semantic-model smoke tests remain pending.
 
 Prompts longer than 20 whitespace-separated words that mention file(s), document(s),
 all, everything, summary, report, or compare select synthesis instead of top-five retrieval.
-The **Read all files (slow)** composer checkbox or an explicit “read every single word”
-request selects exhaustive synthesis even for a short prompt. The checkbox is recorded on the user turn,
-so regeneration keeps the choice. Ordinary targeted questions still use scoped RAG.
+An explicit “read every single word” request selects exhaustive synthesis even for a short prompt.
+The former composer checkbox and its stored-message override are no longer used. Ordinary targeted questions still use scoped RAG.
 
 By default, the worker selects at most ten relevant chunks **per file**, using the active
 BM25 or semantic search mode and the prompt as query. Files with no relevant matches
 are listed in coverage metadata; if no file matches, the request stops with guidance to
-enable Read all files. Ranked matches are restored to source order before extraction.
+ask to “read every single word”. Ranked matches are restored to source order before extraction.
 The status and model evidence disclose that this is a filtered view, not a complete reading.
-The manual toggle or explicit every-word request bypasses filtering and includes every
+An explicit every-word request bypasses filtering and includes every
 source chunk. Filtering can omit important facts; use exhaustive mode when coverage matters.
 
-Selected chunks, including their file labels, are packed using the selected model's
-`ctx` metadata. Unknown context defaults to 8,192 tokens. The input budget reserves
-22% plus 2,048 tokens for extraction output and prompt overhead. Counting uses UTF-8
-bytes as a conservative token upper bound, not a model-specific tokenizer. This packs
-as much as possible under that bound, **not the mathematically minimum request count
-for the actual tokenizer**. Exact per-model packing requires additional tokenizer support.
-Source text is split on Unicode code points if necessary; none is sliced off.
+Selected source chunks (normally 500 characters with 50-character overlap), including
+their file labels, are sent **one at a time**. The map phase does not pack multiple source
+chunks together even when they fit in a larger model window. An oversized single chunk
+is split only if necessary for the selected model's input budget. This can create more
+API calls and take substantially longer than packed batching.
+
+The budget uses the selected model's `ctx` metadata (8,192 tokens when unknown),
+reserving 22% plus 2,048 tokens for output/overhead. UTF-8 byte counts remain a conservative
+token upper bound, not a model-specific tokenizer. Reduction still uses bounded packed
+inputs when all extracted facts cannot fit in the final master document. No source text
+is deliberately sliced off to fit; an unshrinkable oversized master fails explicitly.
 
 Each map call extracts facts rather than intentionally summarizing, with 2,048 output
 tokens. Interrupted, empty, or output-truncated responses are not accepted as completed
@@ -192,59 +195,137 @@ The master document is provided to the existing final answer path with the origi
 
 The queue retries the current item (never advancing past failure). HTTP 429 honors
 Retry-After seconds/HTTP dates, then X-RateLimit-Reset epoch seconds/milliseconds.
-Without valid headers, a 429 waits **60 seconds**. Other transient failures use
-2, 4, 8, 16 seconds. **Five consecutive failed attempts total** (initial attempt plus
-four retries) stops the current request with “API limit reached. Please try again in a
-few minutes.” for 429 errors. Successful batches reset that count.
-Network/5xx/interrupted-stream failures are also retried. Permanent 4xx errors or retry
+When OpenRouter exhausts the native fallback chain, the sequential queue waits
+**30 seconds** before retrying the same batch (or longer when rate-limit headers request
+it). Five consecutive failed attempts total (initial plus four retries) stops explicitly.
+Network/5xx/interrupted-stream failures use the same chain-level pause; there is no
+per-model exponential-backoff loop. Permanent 4xx errors or retry
 exhaustion stop the job explicitly: no partial master is passed to final generation.
 The map loop awaits each request in strict sequence; the retry loop cannot advance to
-the next batch during a wait. “Rate limit hit. Waiting 60 seconds...” counts down under
+the next batch during a wait. “API limit reached. Waiting 30 seconds to resume...” counts down under
 the user message. Permanent HTTP 400 responses during final generation are left to the
 existing token-limit adjustment handler rather than consumed by the retry wrapper. Stop aborts requests and waits.
-The existing chat transport forwards upstream rate-limit headers; extraction uses only
-the selected model, avoiding fallback models with different context limits.
+The existing chat transport forwards upstream rate-limit headers; fallback candidates are restricted to models with context windows at least as large
+as the selected model, avoiding smaller-context backups.
 
 Up to three jobs' completed map outputs are checkpointed in session memory, keyed by
-mode/model/context/query/file hashes. Retrying the same request resumes those completed map
+mode/chunk-strategy/model/context/query/file hashes. Retrying the same request resumes those completed map
 batches. Reloading or evicting an old checkpoint requires re-extraction; no durable
 background queue or automatic resume after closing the tab is claimed. Recursive reduce
 steps can repeat after failure. As with any LLM extraction, processing every batch does
 not prove every fact survived. There is no guarantee of “100% accuracy” or completion
 under permanent API failures. Existing final-answer history/context limits still apply.
 
-Validation: synthesis tests simulate 429→success with an exact 15-second wait (fake
-clock/wait, not a real API pause), exponential fallback, retry exhaustion, cancellation,
+Validation: synthesis tests simulate 429→success with a simulated 30-second wait (fake
+clock/wait, not a real API pause), header-aware chain retry, retry exhaustion, cancellation,
 Unicode packing, completed-map reuse, and comprehensive-intent routing. Manually test
-the checkbox and countdown using a rate-limited endpoint before release. Extra extraction
+exhaustive prompts and the countdown using a rate-limited endpoint before release. Extra extraction
 and consolidation calls may incur costs. No live paid model calls were made here.
 
 ## Local-only intent routing (AI classifier removed)
 
 There are **zero routing API calls**. The heuristic is intentionally simple:
 
-1. **Read all files** or “Read every single word” → exhaustive synthesis.
+1. “Read every single word” → exhaustive synthesis.
 2. More than 20 words plus any file/document/all/everything/summary/report/compare term
    → filtered synthesis (up to ten relevant chunks per file).
 3. Otherwise → standard top-five RAG.
 
 Exactly 20 words does not trigger synthesis. Short prompts such as “summarize all files”
-and “Tell me everything about these files” use standard RAG unless the checkbox is on.
+and “Tell me everything about these files” use standard RAG.
 There is no hidden semantic intent classifier or fallback-classification toast. Routing
 uses current history's extracted attachments; background upload indexing is unchanged.
 
 The tests verify local routing with network access forbidden, the word-count boundary,
-manual/exhaustive overrides, per-file BM25 filtering and coverage counts, all-chunk bypass,
+explicit every-word routing, per-file BM25 filtering and coverage counts, all-chunk bypass,
 and cancellation. The three-batch queue test blocks the fake wait after batch 2 returns
 429 and proves batch 3 cannot start until that wait is released and batch 2 succeeds.
-This is a deterministic simulated wait, not a live 60-second API-limit test. Real semantic
+This is a deterministic simulated wait, not a live 30-second API-limit test. Real semantic
 ranking, LLM extraction completeness and live provider limits still require local testing.
 
 ### Local verification for this change
 
 Run `npm ci`, then `npm start` from this working copy (these changes are not pushed).
 Upload several files, try a short question, then a >20-word request mentioning documents.
-Check filtered coverage counts. Enable **Read all files** to verify all-chunk coverage.
+Check filtered coverage counts. Ask “Read every single word” to verify all-chunk coverage.
 Use a controlled rate-limited test endpoint to verify the countdown and Stop behavior;
 no live paid API calls were made during automated testing. Each synthesis job is sequential;
 this does not impose a global account-wide lock on unrelated chats or other clients.
+
+
+## Native OpenRouter model fallback
+
+Chat generation and map/reduce extraction now send `models: [primary, backup, ...]`
+instead of `model`. The existing server proxy forwards the validated list directly to
+OpenRouter, which handles model-specific failover inside one request. The server no
+longer loops over candidate models itself. The existing reasoning-parameter compatibility
+retry and tool-round requests remain separate; this is not a promise of one upstream
+request for an entire tool-assisted conversation.
+
+Policy:
+
+* The user's selected model stays first.
+* Add one available **free** model, preferring a different provider. Backups must have
+  a known context window at least as large as the primary, plus image/tool support when
+  the request needs it. If no compatible free backup exists, the list can have one entry.
+* A paid tertiary is **disabled by default**. To explicitly enable charges, set the server
+  environment variable `OPENROUTER_PAID_FALLBACK_MODEL` to a currently available model ID
+  whose pricing you have reviewed, then restart `npm start`. The model must be present
+  in OpenRouter's catalog and pass the same compatibility checks. This variable is read
+  from the process environment, not automatically from `.env`. No paid ID is hard-coded.
+  A shorter compatible chain is used when candidates are unavailable. Arbitrary extra
+  paid IDs supplied by a client are not accepted as backups.
+* The catalog is cached for ten minutes. If it cannot be loaded, the explicit primary
+  remains usable but no unverified backups are added. The regular model picker still
+  lists only free models. Old clients that send `model` remain supported.
+
+The browser sends at most one retryable batch at a time. If all candidates fail with a
+transient error, the queue shows “API limit reached. Waiting 30 seconds to resume...”
+and waits. Longer Retry-After/reset headers take precedence over the 30-second minimum.
+Stop and session checkpoints still work. Permanent errors do not loop. Mid-stream errors
+cannot reliably be failed over after a partial answer has begun; extraction detects
+incomplete streams and the bounded job retry applies.
+
+The answer label uses the model ID reported in streamed OpenRouter responses when
+available, rather than continuing to label a fallback answer as the selected primary.
+Native fallback cannot bypass account-wide rate limits, missing credit, or every provider
+being down, and no “guaranteed report” or fixed paid price is claimed.
+
+Tests use a local mock OpenRouter service: primary returns a simulated 429 internally,
+secondary succeeds, and the proxy sends one `models` request, not separate per-model
+requests. Another test exhausts the chain and verifies retry headers reach the browser.
+The mock tests transport/routing mechanics; it does not prove live provider availability
+or billing behavior. No real API key or paid request is used in the tests.
+
+
+## Strict source-chunk sequencing
+
+For each selected chunk, the map loop awaits the **entire streamed extraction**, validates
+its finish reason and nonempty facts, stores the result, then announces
+“Processed chunk X of Y...”. Only then can the next chunk begin. On a failed/truncated
+stream the HTTP reader is cancelled and released before retry, so an abandoned stream
+does not remain active while the next attempt starts. Map and reduce loops do not use
+parallel API requests. This guarantee is per synthesis job, not an account-wide lock
+across unrelated chats, tabs or users.
+
+When the fallback chain fails, the job shows “API limit reached. Waiting 30 seconds to
+resume...” with a countdown (longer server retry headers still take precedence). It retries
+the same chunk, never the next one. Stop remains available, and after five failed attempts
+the job stops explicitly rather than retrying forever. Completed chunks are checkpointed
+for retry in this session. All accepted facts form the Master Context Document used in
+the final request alongside the original user prompt. Oversized masters still require
+sequential consolidation under the context limit; no claim is made that LLM consolidation
+preserves every fact perfectly.
+
+The HTTP-boundary test holds the first mocked response stream open and verifies no second
+map starts and no completion progress appears. It then finishes three responses, checks
+maximum in-flight extraction count is one, and verifies the final request builder receives
+all three fact sets plus the original prompt. A separate test checks stream cancellation
+before a truncated extraction rejects. This tests pipeline/HTTP helpers, not a live browser
+or provider. No paid API calls are made.
+
+Sequential execution spaces requests by response duration but **does not eliminate rate
+limits**, prevent all browser crashes, or guarantee complete factual reports. More small
+requests can hit request-count limits sooner. Native fallback also cannot bypass shared
+account quotas. Keep the retry UI and local smoke tests; this is not a guarantee of a
+fixed 10–20-second runtime increase.
