@@ -16,3 +16,6 @@ node_modules/
 .openchat-workspace/
 .andromity/
 .aider*
+
+# Local embedding weights are provisioned separately (see docs/browser-rag.md)
+models/

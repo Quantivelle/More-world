@@ -14,7 +14,8 @@
     "test:pptx": "node test-pptx-pipeline.cjs",
     "test:extract": "node test-extract.cjs",
     "test:projects": "node test-projects.cjs",
-    "test:all": "npm run check && npm run test:projects"
+    "test:all": "npm run check && npm run test:projects && npm run test:rag",
+    "test:rag": "node --test test/rag.test.mjs test/rag-client.test.mjs test/rag-hybrid.test.mjs"
   },
   "engines": {
     "node": ">=18"
@@ -22,6 +23,7 @@
   "license": "MIT",
   "devDependencies": {
     "easy-template-x": "7.0.1",
+    "fake-indexeddb": "^6.2.4",
     "pdf-lib": "^1.17.1",
     "pdfkit": "^0.20.2"
   }

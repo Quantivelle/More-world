@@ -38,7 +38,7 @@ const PUBLIC_FILES = new Set([
 ]);
 const TEMPLATE_FILE_RE = /^templates\/[a-z0-9][a-z0-9_-]*(?:\.docx|\.pdf|\.json)$/;
 const JS_FILE_RE = /^js\/[a-z0-9][a-z0-9._-]*\.js$/;
-const VENDORED_LIBRARY_RE = /^tools\/(?:clawpdf|officeParser|litert-ocr)\/dist\/[a-z0-9][a-z0-9._-]*(?:\/[a-z0-9][a-z0-9._-]*)*\.(?:js|mjs|wasm)$/;
+const VENDORED_LIBRARY_RE = /^tools\/(?:clawpdf|officeParser|litert-ocr|transformers)\/dist\/[a-z0-9][a-z0-9._-]*(?:\/[a-z0-9][a-z0-9._-]*)*\.(?:js|mjs|wasm)$/;
 
 function isInside(root, target) {
   const rel = path.relative(root, target);
@@ -79,6 +79,7 @@ function resolveStaticPath(root, requestedName, options = {}) {
   if (PUBLIC_FILES.has(normalized)) file = path.join(root, normalized);
   else if (TEMPLATE_FILE_RE.test(normalized)) file = path.join(root, normalized);
   else if (JS_FILE_RE.test(normalized)) file = path.join(root, normalized);
+  else if (/^models\/Xenova\/all-MiniLM-L6-v2\/(?:config\.json|tokenizer\.json|tokenizer_config\.json|onnx\/model_quantized\.onnx)$/.test(normalized)) file = path.join(root, normalized);
   else if (VENDORED_LIBRARY_RE.test(normalized)) file = path.join(root, normalized);
   else return { status: 404 };
 
