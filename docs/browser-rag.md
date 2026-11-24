@@ -202,3 +202,33 @@ clock/wait, not a real API pause), exponential fallback, retry exhaustion, cance
 Unicode packing, completed-map reuse, and comprehensive-intent routing. Manually test
 the checkbox and countdown using a rate-limited endpoint before release. Extra extraction
 and consolidation calls may incur costs. No live paid model calls were made here.
+
+## Hybrid AI intent routing
+
+For turns with extracted chat-attachment text in the current history:
+
+1. **Read all files** bypasses classification and selects full synthesis.
+2. The existing comprehensive-intent heuristic (plus “deep report”) fast-passes to synthesis.
+3. Otherwise one browser request to `/api/chat` classifies the user's prompt as exactly
+   `FULL` or `SPECIFIC`, using the active model, temperature 0, and max_tokens 5.
+   Only the prompt is sent to the classifier, not attachment contents. Web tools are off,
+   and the request stays on the chosen model. The server asks to disable hidden reasoning
+   for this short call; its existing unsupported-reasoning compatibility retry may apply.
+
+“Determining best approach...” appears under the user message while routing. Full routes
+show “Deep analysis required. Initiating full context read...” before indexing/synthesis.
+Specific routes use normal scoped retrieval. Existing background upload indexing is unchanged.
+Classification runs only for eligible attachment turns, not every plain chat message.
+
+Malformed/empty/truncated output, HTTP errors, network failures, or a 12-second timeout
+fall back to specific retrieval with this toast:
+“Could not verify intent. Using fast search. Toggle 'Read all files' for full synthesis.”
+User cancellation aborts routing instead of starting fallback retrieval. Classification
+is not retried by the browser and can add a small API cost/latency to targeted queries.
+Regenerating a reply re-evaluates routing unless the manual override is set.
+
+Tests mock streamed classification responses for “Tell me everything about these files”
+(FULL) and “What is the date on page 4?” (SPECIFIC), plus bypasses, errors, timeout, and
+user cancellation. These verify routing mechanics, not live model classification accuracy.
+Manual smoke test: attach files, try both prompts with the checkbox off, watch the status,
+then verify the checkbox bypass. No live paid model calls were made for these tests.

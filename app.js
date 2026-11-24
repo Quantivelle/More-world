@@ -2798,6 +2798,20 @@ Never explain. Output only the JSON.`;
       const files = ragHistory.filter(m => m.role === "user" && !m.error).flatMap(m => m.files || []);
       if (files.some(f => f.text?.trim())) {
         const rag = await ragModule();
+        const onStatus = text => {
+          if (!ragUser) return;
+          ragUser.ragInfo = text;
+          const body = [...document.querySelectorAll(".msg")].find(n => n.dataset.id === ragUser.id)?.querySelector(".body");
+          if (body) {
+            let info = body.querySelector(".rag-info");
+            if (!info) { info = document.createElement("div"); info.className = "rag-info"; info.setAttribute("role", "status"); body.appendChild(info); }
+            info.textContent = text;
+          }
+        };
+        const query = String(ragUser?.content || opts.trigger || "Describe the uploaded files");
+        const { routeIntent } = await import("./js/rag-router.js");
+        const route = await routeIntent(query, { readAll: Boolean(ragUser?.readAllFiles),
+          model, signal: ctrl.signal, onStatus, notify: toast });
         const refs = [];
         for (const file of files) {
           if (!file.text?.trim()) continue;
@@ -2805,21 +2819,10 @@ Never explain. Output only the JSON.`;
           if (!refs.some(r => r.id === ref.id && r.name === ref.name)) refs.push(ref);
           if (ctrl.signal.aborted) return bail();
         }
-        const query = String(ragUser?.content || opts.trigger || "Describe the uploaded files");
         let evidence, count;
-        if (ragUser?.readAllFiles || rag.needsAll(query)) {
+        if (route === "FULL") {
           synthesisActive = true;
           const synthesis = await import("./js/rag-synthesis.js");
-          const onStatus = text => {
-            if (!ragUser) return;
-            ragUser.ragInfo = text;
-            const body = [...document.querySelectorAll(".msg")].find(n => n.dataset.id === ragUser.id)?.querySelector(".body");
-            if (body) {
-              let info = body.querySelector(".rag-info");
-              if (!info) { info = document.createElement("div"); info.className = "rag-info"; info.setAttribute("role", "status"); body.appendChild(info); }
-              info.textContent = text;
-            }
-          };
           synthesisStatus = onStatus;
           try {
             const texts = await rag.request("texts", { files: refs });

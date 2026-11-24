@@ -290,6 +290,8 @@ async function chat(req, res) {
     // so it is dropped and the same model is retried.
     reasoning: { effort: "low" },
   };
+  // Five-token classification must not spend its budget on hidden reasoning.
+  if (payload.intentRouter === true) body.reasoning = { enabled: false };
   if (payload.top_p) body.top_p = payload.top_p;
   /* the model may search the web by itself - the same tool the Claude app
      gives its model, in the function format OpenRouter speaks.
