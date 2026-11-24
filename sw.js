@@ -8,7 +8,7 @@
    network-first, and are cached at runtime subject to a size cap. OCR model
    files are fetched on first OCR use from the CDN, which is never cached by
    this worker. */
-const CACHE = "openchat-v57";
+const CACHE = "openchat-v58";
 const ASSETS = [
   "./",
   "./index.html",
@@ -31,7 +31,6 @@ const ASSETS = [
   "./js/extract-image.js",
   "./js/extract.js",
   /* the structural codec: self-contained, needed on the first send */
-  "./js/structure.js",
   "./templates/catalog.json",
   "./templates/pdf_catalog.json",
 ];

@@ -347,7 +347,6 @@
     web: true, // the web tool is linked to the background search system by default
     webAuto: false, // auto-accept website permissions (Settings)
     think: false,
-    structural: true,
     model: "",
     memory: "",
     collapsed: false, // the sidebar starts open on desktop
@@ -377,7 +376,6 @@
     st.web = boolean(st.web, defaults.web);
     st.webAuto = boolean(st.webAuto, defaults.webAuto);
     st.think = boolean(st.think, defaults.think);
-    st.structural = boolean(st.structural, defaults.structural);
     st.collapsed = boolean(st.collapsed, defaults.collapsed);
     st.sidebarHiddenV2 = boolean(st.sidebarHiddenV2, defaults.sidebarHiddenV2);
     st.model = typeof st.model === "string" ? st.model : "";
@@ -1973,33 +1971,6 @@
     parts.push(`${m.role === "user" ? "You" : "OpenChat"}`);
     parts.push(t.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
     if (m.steps && m.steps.length) parts.push(`${m.steps.length} steps`);
-    /* Every answer says what happened, including "nothing to compress".
-       Silence was indistinguishable from a broken switch: a turn that had no
-       repetitive payload showed no line at all, so the feature looked dead
-       even when it was working. */
-    if (m.structural) {
-      const pct = Number(m.structural.pct) || 0;
-      if (pct > 0) {
-        const n = Number(m.structural.changed) || 0;
-        const nf = Number(m.structural.files) || 0;
-        /* An attached file is packed on its own, so say so instead of claiming
-           that earlier messages were rewritten when they were not. */
-        let why;
-        if (nf > 0 && m.structural.filePct) {
-          why = `The attached ${nf === 1 ? "file" : "files"} had repeated structure, which was tabulated (${m.structural.filePct}% of the file text saved). Every value is still present — the result was decoded and compared to the original before sending.`;
-          if (n > 0 && m.structural.pct && m.structural.pct !== m.structural.filePct) {
-            why += " Earlier messages with repeated payloads were tabulated as well.";
-          }
-        } else {
-          why = `Repeated fields and values were moved into a table header in ${n} earlier message${n === 1 ? "" : "s"}. Every value is still present — the result was decoded and compared to the original before sending.`;
-        }
-        parts.push(`<span class="st-note" title="${why}">Compressed ${pct}%</span>`);
-      } else if (m.structural.off) {
-        parts.push('<span class="st-note is-off" title="Structural compression is switched off in Settings">Compression off</span>');
-      } else {
-        parts.push('<span class="st-note is-none" title="Nothing in this request was repetitive enough to tabulate, so every message was sent verbatim">No compression needed</span>');
-      }
-    }
     if (m.error) parts.push(`<span style="color:var(--err)">failed</span>`);
     return parts
       .map((p, i) => `<span class="mi">${i ? '<span class="msep" aria-hidden="true">·</span>' : ""}${p}</span>`)
@@ -2685,79 +2656,6 @@ Never explain. Output only the JSON.`;
     );
   }
 
-  /* ---------------------------------------------------------
-     structural compression — a lazy bridge to js/structure.js
-     ---------------------------------------------------------
-     The module owns the codec and its own verification; this wrapper only
-     keeps one import promise and returns the pass-through shape when the
-     module is unavailable, so a missing file can never break a send.
-     Compression is synchronous — pure string work, no engine, no wasm. */
-  let stModulePromise = null;
-  function stModule() {
-    if (!stModulePromise) stModulePromise = import("./js/structure.js").catch(() => null);
-    return stModulePromise;
-  }
-  async function stCompressStructural(messages) {
-    if (S.settings.structural === false) return { messages, changed: 0, pct: 0 };
-    const mod = await stModule();
-    if (!mod || typeof mod.stCompress !== "function") return { messages, changed: 0, pct: 0 };
-    try {
-      return mod.stCompress(messages, { recency: 4 });
-    } catch {
-      /* a codec failure must never cost the user their message */
-      return { messages, changed: 0, pct: 0 };
-    }
-  }
-
-  /**
-   * Turn a message's attached files into the text block that goes on the wire.
-   *
-   * The block is built file by file so that each file can be offered to the
-   * structural codec on its own: a file is bulk data, not prose the user typed,
-   * so it is compressed even when its message is recent. The codec only keeps a
-   * result that round-trips and is at least 6% shorter, and returns null for
-   * anything it cannot describe — so an unreadable file is passed through
-   * exactly as extracted. `stats` accumulates what happened, for the answer's
-   * own note.
-   */
-  async function stPackFiles(files, stats) {
-    let mod = null;
-    try {
-      mod = await stModule();
-    } catch {
-      mod = null;
-    }
-    return (files || [])
-      .filter((f) => f && typeof f.text === "string" && f.text.trim())
-      .map((f) => {
-        const text = f.text;
-        let body = text;
-        if (mod) {
-          try {
-            const got = mod.stCompressText(text);
-            if (got && got.text.length < text.length) {
-              body = got.text;
-              if (stats) {
-                stats.files += 1;
-                stats.packed += 1;
-                stats.before += text.length;
-                stats.after += body.length;
-                stats.how.push(got.how);
-              }
-            } else if (stats) {
-              stats.files += 1;
-              stats.before += text.length;
-              stats.after += text.length;
-            }
-          } catch {
-            /* a codec failure must never cost the user their file */
-          }
-        }
-        return `\n\n[Attached file: ${f.name || "Attachment"}]\n${body}`;
-      })
-      .join("");
-  }
-
   async function stream(chat, opts = {}) {
     const models = S.models;
     const model = opts.model || S.settings.model || (models[0] && models[0].id);
@@ -2826,18 +2724,16 @@ Never explain. Output only the JSON.`;
     const messages = [];
     if (sys) messages.push({ role: "system", content: sys });
     // a regeneration only shows the model the history up to that point
-    /* Attached files are bulk data, not something the user typed, so they go
-       through the codec even when the message holding them is one of the last
-       four that stay verbatim. Gathering the numbers here lets the answer show
-       what actually happened to the attachments. */
-    const fileStats = { files: 0, packed: 0, before: 0, after: 0, how: [] };
     for (const m of opts.history || chat.msgs) {
       if (m.role !== "user" && m.role !== "assistant") continue;
       if (m.error) continue; // never feed a failed reply back to the model
       if (!m.content && !(m.images && m.images.length) && !(m.files && m.files.length) && !(m.attachments && m.attachments.length)) continue;
       let fileTextBlock = "";
       if (m.role === "user" && Array.isArray(m.files) && m.files.length) {
-        fileTextBlock = await stPackFiles(m.files, fileStats);
+        fileTextBlock = m.files
+          .filter((f) => f && typeof f.text === "string" && f.text.trim())
+          .map((f) => `\n\n[Attached file: ${f.name || "Attachment"}]\n${f.text}`)
+          .join("");
       } else if (m.role === "user" && Array.isArray(m.attachments) && m.attachments.length) {
         fileTextBlock = "\n\nAttached files: " + m.attachments.map((file) => `${file.name || "Attachment"} (${Number(file.size) || 0} bytes)`).join(", ");
       }
@@ -2859,58 +2755,13 @@ Never explain. Output only the JSON.`;
     // stored in the chat, the user never typed it
     if (opts.trigger) messages.push({ role: "user", content: opts.trigger });
 
-    /* Offer the history to the structural codec. It only re-encodes a message
-       when the result VERIFIES by round-trip and is at least 6% shorter, so
-       the wire content is value-identical; the system prompt and the last four
-       messages never enter it. A message left alone keeps its exact object. */
-    let outMessages = messages;
-    /* The outcome is recorded on the ANSWER, not on the question: the response
-       is what the user is reading when they want to know how much of the
-       request went out compressed. A value is always set so the row can say
-       "no compression needed" instead of saying nothing. */
-    let structuralOutcome = S.settings.structural === false ? { pct: 0, changed: 0, off: true } : { pct: 0, changed: 0 };
-    let historySaved = 0;
-    let historyChars = 0;
-    try {
-      const packed = await stCompressStructural(messages);
-      if (packed && packed.changed > 0) {
-        outMessages = packed.messages;
-        historySaved = packed.saved;
-        historyChars = packed.chars;
-        structuralOutcome = { pct: packed.pct, changed: packed.changed };
-      }
-    } catch {
-      outMessages = messages;
-    }
-    /* Files were compressed as they were appended, so their saving is not in
-       the figure above. Fold it in, measuring against the whole request, so the
-       note never claims "no compression needed" while an attachment was packed. */
-    if (fileStats.packed > 0 && S.settings.structural !== false) {
-      const fileSaved = fileStats.before - fileStats.after;
-      const filePct = Math.round(100 * (1 - fileStats.after / Math.max(1, fileStats.before)));
-      if (fileSaved > 0) {
-        /* Measure the request that is actually being sent, rather than
-           inferring a total from whichever parts happened to change. `after`
-           is the wire size now; `before` puts back everything that was
-           removed. This stays correct whether the history pass ran or not. */
-        const afterChars = outMessages.reduce(
-          (n, m) => n + (typeof m.content === "string" ? m.content.length : JSON.stringify(m.content || "").length),
-          0
-        );
-        const beforeChars = afterChars + historySaved + fileSaved;
-        structuralOutcome = {
-          pct: Math.max(1, Math.round(100 * (1 - afterChars / Math.max(1, beforeChars)))),
-          changed: historySaved > 0 ? structuralOutcome.changed : 0,
-          files: fileStats.packed,
-          filePct,
-        };
-      }
-    }
+    /* The exact array that goes on the wire. Kept as its own name because the
+       continuation rounds below all start from it. */
+    const outMessages = messages;
 
     const assistant = {
       id: uid(), role: "assistant", content: "", created: Date.now(), model: model || "", steps: [], toolRequestText: requestText,
       /* shown in the meta row of this answer, and saved with the chat */
-      structural: structuralOutcome,
     };
     // a regenerated answer takes the place of the old one
     if (opts.insertAt != null) chat.msgs.splice(opts.insertAt, 0, assistant);
@@ -2918,12 +2769,6 @@ Never explain. Output only the JSON.`;
     statusMsgId = assistant.id;
     const node = appendMsg(assistant, opts.before);
     node.classList.add("is-stream");
-    /* Real time: the compression figure is already known (it is computed
-       before the request goes out), so show it the moment the answer appears
-       instead of waiting for the turn to finish. */
-    try {
-      paintMeta(assistant);
-    } catch {}
 
     let acc = "";
     let reason = "";
@@ -4845,10 +4690,6 @@ Never explain. Output only the JSON.`;
          <div class="lbl"><b>Extended thinking</b><small>Reason before answering</small></div>
          <div class="switch" role="switch" id="swThink" aria-checked="${st.think}"></div>
        </div>
-       <div class="rowset">
-         <div class="lbl"><b>Structural compression</b><small>Send repeated fields as a table. Every value is kept and verified</small></div>
-         <div class="switch" role="switch" id="swStructural" aria-checked="${st.structural !== false}"></div>
-       </div>
         <div class="rowset">
           <div class="lbl"><b>Model</b><small>${S.settings.model ? esc(S.settings.model) : "Automatic (first free model)"}</small></div>
           <button class="btn ghost" id="btnSheetModel">Change</button>
@@ -4928,7 +4769,6 @@ Never explain. Output only the JSON.`;
         bindSwitch("#swWeb", "web");
         bindSwitch("#swWebAuto", "webAuto");
         bindSwitch("#swThink", "think");
-        bindSwitch("#swStructural", "structural");
         on($("#btnSheetModel"), "click", () => sheetModels());
         on($("#btnAbout"), "click", () => sheetAbout());
         on($("#btnExport"), "click", exportAll);
