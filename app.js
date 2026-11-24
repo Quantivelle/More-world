@@ -2393,9 +2393,9 @@ When the user asks about the upload/file size limit, answer with these numbers: 
       m.id.split("/")[0] !== primary.split("/")[0]);
     return [primary, backup?.id].filter(Boolean);
   }
-  async function ragSummarize(text, query, model, signal) {
+  async function ragSummarize(text, query, model, signal, phase = 'map') {
     const { extractFacts } = await import("./js/rag-api.js");
-    return extractFacts(text, query, { models: fallbackModelsFor(model), signal });
+    return extractFacts(text, query, { models: fallbackModelsFor(model), signal, phase });
   }
 
   async function send(text, opts = {}) {
@@ -2785,7 +2785,7 @@ Never explain. Output only the JSON.`;
         const refs = [];
         for (const file of files) {
           if (!file.text?.trim()) continue;
-          const ref = await rag.request("index", file);
+          const ref = await rag.request("index", file, { signal: ctrl.signal });
           if (!refs.some(r => r.id === ref.id && r.name === ref.name)) refs.push(ref);
           if (ctrl.signal.aborted) return bail();
         }
@@ -2797,16 +2797,17 @@ Never explain. Output only the JSON.`;
           try {
             const exhaustive = wantsEveryWord(query);
             onStatus(exhaustive ? "Reading every source chunk..." : "Selecting up to 10 relevant chunks per file...");
-            const selection = await rag.request("synthesis-texts", { files: refs, query, exhaustive });
+            const selection = await rag.request("synthesis-texts", { files: refs, query, exhaustive }, { signal: ctrl.signal });
             const texts = selection.texts;
             const coverage = exhaustive ? "All source chunks included." :
-              `Filtered evidence: ${selection.selected} of ${selection.total} source chunks selected (up to 10 per file). This is not a complete reading of the files. Files without matches: ${selection.emptyFiles.join(", ") || "none"}.`;
+              `Filtered evidence: ${selection.selected} of ${selection.total} source chunks selected (up to 10 per file). This is not a complete reading of the files. Files without text: ${selection.emptyFiles.join(", ") || "none"}. Files using representative samples instead of query matches: ${(selection.sampledFiles || []).join(", ") || "none"}.`;
             onStatus(coverage);
             const ctx = S.models.find(m => m.id === model)?.ctx || 8192;
             const result = await synthesis.synthesize(texts, { context: ctx,
               extract: batch => ragSummarize(batch, query, model, ctrl.signal),
+              reduce: batch => ragSummarize(batch, query, model, ctrl.signal, "reduce"),
               signal: ctrl.signal, onStatus,
-              jobKey: JSON.stringify(["sequential-chunks-v2", exhaustive, model, ctx, query, refs]) });
+              jobKey: JSON.stringify(["sequential-chunks-v3", exhaustive, model, ctx, query, refs]) });
             evidence = coverage + "\nMaster Context Document\n" + result.master;
             count = `${result.batches} evidence batches; ${exhaustive ? "all" : selection.selected + "/" + selection.total} source chunks`;
           } catch (error) {
@@ -2814,7 +2815,7 @@ Never explain. Output only the JSON.`;
             throw error;
           }
         } else {
-          const chunks = await rag.request("retrieve", { query, files: refs });
+          const chunks = await rag.request("retrieve", { query, files: refs }, { signal: ctrl.signal });
           evidence = chunks.map(c => `[${c.fileName}]: ${c.text}`).join("\n\n");
           count = `${chunks.length} chunks`;
         }
@@ -2832,7 +2833,13 @@ Never explain. Output only the JSON.`;
         }
       }
     } catch (error) {
-      if (!ctrl.signal.aborted) toast(error.message || "Local retrieval failed");
+      if (!ctrl.signal.aborted) {
+        const failed = { id: uid(), role: "assistant", content: "Could not prepare the uploaded files: " + (error.message || "Local retrieval failed"), error: true, created: Date.now(), model };
+        if (opts.insertAt != null) chat.msgs.splice(opts.insertAt, 0, failed);
+        else chat.msgs.push(failed);
+        appendMsg(failed, opts.before);
+        save();
+      }
       return bail();
     }
     if (ctrl.signal.aborted) return bail();
@@ -2959,7 +2966,7 @@ Never explain. Output only the JSON.`;
 
     setBusy(true, chat.id);
     let failed = false;
-    let maxOut = 131072; // document turns are not capped by a page count; the provider may still publish a lower token limit
+    let maxOut = Math.min(8192, Math.max(256, Math.floor((S.models.find(m => m.id === model)?.ctx || 32768) / 4))); // Continuations handle longer documents.
     let firstToken = false;
     let contentStarted = false;
     let suppressToolContent = false;
@@ -3071,7 +3078,7 @@ Never explain. Output only the JSON.`;
         });
         if (!res.ok) {
           const j = await res.json().catch(() => ({}));
-          const why = j.message || j.detail || j.error || `HTTP ${res.status}`;
+          const why = j.detail || j.message || j.error || `HTTP ${res.status}`;
           /* Some models publish lower output limits than OpenRouter's request
              default. Retry downward instead of treating the provider limit as a
              document page limit; document length is never chosen or hard-capped by the app. */
@@ -3093,6 +3100,10 @@ Never explain. Output only the JSON.`;
           if (maxOut > 8192 && res.status === 400 && /max[_ ]?tokens|too large|maximum|exceed/i.test(String(why))) {
             maxOut = 8192;
             toast("This model has an 8,192-token output limit — continuing with that provider limit");
+            continue;
+          }
+          if (maxOut > 1024 && res.status === 400 && /max[_ ]?tokens|too large|maximum|exceed/i.test(String(why))) {
+            maxOut = Math.max(1024, Math.floor(maxOut / 2));
             continue;
           }
           throw new Error(

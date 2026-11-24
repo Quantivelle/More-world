@@ -20,7 +20,7 @@ function listen(server) { return new Promise(resolve => server.listen(0, '127.0.
 test('proxy sends native models array: mocked primary 429 falls back to secondary; whole-chain failure forwards headers', { timeout: 20000 }, async t => {
   const requests = [], attempts = []; let failAll = false;
   const upstream = http.createServer(async (req, res) => {
-    if (req.url === '/models') return res.end(JSON.stringify({ data: catalog.map(m => ({ id: m.id, context_length: m.ctx })) }));
+    if (req.url === '/models') return res.end(JSON.stringify({ data: catalog.map(m => ({ id: m.id, context_length: m.ctx, top_provider: { max_completion_tokens: 1024 } })) }));
     let text = ''; for await (const chunk of req) text += chunk;
     const body = JSON.parse(text); requests.push(body);
     // Emulate OpenRouter's native fallback operation, not a client-side retry.
@@ -46,7 +46,7 @@ test('proxy sends native models array: mocked primary 429 falls back to secondar
     child.stdout.on('data', bytes => { if (/localhost|127\.0\.0\.1/.test(String(bytes))) { clearTimeout(timer); resolve(); } });
   });
   const call = synthesis => fetch(`http://127.0.0.1:${port}/api/chat`, { method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ models: ['llama/primary:free', 'mistral/backup:free'], synthesis, web: false, max_tokens: 100,
+    body: JSON.stringify({ models: ['llama/primary:free', 'mistral/backup:free'], synthesis, web: false, max_tokens: 10000,
       messages: [{ role: 'user', content: 'Explain the provided evidence.' }] }) });
   for (const synthesis of [true, false]) {
     const response = await call(synthesis);
@@ -54,6 +54,7 @@ test('proxy sends native models array: mocked primary 429 falls back to secondar
     assert.match(await response.text(), /Fallback answer/);
     assert.deepEqual(requests.at(-1).models, ['llama/primary:free', 'mistral/backup:free', 'paid/emergency']);
     assert.equal('model' in requests.at(-1), false);
+    assert.equal(requests.at(-1).max_tokens, 1024);
     assert.deepEqual(attempts.slice(-2).map(a => a.status), [429, 200]);
   }
   assert.equal(requests.length, 2); // one upstream request per browser call, not per candidate

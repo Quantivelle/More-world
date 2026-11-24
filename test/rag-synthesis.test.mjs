@@ -87,3 +87,14 @@ test('three-batch queue locks on batch 2 until the rate-limit wait completes', a
   assert.equal(result.master, 'facts-a\nfacts-b\nfacts-c');
   assert.ok(statuses.includes('API limit reached. Waiting 30 seconds to resume...'));
 });
+
+test('large master uses a separate consolidation phase, not fact extraction again', async () => {
+  const stages = [];
+  const result = await synthesize(['a', 'b'], { context: 3000,
+    extract: async text => { stages.push('map'); return 'fact '.repeat(40); },
+    reduce: async text => { stages.push('reduce'); return 'consolidated facts'; },
+  });
+  assert.deepEqual(stages.slice(0, 2), ['map', 'map']);
+  assert.ok(stages.includes('reduce'));
+  assert.ok(result.master.includes('consolidated facts'));
+});

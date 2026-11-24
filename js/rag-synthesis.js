@@ -59,7 +59,7 @@ export async function resilient(task, { signal, onStatus = () => {}, wait = slee
   }
 }
 const checkpoints = new Map();
-export async function synthesize(texts, { context, extract, signal, onStatus = () => {}, wait, now, jobKey }) {
+export async function synthesize(texts, { context, extract, reduce = extract, signal, onStatus = () => {}, wait, now, jobKey }) {
   const budget = batchBudget(context);
   // One selected source chunk per map call. Split only an oversized chunk for safety;
   // never coalesce separate source chunks into a single extraction request.
@@ -90,7 +90,11 @@ export async function synthesize(texts, { context, extract, signal, onStatus = (
   while (tokens(master) > budget) {
     onStatus('Consolidating all extracted evidence…');
     const reduced = [];
-    for (const batch of packTexts([master], budget)) reduced.push(await run(batch));
+    for (const batch of packTexts([master], budget)) {
+      const facts = await resilient(() => reduce(batch), { signal, onStatus, wait, now });
+      if (typeof facts !== 'string' || !facts.trim()) throw new Error('Consolidation returned no evidence.');
+      reduced.push(facts);
+    }
     const next = reduced.join('\n');
     if (tokens(next) >= tokens(master)) throw new Error('Evidence exceeds model context and could not be consolidated. No final report generated. Use a larger-context model.');
     master = next;

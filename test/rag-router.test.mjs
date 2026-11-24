@@ -7,7 +7,9 @@ test('local routing: over 20 words plus a document term; no API calls', async ()
   globalThis.fetch = () => assert.fail('Routing must never call an API');
   try {
     assert.equal(await routeIntent(long), 'FULL');
-    for (const text of ['What is the date on page 4?', 'Tell me everything about these files', 'summarize all files']) {
+    assert.equal(await routeIntent('Tell me everything about these files'), 'FULL');
+    assert.equal(await routeIntent('summarize all files'), 'FULL');
+    for (const text of ['What is the date on page 4?']) {
       assert.equal(await routeIntent(text), 'SPECIFIC');
     }
     assert.equal(await routeIntent('unrelated '.repeat(21)), 'SPECIFIC');

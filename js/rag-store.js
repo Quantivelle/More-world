@@ -32,6 +32,6 @@ export async function rowsFor(fileId) {
   const d = await db();
   return new Promise((resolve, reject) => {
     const r = d.transaction('chunks').objectStore('chunks').index('fileId').getAll(fileId);
-    r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error);
+    r.onsuccess = () => resolve(r.result.sort((a, b) => Number(a.id.split(':').at(-1)) - Number(b.id.split(':').at(-1)))); r.onerror = () => reject(r.error);
   });
 }

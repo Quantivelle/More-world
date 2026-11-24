@@ -187,9 +187,9 @@ check("skill removes app-defined page limits and requires professional structure
   /no app-defined page-count limit/i.test(skillSource) &&
   /professional information architecture/i.test(skillSource) &&
   /25\+ pages/.test(skillSource));
-check("request output has a high document generation budget",
+check("request output uses a context-aware initial budget with continuations",
   /max_tokens.*131072/.test(serverSource) &&
-  /let maxOut = 131072/.test(src));
+  /let maxOut = Math.min\(8192/.test(src));
 check("truncated document answers continue for many provider rounds",
   /for\s*\(\s*\;\s*\;\s*\)/.test(src) &&
   /finishReason !== "length"/.test(src) &&

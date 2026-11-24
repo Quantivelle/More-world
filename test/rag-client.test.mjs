@@ -14,7 +14,8 @@ test('model progress does not settle requests; offline flag reaches worker; fail
     postMessage(data) { this.sent.push(data); }
     terminate() { this.terminated = true; }
   };
-  const { request } = await import('../js/rag-client.js');
+  const client = await import('../js/rag-client.js');
+  const { request } = client;
   const statuses = [];
   window.addEventListener('rag-model-status', event => statuses.push(event.detail));
   const pending = request('index', { name: 'Cooking', text: 'Bake at 180 C.' });
@@ -27,6 +28,8 @@ test('model progress does not settle requests; offline flag reaches worker; fail
   assert.equal(statuses[0].message.includes('25MB'), true);
   worker.onmessage({ data: { id, result: { id: 'cached-file' } } });
   assert.deepEqual(await pending, { id: 'cached-file' });
+  worker.onmessage({ data: { type: 'mode-change', mode: 'keyword', message: 'Using Keyword Search' } });
+  assert.equal(client.modeLabel, 'Keyword Search');
   const failing = request('retrieve', {});
   worker.onmessage({ data: { id: worker.sent.at(-1).id, error: 'Download failed' } });
   await assert.rejects(failing, /Download failed/);
@@ -38,4 +41,14 @@ test('model progress does not settle requests; offline flag reaches worker; fail
   await assert.rejects(crashed, /worker failed/);
   assert.equal(worker.terminated, true);
   assert.equal(statuses.at(-1).state, 'error');
+});
+
+test('Stop terminates queued worker tasks and later requests restart cleanly', async () => {
+  const { request } = await import('../js/rag-client.js');
+  const controller = new AbortController();
+  const pending = request('index', { text: 'large file' }, { signal: controller.signal });
+  controller.abort();
+  await assert.rejects(pending, { name: 'AbortError' });
+  const preStopped = new AbortController(); preStopped.abort();
+  await assert.rejects(request('retrieve', {}, { signal: preStopped.signal }), { name: 'AbortError' });
 });

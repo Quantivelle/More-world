@@ -30,8 +30,9 @@ existing chat transport; map-reduce summaries are LLM calls, not local inference
 
 The retrieval label includes **(Keyword Search)** or **(Semantic Search)**. Changing
 devices/modes reuses separate cache namespaces so vectorless chunks cannot be mistaken
-for semantic embeddings. A failed semantic download still fails explicitly; it does not
-silently change modes or inject full file text.
+for semantic embeddings. If semantic initialization/inference fails, the worker explicitly announces a switch to
+Keyword Search and retries the local retrieval operation. It never injects full file text
+into the prompt as a fallback. The visible mode label follows the effective worker mode.
 
 ## Semantic model setup (eligible devices only)
 
@@ -75,8 +76,8 @@ To re-enable downloads, remove that key and reload. This setting disables remote
 fetching only; LLM chat still needs the existing OpenRouter connection. For a clean offline
 asset test, clear the `transformers-cache` entry in DevTools → Application → Cache Storage,
 install the local files, enable this setting, and reload. Missing local/cache assets in
-offline mode, failed downloads, or IndexedDB failures stop the send explicitly, never
-falling back to raw-file context injection. Download errors are shown in the status area;
+offline mode, failed downloads switch explicitly to keyword retrieval; IndexedDB failures still stop
+the send with a visible retryable error, never falling back to raw-file context injection. Download errors are shown in the status area;
 the next request can retry.
 
 ## Behavior
@@ -108,7 +109,7 @@ Observed on this sandbox: 50 files of 10,000 characters produced 1,150 chunks in
 responsiveness, real three-topic retrieval, and end-to-end hallucination behavior
 remain unmeasured because model assets are unavailable. Do not interpret the chunking
 number as embedding performance. Run these checks on target low-end devices before
-release. The existing project suite requires optional jsdom.
+release. jsdom is now a declared dev dependency so project and send-path integration tests run after npm ci.
 
 This patch scopes retrieval to ordinary chat attachments. Existing project-level
 reference-file injection and long-chat history budgeting are not migrated. It does
@@ -143,7 +144,7 @@ If you already have that branch checked out, use `git pull --ff-only` instead of
    beneath your message. X is between zero and five; exactly one is not guaranteed.
 5. Ask about an unrelated fact absent from every file. Check that the model acknowledges
    missing evidence. Prompting does not guarantee this for every LLM.
-6. Ask “Read every single word and summarize the files” to exercise exhaustive map-reduce (this makes extra model calls). Short prompts alone now use standard RAG.
+6. Ask “Read every single word and summarize the files” to exercise exhaustive map-reduce (this makes extra model calls). Short all-file summary prompts also trigger synthesis without an extra classifier call.
 7. Reload and ask another question; unchanged files should reuse IndexedDB embeddings.
    For offline weights, also run the manual-install test above.
 8. If something fails, capture the exact visible error and browser Network/Console errors.
@@ -161,15 +162,16 @@ fetching explicitly forbidden. Real semantic-model smoke tests remain pending.
 
 ## Resilient all-file synthesis
 
-Prompts longer than 20 whitespace-separated words that mention file(s), document(s),
-all, everything, summary, report, or compare select synthesis instead of top-five retrieval.
+Obvious synthesis prompts, including short requests such as “summarize all files”,
+“compare all documents”, and “Tell me everything about these files”, select synthesis.
+The >20-word document-term rule remains a fallback for longer prompts.
 An explicit “read every single word” request selects exhaustive synthesis even for a short prompt.
 The former composer checkbox and its stored-message override are no longer used. Ordinary targeted questions still use scoped RAG.
 
 By default, the worker selects at most ten relevant chunks **per file**, using the active
-BM25 or semantic search mode and the prompt as query. Files with no relevant matches
-are listed in coverage metadata; if no file matches, the request stops with guidance to
-ask to “read every single word”. Ranked matches are restored to source order before extraction.
+BM25 or semantic search mode and the prompt as query. For a broad synthesis request with no query matches in a file, include up to ten
+evenly spaced representative chunks from that file rather than stopping the entire job.
+Sampled files and files without text are disclosed in coverage metadata. Ranked matches are restored to source order before extraction.
 The status and model evidence disclose that this is a filtered view, not a complete reading.
 An explicit every-word request bypasses filtering and includes every
 source chunk. Filtering can omit important facts; use exhaustive mode when coverage matters.
@@ -227,12 +229,14 @@ and consolidation calls may incur costs. No live paid model calls were made here
 There are **zero routing API calls**. The heuristic is intentionally simple:
 
 1. “Read every single word” → exhaustive synthesis.
-2. More than 20 words plus any file/document/all/everything/summary/report/compare term
-   → filtered synthesis (up to ten relevant chunks per file).
-3. Otherwise → standard top-five RAG.
+2. An obvious summary/comparison/report/read request across files/documents/chapters,
+   or a request to explain everything → filtered synthesis.
+3. More than 20 words plus a file/document/all/everything/summary/report/compare term
+   also selects filtered synthesis.
+4. Otherwise → standard top-five RAG.
 
-Exactly 20 words does not trigger synthesis. Short prompts such as “summarize all files”
-and “Tell me everything about these files” use standard RAG.
+The length-only fallback requires more than 20 words, but explicit synthesis intent
+works even on short prompts.
 There is no hidden semantic intent classifier or fallback-classification toast. Routing
 uses current history's extracted attachments; background upload indexing is unchanged.
 
@@ -329,3 +333,40 @@ limits**, prevent all browser crashes, or guarantee complete factual reports. Mo
 requests can hit request-count limits sooner. Native fallback also cannot bypass shared
 account quotas. Keep the retry UI and local smoke tests; this is not a guarantee of a
 fixed 10–20-second runtime increase.
+
+
+## Reliability repair and regression coverage
+
+The recent pipeline audit fixed these concrete defects:
+
+* Short all-file prompts previously went to snippet search; explicit synthesis intents
+  now work without the removed checkbox or an AI classification request.
+* Broad BM25 summaries could find zero shared words and fail entirely. They now use
+  a disclosed representative sample (at most ten chunks per file); targeted question
+  retrieval still abstains when there is no evidence, and exhaustive mode still includes
+  all chunks. Sampling is not represented as full coverage.
+* IndexedDB string IDs sorted chunk 10 before chunk 2. Reads now restore numeric
+  source order for exhaustive extraction, not only for filtered matches.
+* Stop previously left a queued indexing/search operation running. Send-path requests
+  now pass the abort signal to the worker client; Stop terminates that worker and rejects
+  its pending calls. A later request starts a fresh worker and can reuse saved chunks.
+* Semantic model failures now announce a keyword fallback and update the visible mode.
+  Model weights/inference are still unverified in this restricted environment.
+* Oversized master documents used the same extract-only prompt in reduce calls and
+  could never shrink. Reduction now uses a distinct consolidation prompt and still
+  refuses an empty or unshrinkable result.
+* Final output started at 131,072 tokens regardless of model context. It now starts
+  within a smaller context-aware allowance, honors catalog output limits on the server,
+  and can retry provider limits below 8,192. Detailed provider errors are no longer
+  hidden by a generic message. Long answers still use existing continuation rounds.
+* File-preparation failures now create a visible assistant error instead of only a
+  fleeting toast, so the user can see the failure and retry.
+
+`npm run test:all` includes a JSDOM composer/send integration test using the real keyword
+worker message handler, fake IndexedDB, routing, synthesis, extraction-stream parser and
+message builder. It attaches Cooking/Space text, verifies targeted evidence excludes the
+other file, then submits “summarize all files” and checks both files' extracted facts reach
+the final request and a reply renders. Network responses are mocked; dynamic browser
+imports are bridged to the real Node modules because JSDOM lacks module workers. This
+is broader send-path coverage, not a claim of live browser/model validation. Separate
+regressions cover cancellation, numeric chunk order, consolidation and server output caps.
