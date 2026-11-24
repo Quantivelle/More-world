@@ -276,7 +276,7 @@ async function chat(req, res) {
   } catch {
     /* keep the requested model only */
   }
-  chain = [...new Set(chain)].slice(0, 8);
+  chain = [...new Set(chain)].slice(0, payload.synthesis ? 1 : 8);
 
   const body = {
     model: chain[0],
@@ -485,7 +485,8 @@ async function chat(req, res) {
       try {
         detail = (await upstream.text()).slice(0, 400);
       } catch {}
-      return { error: { status: upstream.status, detail } };
+      return { error: { status: upstream.status, detail,
+        retryAfter: upstream.headers.get("retry-after"), rateReset: upstream.headers.get("x-ratelimit-reset") } };
     }
 
     if (writeHead) {
@@ -861,7 +862,7 @@ async function chat(req, res) {
           delete body.reasoning;
           continue;
         }
-        lastErr = { status: e.status, detail: e.detail };
+        lastErr = e;
         // 403 = model gated to agentic harnesses, 429 = rate limited -> try the next one
         if ([400, 402, 403, 404, 408, 425, 429, 500, 502, 503].includes(e.status)) break;
         if (!res.headersSent) return json(res, e.status, { error: "upstream", status: e.status, detail: e.detail });
@@ -1116,6 +1117,8 @@ async function chat(req, res) {
     } catch {}
     return;
   }
+  if (lastErr?.retryAfter) res.setHeader("Retry-After", lastErr.retryAfter);
+  if (lastErr?.rateReset) res.setHeader("X-RateLimit-Reset", lastErr.rateReset);
   return json(res, lastErr?.status && lastErr.status !== 0 ? lastErr.status : 502, {
     error: "upstream_failed",
     message:

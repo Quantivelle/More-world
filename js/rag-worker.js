@@ -76,6 +76,13 @@ async function handle({ type, payload }) {
     }
     return best.map(({ vector, ...row }) => row);
   }
+  if (type === 'texts') {
+    const texts = [];
+    for (const file of payload.files) {
+      for (const row of await rowsFor(file.id)) texts.push(`[${file.name}] ${row.text}`);
+    }
+    return texts;
+  }
   if (type === 'batches') {
     const batches = []; let batch = '';
     for (const file of payload.files) {
