@@ -53,6 +53,17 @@ test('keyword worker indexes, persists, scopes and retrieves without any model f
   assert.deepEqual((await request('retrieve', { query: 'saffron', files: [space, cooking] })).map(c => c.fileName), ['Cooking']);
   assert.deepEqual(await request('retrieve', { query: 'saffron', files: [space] }), []);
   assert.equal((await request('batches', { files: [space, cooking] })).join('').includes('180 C'), true);
+  const many = await request('index', { name: 'Many', text: ('saffron recipe ' + 'x'.repeat(470) + '.').repeat(30) });
+  const second = await request('index', { name: 'Second', text: ('saffron cake ' + 'y'.repeat(470) + '.').repeat(25) });
+  const selection = await request('synthesis-texts', { files: [many, second, space], query: 'saffron', exhaustive: false });
+  assert.equal(selection.selected, 20);
+  assert.equal(selection.texts.filter(t => t.startsWith('[Many]')).length, 10);
+  assert.equal(selection.texts.filter(t => t.startsWith('[Second]')).length, 10);
+  assert.deepEqual(selection.emptyFiles, ['Space']);
+  assert.ok(selection.total > selection.selected);
+  const all = await request('synthesis-texts', { files: [many, second, space], query: 'saffron', exhaustive: true });
+  assert.equal(all.selected, all.total);
+  assert.ok(all.texts.some(t => t.startsWith('[Space]')));
   assert.equal(calls, 0);
 });
 test('synthetic 50-file BM25 indexing/search benchmark (not a low-end browser measurement)', () => {

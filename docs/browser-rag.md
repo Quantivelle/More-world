@@ -88,8 +88,9 @@ the next request can retry.
 * Retrieval scans one scoped file at a time inside the worker, retaining five matches.
 * Current history only (including regeneration cutoffs) determines allowed file IDs.
 * Semantic cosine cutoff 0.30 is a heuristic, not a guarantee of relevance. BM25 returns only chunks with non-stop-word query term matches.
-* All-file summary/comparison requests use bounded 10,000-character evidence batches,
-  sequential map summaries, recursive reduction, then the normal final answer. This
+* Synthesis uses model-context-budgeted evidence batches, sequential fact extraction,
+  recursive reduction, then the normal final answer. By default it selects up to ten
+  relevant chunks per file; manual exhaustive mode bypasses filtering. This
   can make many paid model calls. Stop aborts summary requests; queued worker indexing
   may finish and remain cached.
 * File evidence is explicitly untrusted. The prompt asks the model to acknowledge
@@ -142,7 +143,7 @@ If you already have that branch checked out, use `git pull --ff-only` instead of
    beneath your message. X is between zero and five; exactly one is not guaranteed.
 5. Ask about an unrelated fact absent from every file. Check that the model acknowledges
    missing evidence. Prompting does not guarantee this for every LLM.
-6. Ask “Summarize all files” to exercise map-reduce (this makes extra model calls).
+6. Enable **Read all files** and ask “Summarize all files” to exercise exhaustive map-reduce (this makes extra model calls). Short prompts alone now use standard RAG.
 7. Reload and ask another question; unchanged files should reuse IndexedDB embeddings.
    For offline weights, also run the manual-install test above.
 8. If something fails, capture the exact visible error and browser Network/Console errors.
@@ -160,12 +161,21 @@ fetching explicitly forbidden. Real semantic-model smoke tests remain pending.
 
 ## Resilient all-file synthesis
 
-Comprehensive prompts (for example “summarize all 6 chapters”, “report from everything”,
-“combine all chapters”, “read all files”) or the **Read all files (slow)** composer checkbox
-select synthesis instead of top-five retrieval. The checkbox is recorded on the user turn,
+Prompts longer than 20 whitespace-separated words that mention file(s), document(s),
+all, everything, summary, report, or compare select synthesis instead of top-five retrieval.
+The **Read all files (slow)** composer checkbox or an explicit “read every single word”
+request selects exhaustive synthesis even for a short prompt. The checkbox is recorded on the user turn,
 so regeneration keeps the choice. Ordinary targeted questions still use scoped RAG.
 
-All source chunks, including their file labels, are packed using the selected model's
+By default, the worker selects at most ten relevant chunks **per file**, using the active
+BM25 or semantic search mode and the prompt as query. Files with no relevant matches
+are listed in coverage metadata; if no file matches, the request stops with guidance to
+enable Read all files. Ranked matches are restored to source order before extraction.
+The status and model evidence disclose that this is a filtered view, not a complete reading.
+The manual toggle or explicit every-word request bypasses filtering and includes every
+source chunk. Filtering can omit important facts; use exhaustive mode when coverage matters.
+
+Selected chunks, including their file labels, are packed using the selected model's
 `ctx` metadata. Unknown context defaults to 8,192 tokens. The input budget reserves
 22% plus 2,048 tokens for extraction output and prompt overhead. Counting uses UTF-8
 bytes as a conservative token upper bound, not a model-specific tokenizer. This packs
@@ -182,15 +192,21 @@ The master document is provided to the existing final answer path with the origi
 
 The queue retries the current item (never advancing past failure). HTTP 429 honors
 Retry-After seconds/HTTP dates, then X-RateLimit-Reset epoch seconds/milliseconds.
-Without valid headers, delays are 2, 4, 8, 16, 32 seconds (five retries).
+Without valid headers, a 429 waits **60 seconds**. Other transient failures use
+2, 4, 8, 16 seconds. **Five consecutive failed attempts total** (initial attempt plus
+four retries) stops the current request with “API limit reached. Please try again in a
+few minutes.” for 429 errors. Successful batches reset that count.
 Network/5xx/interrupted-stream failures are also retried. Permanent 4xx errors or retry
 exhaustion stop the job explicitly: no partial master is passed to final generation.
-Countdown status appears under the user message. Stop aborts requests and waits.
+The map loop awaits each request in strict sequence; the retry loop cannot advance to
+the next batch during a wait. “Rate limit hit. Waiting 60 seconds...” counts down under
+the user message. Permanent HTTP 400 responses during final generation are left to the
+existing token-limit adjustment handler rather than consumed by the retry wrapper. Stop aborts requests and waits.
 The existing chat transport forwards upstream rate-limit headers; extraction uses only
 the selected model, avoiding fallback models with different context limits.
 
 Up to three jobs' completed map outputs are checkpointed in session memory, keyed by
-model/context/query/file hashes. Retrying the same request resumes those completed map
+mode/model/context/query/file hashes. Retrying the same request resumes those completed map
 batches. Reloading or evicting an old checkpoint requires re-extraction; no durable
 background queue or automatic resume after closing the tab is claimed. Recursive reduce
 steps can repeat after failure. As with any LLM extraction, processing every batch does
@@ -203,32 +219,32 @@ Unicode packing, completed-map reuse, and comprehensive-intent routing. Manually
 the checkbox and countdown using a rate-limited endpoint before release. Extra extraction
 and consolidation calls may incur costs. No live paid model calls were made here.
 
-## Hybrid AI intent routing
+## Local-only intent routing (AI classifier removed)
 
-For turns with extracted chat-attachment text in the current history:
+There are **zero routing API calls**. The heuristic is intentionally simple:
 
-1. **Read all files** bypasses classification and selects full synthesis.
-2. The existing comprehensive-intent heuristic (plus “deep report”) fast-passes to synthesis.
-3. Otherwise one browser request to `/api/chat` classifies the user's prompt as exactly
-   `FULL` or `SPECIFIC`, using the active model, temperature 0, and max_tokens 5.
-   Only the prompt is sent to the classifier, not attachment contents. Web tools are off,
-   and the request stays on the chosen model. The server asks to disable hidden reasoning
-   for this short call; its existing unsupported-reasoning compatibility retry may apply.
+1. **Read all files** or “Read every single word” → exhaustive synthesis.
+2. More than 20 words plus any file/document/all/everything/summary/report/compare term
+   → filtered synthesis (up to ten relevant chunks per file).
+3. Otherwise → standard top-five RAG.
 
-“Determining best approach...” appears under the user message while routing. Full routes
-show “Deep analysis required. Initiating full context read...” before indexing/synthesis.
-Specific routes use normal scoped retrieval. Existing background upload indexing is unchanged.
-Classification runs only for eligible attachment turns, not every plain chat message.
+Exactly 20 words does not trigger synthesis. Short prompts such as “summarize all files”
+and “Tell me everything about these files” use standard RAG unless the checkbox is on.
+There is no hidden semantic intent classifier or fallback-classification toast. Routing
+uses current history's extracted attachments; background upload indexing is unchanged.
 
-Malformed/empty/truncated output, HTTP errors, network failures, or a 12-second timeout
-fall back to specific retrieval with this toast:
-“Could not verify intent. Using fast search. Toggle 'Read all files' for full synthesis.”
-User cancellation aborts routing instead of starting fallback retrieval. Classification
-is not retried by the browser and can add a small API cost/latency to targeted queries.
-Regenerating a reply re-evaluates routing unless the manual override is set.
+The tests verify local routing with network access forbidden, the word-count boundary,
+manual/exhaustive overrides, per-file BM25 filtering and coverage counts, all-chunk bypass,
+and cancellation. The three-batch queue test blocks the fake wait after batch 2 returns
+429 and proves batch 3 cannot start until that wait is released and batch 2 succeeds.
+This is a deterministic simulated wait, not a live 60-second API-limit test. Real semantic
+ranking, LLM extraction completeness and live provider limits still require local testing.
 
-Tests mock streamed classification responses for “Tell me everything about these files”
-(FULL) and “What is the date on page 4?” (SPECIFIC), plus bypasses, errors, timeout, and
-user cancellation. These verify routing mechanics, not live model classification accuracy.
-Manual smoke test: attach files, try both prompts with the checkbox off, watch the status,
-then verify the checkbox bypass. No live paid model calls were made for these tests.
+### Local verification for this change
+
+Run `npm ci`, then `npm start` from this working copy (these changes are not pushed).
+Upload several files, try a short question, then a >20-word request mentioning documents.
+Check filtered coverage counts. Enable **Read all files** to verify all-chunk coverage.
+Use a controlled rate-limited test endpoint to verify the countdown and Stop behavior;
+no live paid API calls were made during automated testing. Each synthesis job is sequential;
+this does not impose a global account-wide lock on unrelated chats or other clients.
