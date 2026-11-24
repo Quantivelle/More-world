@@ -15,7 +15,7 @@
     "test:extract": "node test-extract.cjs",
     "test:projects": "node test-projects.cjs",
     "test:all": "npm run check && npm run test:projects && npm run test:rag",
-    "test:rag": "node --test test/rag.test.mjs test/rag-client.test.mjs test/rag-hybrid.test.mjs"
+    "test:rag": "node --test test/rag.test.mjs test/rag-client.test.mjs test/rag-hybrid.test.mjs test/rag-synthesis.test.mjs"
   },
   "engines": {
     "node": ">=18"

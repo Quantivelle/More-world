@@ -157,3 +157,48 @@ BM25 postings and **1.76 ms** to search in Node. These are not measurements from
 2GB phone, do not include extraction/IndexedDB/LLM calls, and do not establish real
 browser memory or latency guarantees. Keyword worker integration passes with network
 fetching explicitly forbidden. Real semantic-model smoke tests remain pending.
+
+## Resilient all-file synthesis
+
+Comprehensive prompts (for example “summarize all 6 chapters”, “report from everything”,
+“combine all chapters”, “read all files”) or the **Read all files (slow)** composer checkbox
+select synthesis instead of top-five retrieval. The checkbox is recorded on the user turn,
+so regeneration keeps the choice. Ordinary targeted questions still use scoped RAG.
+
+All source chunks, including their file labels, are packed using the selected model's
+`ctx` metadata. Unknown context defaults to 8,192 tokens. The input budget reserves
+22% plus 2,048 tokens for extraction output and prompt overhead. Counting uses UTF-8
+bytes as a conservative token upper bound, not a model-specific tokenizer. This packs
+as much as possible under that bound, **not the mathematically minimum request count
+for the actual tokenizer**. Exact per-model packing requires additional tokenizer support.
+Source text is split on Unicode code points if necessary; none is sliced off.
+
+Each map call extracts facts rather than intentionally summarizing, with 2,048 output
+tokens. Interrupted, empty, or output-truncated responses are not accepted as completed
+batches. Completed outputs are consolidated into a Master Context Document, recursively
+when necessary. If consolidation does not shrink oversized evidence, final generation
+is blocked with an explicit larger-context-model error rather than truncating evidence.
+The master document is provided to the existing final answer path with the original prompt.
+
+The queue retries the current item (never advancing past failure). HTTP 429 honors
+Retry-After seconds/HTTP dates, then X-RateLimit-Reset epoch seconds/milliseconds.
+Without valid headers, delays are 2, 4, 8, 16, 32 seconds (five retries).
+Network/5xx/interrupted-stream failures are also retried. Permanent 4xx errors or retry
+exhaustion stop the job explicitly: no partial master is passed to final generation.
+Countdown status appears under the user message. Stop aborts requests and waits.
+The existing chat transport forwards upstream rate-limit headers; extraction uses only
+the selected model, avoiding fallback models with different context limits.
+
+Up to three jobs' completed map outputs are checkpointed in session memory, keyed by
+model/context/query/file hashes. Retrying the same request resumes those completed map
+batches. Reloading or evicting an old checkpoint requires re-extraction; no durable
+background queue or automatic resume after closing the tab is claimed. Recursive reduce
+steps can repeat after failure. As with any LLM extraction, processing every batch does
+not prove every fact survived. There is no guarantee of “100% accuracy” or completion
+under permanent API failures. Existing final-answer history/context limits still apply.
+
+Validation: synthesis tests simulate 429→success with an exact 15-second wait (fake
+clock/wait, not a real API pause), exponential fallback, retry exhaustion, cancellation,
+Unicode packing, completed-map reuse, and comprehensive-intent routing. Manually test
+the checkbox and countdown using a rate-limited endpoint before release. Extra extraction
+and consolidation calls may incur costs. No live paid model calls were made here.
