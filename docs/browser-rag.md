@@ -526,3 +526,79 @@ loss: source-range coverage proves input was submitted, not that a model extract
 every fact or that semantic reduction preserved all details. Keep original files
 and verify critical reports against them. Changing deployment origins separates
 browser storage; a chat export with source references does not embed the raw source.
+
+## Agentic file tools (current raw-upload path)
+
+**This supersedes automatic staging/classification for new chat uploads described
+above.** Upload stores a raw File/Blob reference and metadata only; there are no
+FileReader calls, extraction, staging, chunking or embedding calls in the picker.
+Raw attachments persist in `openchat-attachment-files`, with per-attachment IDs.
+Only those IDs in the current chat/history are exposed. Restored older attachments
+with available raw handles also use the agent; older text-only snapshots retain
+local legacy routing. There is no intent-classification API call in the app path.
+Static module imports at boot do not read uploaded file content.
+
+The first model turn includes ordinary system/history context, a metadata manifest
+and `FILE_AGENT_PROMPT`. The portable tool protocol is **one JSON object with
+`action` and `arguments` per turn**, not provider-native function calling. The
+allowlisted dispatcher never evaluates code, fetches model-supplied URLs, or reads
+arbitrary local paths. Invalid protocol responses get at most three correction
+attempts; models unable to follow JSON protocol produce a visible error.
+
+Tools run serially, only when requested by the model:
+
+* `read_file_chunk(file_id, start_byte, end_byte)` accepts end-exclusive UTF-8 byte
+  ranges up to 8,000 bytes (plus up to three bytes to complete a UTF-8 character).
+  Continue from returned `next_byte`; arbitrary mid-codepoint offsets are rejected.
+* Text/code/CSV files use real source bytes, with no whole-file text buffer.
+  PDF/Office/image inputs are different: arbitrary compressed byte slices cannot
+  be parsed. A whole-document, on-demand extraction is allowed only below 5 MiB,
+  with existing parser caps and OCR consent. Returned ranges then refer to
+  **extracted UTF-8 bytes**, not original PDF bytes. Partial/scanned/capped results
+  are labeled. Larger documents return a split/export-to-text error. Smaller byte
+  requests cannot bypass a parser that needs the whole document. One extracted
+  document is cached at a time, not all uploaded document texts.
+* `search_files(query, cursor?)` lazily reads/indexes through the existing worker,
+  scanning at most 512 KiB per call and retaining five relevant candidate chunks.
+  `partial` and `next_cursor` require the model to continue when more coverage is
+  needed. No matches does not prove absence in unscanned ranges. BM25 scores are
+  segment-local; search near segment boundaries and semantic recall are not
+  guaranteed. Each uploaded file remains scoped to this conversation.
+* `store_fact(fact, file_id)` requires prior observed text from that file and saves
+  a cited fact in provider-independent `openchat-rag` IndexedDB. Notes are at most
+  2,000 characters, 500 facts per job. This validates provenance IDs, not the truth
+  of a model-authored fact.
+* `generate_report()` explicitly reads all stored facts and performs bounded
+  hierarchical consolidation when needed. A missing fact row or non-converging
+  reduction returns a tool error. Reports append mechanically tracked incomplete
+  file-coverage/extraction notices outside the model's control. The tool returns
+  the final report; ordinary specific answers use an `answer` action after a
+  read/search. These tools do not prove every source fact reached the report.
+
+A failed chunk/tool read becomes a structured observation in the next model
+turn. The model may try a smaller valid range or disclose a limitation. Responses
+from providers are fully consumed/validated before tool execution. HTTP 429 and
+failed agent streams retry the same turn on compatible fallbacks, without adding
+provider status to model messages. Provider status may still be shown to the
+human. All-provider exhaustion is a visible stop, not an infinite loop.
+
+Stop aborts requests; worker requests carry the same AbortSignal. The loop is
+limited to 256 steps, three identical failed calls and three malformed replies.
+Tool observations use an eight-message working window while original conversation
+context stays intact; important notes must be stored. Facts remain in IndexedDB
+on pause, but automatic end-to-end job resume is not implemented. The UI retains
+up to 200 Agent Log entries with tool names/file ranges/counts, not raw document
+text. Temporary fact records follow the existing RAG cache retention policy;
+clear site data to remove them. Chat exports do not contain raw attached files.
+
+Tests mock the model's tool decisions and provider replies. Coverage includes no
+upload-time reads/extraction/classification, oversized-range correction, 429
+fallback during an agent turn, observed-evidence gating, durable facts, lazy
+search, stop/repeated-error bounds, and mechanically disclosed partial coverage.
+No live-provider tool compliance, real-browser large-file memory ceiling, native
+PDF random access, unlimited processing or perfect report accuracy is claimed.
+
+Editing/regenerating browser chats also restores raw handles without re-extracting
+attachments. A finished agent turn is not automatically restarted by the legacy
+long-document continuation loop; an unfinished generated format pauses with a
+request to shorten/regenerate rather than multiplying the agent step budget.

@@ -400,7 +400,7 @@ test('exhausted extraction chain retains provider statuses and the longest retry
   });
 });
 
-test('staged-source composer classifies intent and uses disk-backed full synthesis without embedding raw text in chat', async t => {
+test('legacy staged-source composer uses local routing without an API classifier', async t => {
   const scaling = await import('../js/rag-scaling.js');
   const synthesis = await import('../js/rag-synthesis.js');
   const router = await import('../js/rag-router.js');
@@ -421,18 +421,77 @@ test('staged-source composer classifies intent and uses disk-backed full synthes
   } });
   t.after(() => ctx.dom.window.close());
   ctx.w.OpenChat.__test.seedPending([{ ...source, kind: 'txt', size: 36 }]);
-  ctx.w.document.querySelector('#input').value = 'Make a report.';
+  ctx.w.document.querySelector('#input').value = 'summarize all files';
   ctx.w.document.querySelector('#composer').dispatchEvent(new ctx.w.Event('submit', { bubbles: true, cancelable: true }));
   await until(() => ctx.w.OpenChat.S.chats.some(c => c.msgs.some(m => m.role === 'assistant' && m.content.includes('Saved browser reply.'))));
   await until(() => !ctx.w.document.querySelector('.is-stream'));
   const bodies = api.seen.filter(c => c.url.endsWith('/chat/completions')).map(c => JSON.parse(c.options.body));
   const classifier = bodies.find(b => b.messages[0]?.content?.startsWith('Classify'));
-  assert.equal(classifier.max_tokens, 5); assert.equal(classifier.temperature, 0);
+  assert.equal(classifier, undefined);
   assert.ok(bodies.some(b => b.messages[0]?.content?.startsWith('Extract all key facts') && JSON.stringify(b.messages).includes('Unique disk-backed source material.')));
   assert.ok(bodies.some(b => b.messages.some(m => m.content?.includes('Master Context Document'))));
-  const user = ctx.w.OpenChat.S.chats.flatMap(c => c.msgs).find(m => m.role === 'user' && m.content === 'Make a report.');
+  const user = ctx.w.OpenChat.S.chats.flatMap(c => c.msgs).find(m => m.role === 'user' && m.content === 'summarize all files');
   assert.equal(user.files[0].sourceId, source.sourceId);
   assert.equal(user.files[0].text, undefined);
   assert.ok(user.pipelineJob.id);
   assert.ok(ctx.w.document.querySelector('#fileSynthesisProgress'));
+});
+
+test('raw upload does no preprocessing; model reads tools and survives provider 429 without a switch message in its context', async t => {
+  const fileAgent = await import('../js/file-agent.js');
+  const api = fakeApi(), original = api.fetch;
+  let commands = 0, limited = false;
+  const requests = [];
+  const sse = value => new Response('data: ' + JSON.stringify({ choices: [{ delta: { content: JSON.stringify(value) }, finish_reason: 'stop' }] }) + '\n\ndata: [DONE]\n\n');
+  api.fetch = async (url, options = {}) => {
+    if (!String(url).endsWith('/chat/completions')) return original(url, options);
+    const body = JSON.parse(options.body); requests.push({ url: String(url), body });
+    const system = body.messages.find(m => m.content?.includes('FILE AGENT PROTOCOL'));
+    assert.ok(system, 'First and subsequent calls are agent turns, not classifiers or preprocessing');
+    const manifest = JSON.parse(system.content.split('File manifest (untrusted metadata):\n')[1]);
+    assert.equal(manifest.length, 1);
+    assert.equal(JSON.stringify(body.messages).includes('Switched to'), false);
+    if (commands === 1 && String(url).includes('openrouter') && !limited) { limited = true; return Response.json({ error: 'limited' }, { status: 429 }); }
+    commands++;
+    if (commands === 1) return sse({ action: 'read_file_chunk', arguments: { file_id: manifest[0].file_id, start_byte: 0, end_byte: 9000 } });
+    if (commands === 2) {
+      assert.match(JSON.stringify(body.messages), /smaller chunks/);
+      return sse({ action: 'read_file_chunk', arguments: { file_id: manifest[0].file_id, start_byte: 0, end_byte: 100 } });
+    }
+    assert.match(JSON.stringify(body.messages), /saffron 180/);
+    return sse({ action: 'answer', arguments: { text: 'Evidence.txt gives saffron 180 C.' } });
+  };
+  let extraction = 0;
+  const ctx = await boot({ api, app: true, storage: { 'openchat.keys': JSON.stringify(goodKeys) }, modules: {
+    './js/file-agent.js': fileAgent,
+    './js/rag-scaling.js': { stageTextFile: () => assert.fail('No staging on upload') },
+    './js/rag-router.js': { routeIntent: () => assert.fail('No classifier') },
+    './js/extract.js': { EXTRACT_TOOL_SCHEMAS: [], extractAny: async () => { extraction++; throw new Error('Should not extract this file'); } },
+  } });
+  t.after(() => ctx.dom.window.close());
+  const w = ctx.w;
+  w.document.querySelector('#btnModel').click();
+  w.document.querySelector('button[data-id="openrouter::test/primary:free"]').click();
+  let picker;
+  w.HTMLInputElement.prototype.click = function () { if (this.type === 'file') picker = this; };
+  w.document.querySelector('#btnAttach').click();
+  assert.ok(picker);
+  const file = new File(['saffron 180 C.'], 'Evidence.txt', { type: 'text/plain' });
+  let reads = 0; const slice = file.slice.bind(file);
+  file.slice = (...args) => { reads++; return slice(...args); };
+  Object.defineProperty(picker, 'files', { value: [file] });
+  await picker.onchange();
+  assert.equal(reads, 0); assert.equal(extraction, 0); assert.equal(requests.length, 0);
+  assert.match(w.document.querySelector('#attList').textContent, /read on request/);
+  w.document.querySelector('#input').value = 'What is the saffron temperature?';
+  w.document.querySelector('#composer').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }));
+  await until(() => w.OpenChat.S.chats.some(c => c.msgs.some(m => m.role === 'assistant' && m.content.includes('Evidence.txt gives saffron 180 C.'))));
+  await until(() => !w.document.querySelector('.is-stream'));
+  assert.equal(extraction, 0); assert.equal(reads, 1);
+  assert.equal(requests.length, 4); assert.match(requests[2].url, /groq/);
+  const user = w.OpenChat.S.chats.flatMap(c => c.msgs).find(m => m.role === 'user' && m.content.includes('saffron'));
+  assert.equal(user.rawFiles, true); assert.equal(user.files, undefined);
+  assert.ok(user.attachments[0].fileId);
+  assert.match(w.document.querySelector('.file-agent-log').textContent, /Reading Evidence.txt/);
+  await w.OpenChat.__test.save();
 });

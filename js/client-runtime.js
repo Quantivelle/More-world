@@ -192,7 +192,7 @@
         if (last) await last.body?.cancel().catch(() => {});
         if (response.ok) {
           const headers = new Headers(response.headers); headers.set('x-openchat-model', model.id);
-          if (payload.extraction) {
+          if (payload.extraction || payload.agent) {
             // Fact streams are small: validate/buffer them before committing so a
             // mid-stream error can retry this SAME chunk on the next provider.
             let text;
