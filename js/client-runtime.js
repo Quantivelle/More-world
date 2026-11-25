@@ -153,7 +153,7 @@
     const settings = configured();
     const savedId = settings.modelId ?? settings.model;
     const isAuto = settings.autoModel ?? settings.isAuto ?? !savedId;
-    const requested = !isAuto && savedId ? savedId : payload.models?.[0] || payload.model;
+    const requested = (payload.extraction || payload.synthesis) && payload.pipelineModel ? payload.pipelineModel : !isAuto && savedId ? savedId : payload.models?.[0] || payload.model;
     const selected = models.find(m => m.id === requested || (m.provider === 'openrouter' && m.remoteId === requested));
     // A manual selection is never silently replaced before it has been tried.
     let primary = selected;
@@ -168,7 +168,7 @@
     const hasImages = payload.messages.some(m => Array.isArray(m.content) && m.content.some(p => p.type === 'image_url'));
     const chain = [primary];
     for (const provider of ['openrouter', 'groq', 'gemini']) {
-      if (provider === primary.provider) continue;
+      if (provider === primary.provider || (payload.extraction && payload.pipelineSingle)) continue;
       const compatible = eligibleModels().filter(m => m.provider === provider && m.ctx >= needed && (!hasImages || m.vision));
       const preferred = provider === 'groq' ? 'llama-3.1-8b-instant' : provider === 'gemini' ? 'gemini-2.5-flash' : '';
       const candidate = compatible.find(m => m.remoteId === preferred) || compatible[0];
