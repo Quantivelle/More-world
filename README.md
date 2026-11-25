@@ -55,12 +55,28 @@ Provider integration tests use mock HTTPS responses and JSDOM. Cross-provider
 memory tests exercise actual keyword indexing/retrieval and fake IndexedDB, not
 live provider comprehension or real browser CORS.
 
-## Large staged uploads
+## Agent-directed file access
 
-New UTF-8 text uploads are staged to IndexedDB in bounded slices, then FULL
-requests use disk-backed adaptive map/reduce with provider rotation every ten
-map/reduce calls. Non-text extraction remains parser-dependent; truncated
-extraction blocks full-report generation. See [capacity limits and pipeline
-behavior](docs/browser-rag.md#disk-backed-adaptive-synthesis-staged-chat-uploads).
-This is not a guarantee of 200 MB browser usage, quota-free processing, or a
-100%-complete AI report. Keep original files and check provider spending limits.
+New chat uploads store raw file references only. Sending does not wait for text
+extraction, indexing, embeddings, or an intent-classification API call. The first
+model request receives the conversation, file metadata and a JSON tool protocol.
+The model decides when to call `read_file_chunk`, `search_files`, `store_fact`,
+`generate_report`, or answer from observed evidence. The expandable **Agent Log**
+shows actual local tool activity. Stop aborts model requests and pending worker work.
+
+Plain UTF-8 files support bounded byte-range reads. PDF/Office/image ranges are
+not independently parseable: small files are extracted on demand, with explicit
+partial-extraction flags; whole-document formats over 5 MiB return an actionable
+error rather than pretending that smaller arbitrary byte slices will work.
+This does **not** make a 67 MB PDF range-readable. Export/split such documents first.
+
+Provider fallback replays the same agent turn on another compatible provider;
+no provider-switch instruction is inserted into the model's conversation. Exhausted
+providers still pause visibly. Loops are bounded (256 tool/model steps, three repeated
+identical tool failures); an unlimited retry loop would risk runaway API spending.
+
+See [agentic file tools and limits](docs/browser-rag.md#agentic-file-tools-current-raw-upload-path).
+Legacy text-only snapshots retain their old RAG path without an API classifier.
+The prior adaptive map/reduce helpers remain for those snapshots but are no longer
+run automatically for new uploads. There is no guarantee of zero loss, a 200 MB
+browser ceiling, quota-free processing, or a 100%-complete AI report.
