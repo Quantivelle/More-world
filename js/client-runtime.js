@@ -5,8 +5,17 @@
   const PROVIDERS = {
     openrouter: { name: 'OpenRouter', base: 'https://openrouter.ai/api/v1', url: 'https://openrouter.ai/keys' },
     groq: { name: 'Groq', base: 'https://api.groq.com/openai/v1', url: 'https://console.groq.com/keys' },
-    cerebras: { name: 'Cerebras', base: 'https://api.cerebras.ai/v1', url: 'https://cloud.cerebras.ai/platform/api-keys' },
+    gemini: { name: 'Google Gemini', base: 'https://generativelanguage.googleapis.com/v1beta/openai', url: 'https://aistudio.google.com/apikey' },
   };
+  // Candidates for provider free tiers, not a billing or quota guarantee.
+  const FREE_TIER = {
+    groq: new Set(['llama-3.1-8b-instant', 'llama-3.3-70b-versatile']),
+    gemini: new Set(['gemini-2.5-flash']),
+  };
+  function isFreeModel(model) {
+    return model.provider === 'openrouter' ? String(model.remoteId || '').endsWith(':free') : Boolean(FREE_TIER[model.provider]?.has(model.remoteId));
+  }
+  const eligibleModels = () => configured().freeModelsOnly === false ? models : models.filter(isFreeModel);
   const nativeFetch = window.fetch.bind(window);
   let models = [], configured = () => ({}), writeQueue = Promise.resolve();
   const emit = text => {
@@ -79,9 +88,12 @@
         if (!response.ok) throw new Error(String(response.status));
         const data = await response.json();
         for (const m of data.data || []) {
-          if (typeof m.id !== 'string' || (provider === 'openrouter' && !m.id.endsWith(':free'))) continue;
-          result.push({ id: provider + '::' + m.id, remoteId: m.id, provider, name: (m.name || m.id) + ' (' + p.name + ')',
-            ctx: Number(m.context_length || m.context_window || 8192), maxOutput: Number(m.top_provider?.max_completion_tokens || 2048),
+          if (typeof m.id !== 'string') continue;
+          const remoteId = provider === 'gemini' ? m.id.replace(/^models\//, '') : m.id;
+          const knownContext = provider === 'gemini' && remoteId === 'gemini-2.5-flash' ? 1000000 : 8192;
+          const friendly = remoteId === 'llama-3.1-8b-instant' ? 'Llama 3.1 8B' : remoteId === 'gemini-2.5-flash' ? 'Gemini 2.5 Flash' : remoteId;
+          result.push({ id: provider + '::' + remoteId, remoteId, provider, name: (m.name || friendly) + ' (' + p.name + ')',
+            ctx: Number(m.context_length || m.context_window || m.inputTokenLimit || knownContext), maxOutput: Number(m.top_provider?.max_completion_tokens || 2048),
             vision: (m.architecture?.input_modalities || []).includes('image'), tools: false });
         }
       } catch { failures.push(p.name); }
@@ -91,14 +103,15 @@
     return models;
   }
   function choose(query = '', size = 0) {
-    const candidates = models;
+    const candidates = eligibleModels();
     if (!candidates.length) return null;
-    if (size > 50000) return candidates.reduce((a, b) => a.ctx >= b.ctx ? a : b);
-    if (/```|\b(code|debug|javascript|python|typescript|sql|function|programming)\b/i.test(query)) {
-      const coding = candidates.filter(m => /coder|qwen|code/i.test(m.remoteId));
-      if (coding.length) return coding.find(m => m.provider === 'cerebras') || coding[0];
+    if (size > 50000) {
+      const gemini = candidates.find(m => m.provider === 'gemini' && m.remoteId === 'gemini-2.5-flash' && m.ctx >= size);
+      return gemini || candidates.reduce((a, b) => a.ctx >= b.ctx ? a : b);
     }
-    return candidates.find(m => m.provider === 'groq' && /8b|instant/i.test(m.remoteId)) || candidates.find(m => m.provider === 'groq') || candidates[0];
+    return candidates.find(m => m.provider === 'groq' && m.remoteId === 'llama-3.1-8b-instant') ||
+      candidates.find(m => m.provider === 'groq' && /8b|instant/i.test(m.remoteId)) ||
+      candidates.find(m => m.provider === 'groq') || candidates[0];
   }
   async function providerError(response, provider) {
     let detail = await response.text().catch(() => '');
@@ -111,29 +124,34 @@
   async function chat(payload, signal) {
     if (!ready()) { showKeys(); return Response.json({ error: 'keys_required', message: 'Add all three provider keys before sending.' }, { status: 401 }); }
     await catalog();
-    const requested = payload.models?.[0] || payload.model;
     const settings = configured();
+    const savedId = settings.modelId ?? settings.model;
+    const isAuto = settings.autoModel ?? settings.isAuto ?? !savedId;
+    const requested = !isAuto && savedId ? savedId : payload.models?.[0] || payload.model;
     const selected = models.find(m => m.id === requested || (m.provider === 'openrouter' && m.remoteId === requested));
     // A manual selection is never silently replaced before it has been tried.
     let primary = selected;
-    if (!primary && !settings.isAuto && (requested || settings.model)) {
-      const id = requested || settings.model, parts = id.split('::');
+    if (!primary && !isAuto && (requested || savedId)) {
+      const id = requested || savedId, parts = id.split('::');
       primary = { id, provider: parts.length > 1 ? parts[0] : 'openrouter', remoteId: parts.length > 1 ? parts.slice(1).join('::') : id, ctx: 8192 };
     }
+    if (primary && settings.freeModelsOnly !== false && !isFreeModel(primary)) return Response.json({ message: 'Selected model is not in the free-tier list. Choose a free model or turn off Show Free Models Only.' }, { status: 400 });
     if (!primary) primary = choose(JSON.stringify(payload.messages), Math.ceil(JSON.stringify(payload.messages).length / 3));
     if (!primary || !PROVIDERS[primary.provider]) return Response.json({ message: 'No usable models. Update your keys and reload the model list.' }, { status: 503 });
     const needed = new TextEncoder().encode(JSON.stringify(payload.messages)).length + Math.min(payload.max_tokens || 2048, 2048);
     const hasImages = payload.messages.some(m => Array.isArray(m.content) && m.content.some(p => p.type === 'image_url'));
     const chain = [primary];
-    for (const provider of ['openrouter', 'groq', 'cerebras']) {
+    for (const provider of ['openrouter', 'groq', 'gemini']) {
       if (provider === primary.provider) continue;
-      const candidate = models.find(m => m.provider === provider && m.ctx >= needed && (!hasImages || m.vision));
+      const compatible = eligibleModels().filter(m => m.provider === provider && m.ctx >= needed && (!hasImages || m.vision));
+      const preferred = provider === 'groq' ? 'llama-3.1-8b-instant' : provider === 'gemini' ? 'gemini-2.5-flash' : '';
+      const candidate = compatible.find(m => m.remoteId === preferred) || compatible[0];
       if (candidate) chain.push(candidate);
     }
     let last;
     for (const model of chain) {
       signal?.throwIfAborted();
-      emit((settings.isAuto ? 'Auto-selected: ' + model.name + ' · ' : '') + 'Connected via ' + PROVIDERS[model.provider].name);
+      emit((isAuto ? 'Auto-selected: ' + model.name + ' · ' : '') + 'Connected via ' + PROVIDERS[model.provider].name);
       try {
         const body = { messages: payload.messages, stream: true, temperature: payload.temperature ?? 0.7,
           max_tokens: Math.min(payload.max_tokens || 2048, model.maxOutput || 2048) };
@@ -182,5 +200,5 @@
     };
   }
   window.OpenChatClient = { request, ready, saveKeys, keys, showKeys, catalog, choose, loadState, saveState, clearState,
-    configure: callback => { configured = callback; } };
+    isFreeModel, listModels: eligibleModels, configure: callback => { configured = callback; } };
 })();
