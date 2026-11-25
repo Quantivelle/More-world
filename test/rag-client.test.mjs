@@ -33,6 +33,8 @@ test('model progress does not settle requests; offline flag reaches worker; fail
   const failing = request('retrieve', {});
   worker.onmessage({ data: { id: worker.sent.at(-1).id, error: 'Download failed' } });
   await assert.rejects(failing, /Download failed/);
+  assert.match(statuses.at(-1).message, /Local retrieve failed: Download failed/);
+  assert.equal(statuses.at(-1).state, 'error');
   const retry = request('retrieve', {});
   worker.onmessage({ data: { id: worker.sent.at(-1).id, result: [] } });
   assert.deepEqual(await retry, []);

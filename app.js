@@ -2037,7 +2037,7 @@
       body.innerHTML = inlineMd(m.content);
       if (m.ragInfo) {
         const info = document.createElement("div"); info.className = "rag-info";
-        info.textContent = m.ragInfo; body.appendChild(info);
+        info.textContent = m.ragInfo; info.title = m.ragDetails || ""; body.appendChild(info);
       }
       if (Array.isArray(m.attachments) && m.attachments.length) {
         const attachList = m.attachments || [];
@@ -2802,6 +2802,7 @@ Never explain. Output only the JSON.`;
     if (ctrl.signal.aborted) return bail();
 
     let ragBlock = "";
+    let ragStage = "initializing retrieval";
     let synthesisActive = false;
     let synthesisStatus = () => {};
     const ragHistory = opts.history || chat.msgs;
@@ -2826,6 +2827,7 @@ Never explain. Output only the JSON.`;
         const refs = [];
         for (const file of files) {
           if (!file.text?.trim()) continue;
+          ragStage = "indexing " + (file.name || "file");
           const ref = await rag.request("index", file, { signal: ctrl.signal });
           if (!refs.some(r => r.id === ref.id && r.name === ref.name)) refs.push(ref);
           if (ctrl.signal.aborted) return bail();
@@ -2838,13 +2840,16 @@ Never explain. Output only the JSON.`;
           try {
             const exhaustive = wantsEveryWord(query);
             onStatus(exhaustive ? "Reading every source chunk..." : "Selecting up to 10 relevant chunks per file...");
+            ragStage = "selecting synthesis chunks";
             const selection = await rag.request("synthesis-texts", { files: refs, query, exhaustive }, { signal: ctrl.signal });
             const texts = selection.texts;
             const coverage = exhaustive ? "All source chunks included." :
               `Filtered evidence: ${selection.selected} of ${selection.total} source chunks selected (up to 10 per file). This is not a complete reading of the files. Files without text: ${selection.emptyFiles.join(", ") || "none"}. Files using representative samples instead of query matches: ${(selection.sampledFiles || []).join(", ") || "none"}.`;
             onStatus(coverage);
             const ctx = S.models.find(m => m.id === model)?.ctx || 8192;
-            const result = await synthesis.synthesize(texts, { context: ctx,
+            ragStage = "map/reduce synthesis";
+            const result = await synthesis.synthesize(texts, { context: ctx, provider: model?.split("::")[0],
+              fallbackProviders: client ? client.listModels().map(m => m.provider) : [],
               extract: batch => ragSummarize(batch, query, model, ctrl.signal),
               reduce: batch => ragSummarize(batch, query, model, ctrl.signal, "reduce"),
               signal: ctrl.signal, onStatus,
@@ -2856,8 +2861,10 @@ Never explain. Output only the JSON.`;
             throw error;
           }
         } else {
-          const chunks = await rag.request("retrieve", { query, files: refs }, { signal: ctrl.signal });
-          evidence = chunks.map(c => `[${c.fileName}]: ${c.text}`).join("\n\n");
+          ragStage = "retrieving relevant chunks";
+          const chunks = await rag.request("retrieve", { query, files: refs, topK: 5 }, { signal: ctrl.signal });
+          if (ragUser) ragUser.ragDetails = chunks.map(c => `${c.fileName} · ${c.id} · score ${Number(c.score || 0).toFixed(3)}\n${c.text}`).join("\n\n") || "No relevant chunks found. No unrelated chunks were added.";
+          evidence = chunks.map(c => `[${c.fileName} · chunk ${c.id}]: ${c.text}`).join("\n\n");
           count = `${chunks.length} chunks`;
         }
         ragBlock = "Here are the most relevant sections from the user's uploaded files:\n\n" +
@@ -2870,12 +2877,13 @@ Never explain. Output only the JSON.`;
             let info = body.querySelector(".rag-info");
             if (!info) { info = document.createElement("div"); info.className = "rag-info"; body.appendChild(info); }
             info.textContent = ragUser.ragInfo;
+            info.title = ragUser.ragDetails || "";
           }
         }
       }
     } catch (error) {
       if (!ctrl.signal.aborted) {
-        const failed = { id: uid(), role: "assistant", content: "Could not prepare the uploaded files: " + (error.message || "Local retrieval failed"), error: true, created: Date.now(), model };
+        const failed = { id: uid(), role: "assistant", content: "Could not prepare the uploaded files (" + ragStage + "): " + (error.userMessage || error.message || "Local retrieval failed"), error: true, created: Date.now(), model };
         if (opts.insertAt != null) chat.msgs.splice(opts.insertAt, 0, failed);
         else chat.msgs.push(failed);
         appendMsg(failed, opts.before);
@@ -3156,8 +3164,8 @@ Never explain. Output only the JSON.`;
         const used = res.headers.get("x-openchat-model");
         if (used) assistant.model = used;
 
+        const { readSSE } = await importAppModule("./js/rag-stream.js");
         const reader = res.body.getReader();
-        const dec = new TextDecoder();
         const readStreamChunk = () => new Promise((resolve, reject) => {
           let settled = false;
           const finish = (complete, value) => {
@@ -3184,197 +3192,160 @@ Never explain. Output only the JSON.`;
           }, 180000);
           reader.read().then((chunk) => finish(resolve, chunk), (error) => finish(reject, error));
         });
-        let buf = "";
         let sawDone = false;
         let finishReason = "";
-        for (;;) {
-          const { value, done } = await readStreamChunk();
-          if (done) {
-            buf += dec.decode();
-            break;
+        for await (const j of readSSE(reader, { read: readStreamChunk })) {
+          if (j === null) { sawDone = true; continue; }
+          if (typeof j.model === "string" && j.model) assistant.model = j.model;
+          // the server tells us what it is doing (a web search it runs
+          // by itself while it answers)
+          const meta = j.__openchat;
+          if (meta && meta.type === "empty_answer") {
+            if (!acc) acc = meta.text || "";
+            setStatusFor(chat, "error", "The model returned no answer");
+            continue;
           }
-          buf += dec.decode(value, { stream: true });
-          let idx;
-          while ((idx = buf.indexOf("\n")) >= 0) {
-            const line = buf.slice(0, idx).trim();
-            buf = buf.slice(idx + 1);
-            if (!line.startsWith("data:")) continue;
-            const payload = line.slice(5).trim();
-            if (payload === "[DONE]") {
-              /* the server ends every round with a terminator, so there can
-                 be more than one - keep reading until the server closes the
-                 response, otherwise the rest of the answer is lost */
-              sawDone = true;
-              continue;
+          if (meta && meta.type === "tool_use") {
+            suppressToolContent = true;
+            /* the model said something before it called the tool
+               ("I'll look that up"). That belongs in the step list,
+               not in the answer, so it is moved out of the body. */
+            const beforeTool = acc.trim();
+            acc = keepFileToolBlocks(acc);
+            assistant.content = acc;
+            if (beforeTool) {
+              logStep(
+                assistant,
+                "searching",
+                (meta.tool || "web_search").replace(/_/g, " "),
+                beforeTool
+              );
+              if (!raf) raf = requestAnimationFrame(paint);
             }
-            try {
-              const j = JSON.parse(payload);
-              if (typeof j.model === "string" && j.model) assistant.model = j.model;
-              // the server tells us what it is doing (a web search it runs
-              // by itself while it answers)
-              const meta = j.__openchat;
-              if (meta && meta.type === "empty_answer") {
-                if (!acc) acc = meta.text || "";
-                setStatusFor(chat, "error", "The model returned no answer");
-                continue;
-              }
-              if (meta && meta.type === "tool_use") {
-                suppressToolContent = true;
-                /* the model said something before it called the tool
-                   ("I'll look that up"). That belongs in the step list,
-                   not in the answer, so it is moved out of the body. */
-                const beforeTool = acc.trim();
-                acc = keepFileToolBlocks(acc);
-                assistant.content = acc;
-                if (beforeTool) {
-                  logStep(
-                    assistant,
-                    "searching",
-                    (meta.tool || "web_search").replace(/_/g, " "),
-                    beforeTool
-                  );
-                  if (!raf) raf = requestAnimationFrame(paint);
-                }
-                continue;
-              }
-              if (meta && meta.type === "tool_round_start") {
-                suppressToolContent = true;
-                acc = keepFileToolBlocks(acc);
-                assistant.content = acc;
-                continue;
-              }
-              if (meta && meta.type === "tool_round_end") {
-                suppressToolContent = false;
-                acc = keepFileToolBlocks(acc);
-                assistant.content = acc;
-                continue;
-              }
-              if (meta && meta.type === "web_search") {
-                if (meta.state === "searching") {
-                  setStatusFor(chat, "searching", "Searching the web…");
-                  setStepInfo(assistant, "searching", "Searching the web…", [
-                    "The assistant decided it needs current information.",
-                    "Searching for “" + (meta.query || "") + "”…",
-                  ]);
-                } else if (meta.state === "done") {
-                  chat.lastTurnSearched = true;
-                  // the server counts the searches - it is the only one that
-                  // really runs them
-                  if (typeof meta.searches === "number") {
-                    S.webSearches = meta.searches;
-                    save();
-                  }
-                  setStatusFor(chat, "searched", "Searched the web - " + (meta.results || 0) + " results.");
-                  setStepInfo(
-                    assistant,
-                    "searched",
-                    "Searched for “" + (meta.query || "") + "” - " + (meta.results || 0) + " results" +
-                      (meta.provider ? " via " + meta.provider : "") + ".",
-                    [
-                      "The assistant asked the web for current information.",
-                      "Found " + (meta.results || 0) + " results" + (meta.provider ? " via " + meta.provider : "") + ".",
-                      "The results went back to the model, which used them for the answer.",
-                    ]
-                  );
-                }
-                continue;
-              }
-              if (meta && meta.type === "tool_approval") {
-                setStatusFor(chat, "searching", "Waiting for your permission to open " + (meta.domain || "") + "…");
-                setStepInfo(
-                  assistant,
-                  "searching",
-                  "Waiting for your permission to open " + (meta.domain || "") + ".",
-                  [
-                    "The assistant wants to read one more page.",
-                    "The answer is waiting for you to allow it (or deny it) in the permission sheet.",
-                  ]
-                );
-                const answer = await askToolApproval(meta);
-                if (!answer.approved) {
-                  setStepInfo(assistant, "searching", "The assistant was not allowed to open " + (meta.domain || "") + ".");
-                }
-                continue;
-              }
-              if (meta && meta.type === "web_fetch") {
-                if (meta.state === "requested") {
-                  setStatusFor(chat, "searching", "Opening " + (meta.domain || "") + "…");
-                  setStepInfo(assistant, "searching", "Opening " + (meta.url || "") + "…", [
-                    "The assistant wants to read one page.",
-                    "Waiting for your permission to open " + (meta.domain || "") + ".",
-                  ]);
-                } else if (meta.state === "fetching") {
-                  setStepInfo(assistant, "searching", "Opening " + (meta.url || "") + "…", [
-                    "Permission given - the page is being read.",
-                  ]);
-                } else if (meta.state === "done") {
-                  chat.lastTurnSearched = true;
-                  setStatusFor(chat, "searched", "Fetched link");
-                  setStepInfo(
-                    assistant,
-                    "searched",
-                    "Fetched link - " + (meta.domain || "") + " (" + (meta.length || 0) + " characters)",
-                    ["The page was read and handed to the model."]
-                  );
-                } else if (meta.state === "denied") {
-                  /* the server timed out or the turn ended - never leave a
-                     permission sheet behind for a request nobody waits for */
-                  cancelApproval(meta.toolUseId, "");
-                  setStepInfo(assistant, "searched", "The assistant was not allowed to open " + (meta.domain || "") + ".", [
-                    "No access to this website - the answer continues without it.",
-                  ]);
-                } else if (meta.state === "error") {
-                  setStepInfo(assistant, "searched", "The page could not be read: " + (meta.error || "unknown error"), []);
-                }
-                continue;
-              }
-              const ch = j.choices && j.choices[0];
-              const d = ch && ch.delta;
-              if (ch && ch.finish_reason) finishReason = ch.finish_reason;
-              if (!d) continue;
-              // thinking models stream their reasoning separately
-              const think =
-                d.reasoning ||
-                d.reasoning_content ||
-                (Array.isArray(d.reasoning_details) ? d.reasoning_details.map((r) => r.text || "").join("") : "");
-              if (think) {
-                if (!suppressToolContent && S.settings.think) {
-                  reason += think;
-                  currentReason = reason;
-                  assistant.reason = reason;
-                }
-                if (!acc) {
-                  if (!firstToken) {
-                    firstToken = true;
-                    if (!docTurn && S.settings.think) setStatusFor(chat, "thinking");
-                  }
-                  if (!raf) raf = requestAnimationFrame(paint);
-                }
-              }
-              if (d.content) {
-                if (suppressToolContent) continue;
-                if (!contentStarted) {
-                  contentStarted = true;
-                  if (!docTurn) setStatusFor(chat, "writing");
-                }
-                acc += d.content;
-                if (!raf) raf = requestAnimationFrame(paint);
-              }
-            } catch {}
+            continue;
           }
-          if (sawDone) continue;
-        }
-        // flush a trailing line that never got its newline
-        if (buf.trim().startsWith("data:")) {
-          const payload = buf.trim().slice(5).trim();
-          if (payload && payload !== "[DONE]") {
-            try {
-              const j = JSON.parse(payload);
-              if (typeof j.model === "string" && j.model) assistant.model = j.model;
-              const d = j.choices && j.choices[0] && j.choices[0].delta;
-              if (d && d.content) acc += d.content;
-              if (d && d.reasoning && S.settings.think) reason += d.reasoning;
-            } catch {}
+          if (meta && meta.type === "tool_round_start") {
+            suppressToolContent = true;
+            acc = keepFileToolBlocks(acc);
+            assistant.content = acc;
+            continue;
+          }
+          if (meta && meta.type === "tool_round_end") {
+            suppressToolContent = false;
+            acc = keepFileToolBlocks(acc);
+            assistant.content = acc;
+            continue;
+          }
+          if (meta && meta.type === "web_search") {
+            if (meta.state === "searching") {
+              setStatusFor(chat, "searching", "Searching the web…");
+              setStepInfo(assistant, "searching", "Searching the web…", [
+                "The assistant decided it needs current information.",
+                "Searching for “" + (meta.query || "") + "”…",
+              ]);
+            } else if (meta.state === "done") {
+              chat.lastTurnSearched = true;
+              // the server counts the searches - it is the only one that
+              // really runs them
+              if (typeof meta.searches === "number") {
+                S.webSearches = meta.searches;
+                save();
+              }
+              setStatusFor(chat, "searched", "Searched the web - " + (meta.results || 0) + " results.");
+              setStepInfo(
+                assistant,
+                "searched",
+                "Searched for “" + (meta.query || "") + "” - " + (meta.results || 0) + " results" +
+                  (meta.provider ? " via " + meta.provider : "") + ".",
+                [
+                  "The assistant asked the web for current information.",
+                  "Found " + (meta.results || 0) + " results" + (meta.provider ? " via " + meta.provider : "") + ".",
+                  "The results went back to the model, which used them for the answer.",
+                ]
+              );
+            }
+            continue;
+          }
+          if (meta && meta.type === "tool_approval") {
+            setStatusFor(chat, "searching", "Waiting for your permission to open " + (meta.domain || "") + "…");
+            setStepInfo(
+              assistant,
+              "searching",
+              "Waiting for your permission to open " + (meta.domain || "") + ".",
+              [
+                "The assistant wants to read one more page.",
+                "The answer is waiting for you to allow it (or deny it) in the permission sheet.",
+              ]
+            );
+            const answer = await askToolApproval(meta);
+            if (!answer.approved) {
+              setStepInfo(assistant, "searching", "The assistant was not allowed to open " + (meta.domain || "") + ".");
+            }
+            continue;
+          }
+          if (meta && meta.type === "web_fetch") {
+            if (meta.state === "requested") {
+              setStatusFor(chat, "searching", "Opening " + (meta.domain || "") + "…");
+              setStepInfo(assistant, "searching", "Opening " + (meta.url || "") + "…", [
+                "The assistant wants to read one page.",
+                "Waiting for your permission to open " + (meta.domain || "") + ".",
+              ]);
+            } else if (meta.state === "fetching") {
+              setStepInfo(assistant, "searching", "Opening " + (meta.url || "") + "…", [
+                "Permission given - the page is being read.",
+              ]);
+            } else if (meta.state === "done") {
+              chat.lastTurnSearched = true;
+              setStatusFor(chat, "searched", "Fetched link");
+              setStepInfo(
+                assistant,
+                "searched",
+                "Fetched link - " + (meta.domain || "") + " (" + (meta.length || 0) + " characters)",
+                ["The page was read and handed to the model."]
+              );
+            } else if (meta.state === "denied") {
+              /* the server timed out or the turn ended - never leave a
+                 permission sheet behind for a request nobody waits for */
+              cancelApproval(meta.toolUseId, "");
+              setStepInfo(assistant, "searched", "The assistant was not allowed to open " + (meta.domain || "") + ".", [
+                "No access to this website - the answer continues without it.",
+              ]);
+            } else if (meta.state === "error") {
+              setStepInfo(assistant, "searched", "The page could not be read: " + (meta.error || "unknown error"), []);
+            }
+            continue;
+          }
+          const ch = j.choices && j.choices[0];
+          const d = ch && ch.delta;
+          if (ch && ch.finish_reason) finishReason = ch.finish_reason;
+          if (!d) continue;
+          // thinking models stream their reasoning separately
+          const think =
+            d.reasoning ||
+            d.reasoning_content ||
+            (Array.isArray(d.reasoning_details) ? d.reasoning_details.map((r) => r.text || "").join("") : "");
+          if (think) {
+            if (!suppressToolContent && S.settings.think) {
+              reason += think;
+              currentReason = reason;
+              assistant.reason = reason;
+            }
+            if (!acc) {
+              if (!firstToken) {
+                firstToken = true;
+                if (!docTurn && S.settings.think) setStatusFor(chat, "thinking");
+              }
+              if (!raf) raf = requestAnimationFrame(paint);
+            }
+          }
+          if (d.content) {
+            if (suppressToolContent) continue;
+            if (!contentStarted) {
+              contentStarted = true;
+              if (!docTurn) setStatusFor(chat, "writing");
+            }
+            acc += d.content;
+            if (!raf) raf = requestAnimationFrame(paint);
           }
         }
         // If the model falls back to the retired PPTX JSON format, give it one

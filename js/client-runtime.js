@@ -2,6 +2,8 @@
    Classic script so onboarding can still explain limitations on file://. */
 (() => {
   'use strict';
+  const RUNTIME_URL = document.currentScript?.src || document.querySelector('script[src$="client-runtime.js"]')?.src || new URL('js/client-runtime.js', window.location.href).href;
+  const streamModule = () => import(new URL('./rag-stream.js', RUNTIME_URL).href);
   const PROVIDERS = {
     openrouter: { name: 'OpenRouter', base: 'https://openrouter.ai/api/v1', url: 'https://openrouter.ai/keys' },
     groq: { name: 'Groq', base: 'https://api.groq.com/openai/v1', url: 'https://console.groq.com/keys' },
@@ -172,13 +174,17 @@
       const candidate = compatible.find(m => m.remoteId === preferred) || compatible[0];
       if (candidate) chain.push(candidate);
     }
-    let last, previous;
+    let last, previous, previousProvider;
+    const failures = [];
+    let retryAfter = 0;
     for (const model of chain) {
       signal?.throwIfAborted();
+      if (previous) console.log(`Switching from ${previousProvider} to ${PROVIDERS[model.provider].name} due to: ${failures.at(-1)}`);
       emit((previous ? previous + ' Switched to ' + PROVIDERS[model.provider].name + '. ' : '') + (isAuto ? 'Auto-selected: ' + model.name + ' · ' : '') + 'Connected via ' + PROVIDERS[model.provider].name);
       try {
         const body = { messages: JSON.parse(sharedMessages), stream: true, temperature: payload.temperature ?? 0.7,
           max_tokens: Math.min(payload.max_tokens || 2048, model.maxOutput || 2048) };
+        if (model.provider === 'gemini') body.messages = (await streamModule()).geminiMessages(body.messages);
         if (model.provider === 'openrouter') body.models = [model.remoteId]; else body.model = model.remoteId;
         const response = await nativeFetch(PROVIDERS[model.provider].base + '/chat/completions', {
           method: 'POST', headers: { 'content-type': 'application/json', Authorization: 'Bearer ' + keys()[model.provider] }, body: JSON.stringify(body), signal,
@@ -186,20 +192,37 @@
         if (last) await last.body?.cancel().catch(() => {});
         if (response.ok) {
           const headers = new Headers(response.headers); headers.set('x-openchat-model', model.id);
+          if (payload.extraction) {
+            // Fact streams are small: validate/buffer them before committing so a
+            // mid-stream error can retry this SAME chunk on the next provider.
+            let text;
+            try { text = await (await streamModule()).readCompletion(response.body); }
+            catch (error) { await response.body?.cancel().catch(() => {}); throw error; }
+            const frame = { model: model.id, choices: [{ delta: { content: text }, finish_reason: 'stop' }] };
+            headers.delete('content-length'); headers.delete('content-encoding'); headers.set('content-type', 'text/event-stream');
+            return new Response('data: ' + JSON.stringify(frame) + '\n\ndata: [DONE]\n\n', { headers });
+          }
           return new Response(response.body, { status: response.status, headers });
         }
+        previousProvider = PROVIDERS[model.provider].name;
         previous = PROVIDERS[model.provider].name + (response.status === 429 ? ' limit hit.' : ' request failed.');
         console.warn(PROVIDERS[model.provider].name + ' HTTP ' + response.status + '; trying next provider.');
+        const retry = response.headers.get('retry-after');
+        const delay = retry && (/^\d+(\.\d+)?$/.test(retry) ? Number(retry) : (Date.parse(retry) - Date.now()) / 1000);
+        if (delay > retryAfter) retryAfter = delay;
+        failures.push(PROVIDERS[model.provider].name + ' HTTP ' + response.status);
         last = await providerError(response, model.provider);
       } catch (error) {
         if (signal?.aborted) throw error;
-        previous = PROVIDERS[model.provider].name + ' connection failed.';
+        previousProvider = PROVIDERS[model.provider].name;
+        previous = PROVIDERS[model.provider].name + ' connection or stream failed.';
+        failures.push(PROVIDERS[model.provider].name + (error.status ? ' stream HTTP ' + error.status : ' connection/incomplete stream failure'));
         console.warn(previous + ' Trying next provider.');
         last = Response.json({ message: 'Provider connection failed. Check browser CORS support and your connection.' }, { status: 502 });
       }
     }
     await last?.body?.cancel().catch(() => {});
-    return Response.json({ message: 'All compatible API providers failed. Please try again later or check provider keys and availability.' }, { status: 503 });
+    return Response.json({ message: 'All compatible API providers failed. ' + failures.join('; ') + '. Please try again later or check provider keys and availability.' }, { status: 503, headers: retryAfter ? { 'retry-after': String(Math.ceil(retryAfter)) } : {} });
   }
   async function request(url, options = {}) {
     const path = String(url);

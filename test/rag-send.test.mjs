@@ -6,6 +6,7 @@ import 'fake-indexeddb/auto';
 import * as router from '../js/rag-router.js';
 import * as synthesis from '../js/rag-synthesis.js';
 import * as api from '../js/rag-api.js';
+import * as streamModule from '../js/rag-stream.js';
 import * as core from '../js/rag-core.js';
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(predicate) {
@@ -47,6 +48,7 @@ test('composer → real keyword worker/store → synthesis → final request and
   w.matchMedia = () => ({ matches: true, addEventListener() {}, removeEventListener() {} });
   w.URL.createObjectURL = () => 'blob:test'; w.URL.revokeObjectURL = () => {};
   const modules = {
+    './js/rag-stream.js': streamModule,
     './js/rag-client.js': { request, modeLabel: 'Keyword Search', needsAll: core.needsAll },
     './js/rag-router.js': router, './js/rag-synthesis.js': synthesis,
     './js/rag-api.js': { ...api, extractFacts: (text, query, options) => api.extractFacts(text, query, { ...options, fetchImpl: mockFetch }) },
@@ -62,12 +64,16 @@ test('composer → real keyword worker/store → synthesis → final request and
     w.document.querySelector('#composer').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }));
   };
   T.seedPending([{ name: 'Cooking.txt', kind: 'txt', text: 'Saffron cake bake temperature is 180 C.', size: 40 },
-    { name: 'Space.txt', kind: 'txt', text: 'The telescope observes distant galaxies.', size: 40 }]);
+    { name: 'Space.txt', kind: 'txt', text: 'The telescope observes distant galaxies.', size: 40 },
+    { name: 'Finance.txt', kind: 'txt', text: 'Quarterly revenue reached 250 rupees.', size: 40 }]);
   send('What is the saffron cake bake temperature?');
   await until(() => S.temp?.msgs.some(m => m.role === 'assistant' && m.content.includes('180 C.')));
   await until(() => !w.document.querySelector('.is-stream'));
   const first = calls.find(c => c.messages.some(m => m.role === 'system' && m.content.includes('Uploaded-file evidence')));
   assert.ok(first);
+  assert.ok(first.messages.some(m => m.role === 'system' && m.content.includes('using ONLY the provided context') && m.content.includes("say 'I don't know'")));
+  assert.match(w.document.querySelector('.rag-info').title, /Cooking.txt.*chunk|Cooking.txt.*bm25/);
+  assert.equal(JSON.stringify(first.messages).includes('250 rupees'), false);
   assert.ok(JSON.stringify(first.messages).includes('Saffron cake'));
   assert.equal(JSON.stringify(first.messages).includes('distant galaxies'), false);
   assert.ok(w.document.querySelector('.rag-info').textContent.includes('Keyword Search'));
@@ -76,10 +82,11 @@ test('composer → real keyword worker/store → synthesis → final request and
   await until(() => calls.slice(start).some(c => c.messages.some(m => m.content?.includes('Master Context Document'))));
   await until(() => !w.document.querySelector('.is-stream'));
   const synthesisCalls = calls.slice(start);
-  assert.equal(synthesisCalls.filter(c => c.messages[0].content.startsWith('Extract all key facts')).length, 2);
+  assert.equal(synthesisCalls.filter(c => c.messages[0].content.startsWith('Extract all key facts')).length, 3);
   const final = synthesisCalls.find(c => c.messages.some(m => m.content?.includes('Master Context Document')));
   assert.ok(JSON.stringify(final.messages).includes('EXTRACTED: [Cooking.txt]'));
   assert.ok(JSON.stringify(final.messages).includes('EXTRACTED: [Space.txt]'));
+  assert.ok(JSON.stringify(final.messages).includes('EXTRACTED: [Finance.txt]'));
   assert.ok(final.messages.some(m => m.role === 'user' && m.content.startsWith('summarize all files')));
   assert.ok(final.max_tokens <= 8192);
   assert.equal(S.temp.msgs.some(m => m.error), false);

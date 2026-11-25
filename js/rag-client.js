@@ -21,7 +21,11 @@ export function request(type, payload, { signal } = {}) {
       const call = pending.get(data.id);
       if (!call) return;
       clearTimeout(call.timer); call.cleanup(); pending.delete(data.id);
-      data.error ? call.reject(new Error(data.error)) : call.resolve(data.result);
+      if (data.error) {
+        const message = `Local ${call.type} failed: ${data.error}`;
+        window.dispatchEvent(new CustomEvent('rag-model-status', { detail: { state: 'error', message } }));
+        call.reject(new Error(message));
+      } else call.resolve(data.result);
     };
     worker.onerror = () => reset(new Error('Local retrieval worker failed'));
     let offline = false;
@@ -33,7 +37,7 @@ export function request(type, payload, { signal } = {}) {
     const timer = setTimeout(() => reset(new Error('Local retrieval timed out; retry with fewer files')), 600000);
     const abort = () => reset(new DOMException('Local retrieval stopped', 'AbortError'));
     const cleanup = () => signal?.removeEventListener('abort', abort);
-    pending.set(id, { resolve, reject, timer, cleanup });
+    pending.set(id, { resolve, reject, timer, cleanup, type });
     signal?.addEventListener('abort', abort, { once: true });
     if (signal?.aborted) return abort();
     try { worker.postMessage({ id, type, payload }); } catch (error) { reset(error); }

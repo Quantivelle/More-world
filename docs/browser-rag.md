@@ -404,3 +404,51 @@ master containing all successful chunk facts. Mocked waits are not real provider
 Native `models` fallback remains catalog-validated; no retired IDs or automatic paid
 backup is hard-coded. Sequential execution and failover still cannot guarantee freedom
 from rate limits or perfect factual extraction.
+
+## Browser multi-provider stream and retrieval diagnostics
+
+Chat and fact extraction now share `js/rag-stream.js` for OpenAI-compatible SSE.
+It handles CRLF/LF, fragmented UTF-8 and JSON frames, comments/usage-only frames,
+`[DONE]` without a finish reason, or `finish_reason: stop` without `[DONE]`.
+Fact extraction still waits for **network EOF** and rejects malformed JSON,
+in-band errors, truncation, empty output and EOF without any completion marker.
+An idle fact stream fails after 180 seconds. This does not treat an unexplained
+socket close with partial text as success.
+
+Browser fact calls are buffered and validated inside the provider chain. A
+mid-stream extraction failure discards that provider's partial facts and tries
+the same complete source batch on the next compatible provider. No next chunk
+starts until the successful fact stream has fully closed. Normal interactive
+chat is still streamed directly; it is not restarted after partial text.
+
+Map and reduce payloads are capped at 6,000 UTF-8 bytes when Groq is primary or
+an eligible fallback, otherwise 20,000 bytes, further bounded by the context
+budget. Byte limits are conservative character limits. Source chunks remain
+separate map requests; caps only split oversized inputs and never truncate.
+Checkpoints include the effective budget so changing provider limits cannot
+silently skip newly split batches. Fallbacks still require a compatible context
+window; full chat history is not silently removed to force a small model to fit.
+
+The existing three-attempt sequential queue retains a 15-second minimum wait,
+not five seconds, and honors longer provider Retry-After values even when the
+browser chain is exhausted. Chunk errors now include the failing chunk number,
+underlying error/status and stage. Provider switches are logged with source,
+destination and failure category/status, without keys or document content.
+Gemini messages merge system instructions/evidence at the top and combine
+adjacent same-role turns, preserving text/image parts and conversational order.
+
+Targeted retrieval uses the top five **relevant** chunks; fewer than five are
+returned when fewer matches exist. Unrelated chunks are not added to meet a
+numeric quota. Hover the turn's retrieval status for source names, chunk IDs,
+scores and full retrieved text. This diagnostic is stored locally with the
+turn, not sent to a logging service. Worker indexing/retrieval failures appear
+as visible stage-specific errors. Evidence is labeled untrusted and the system
+instruction requires context-only answers or “I don't know.” Prompting cannot
+guarantee that every live model obeys this instruction.
+
+Regression coverage includes three uploaded-file envelopes through the real
+keyword worker/store and report path, Batch 2 HTTP 429 fallback before Batch 3,
+partial-stream fallback without partial facts, native Gemini role normalization,
+Unicode batch limits, and stalled/malformed/marker variants. Upload envelopes and
+provider replies are mocked in these integrations; no live-provider comprehension,
+50-file real-browser performance, or perfect extraction claim is implied.
