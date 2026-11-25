@@ -1,3 +1,5 @@
+> **Transport update:** The shipped browser entry now uses browser-owned provider keys and direct provider requests. See [client-providers.md](client-providers.md). Node proxy/native-fallback configuration below describes the retained legacy server path, not the default browser transport.
+
 # Device-aware browser-local attachment RAG
 
 ## Status and setup

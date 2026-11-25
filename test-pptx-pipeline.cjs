@@ -679,20 +679,21 @@ return { downloadPptx, isBusy: () => pptxBusy };
 
   /* Reloading an interrupted message must not let DOC/PDF's tolerant
      recovery turn slide JSON into some other file, or lose a saved deck. */
-  const loadMessages = new Function("storedMessages", "extractPptxOps", "extractPdfOps", "extractDocOps", `
+  const loadMessages = new (Object.getPrototypeOf(async function () {}).constructor)("storedMessages", "extractPptxOps", "extractPdfOps", "extractDocOps", `
+const client = null;
 const CFG = { storeKey: "test" }, defaults = {}, localStorage = { getItem: () => JSON.stringify({ chats: [{ id: "chat", msgs: storedMessages }], webLinked: true }) };
 const S = { settings: {} }, parseDueText = () => null;
 const safeDocxName = (name) => name, docTemplateKey = (name) => name;
 const condenseDocumentPlan = (text) => text, deriveDocumentPlan = () => "Document";
 ${extract("load")}
-load(); return S.chats[0].msgs;
+await load(); return S.chats[0].msgs;
 `);
   const docShapedDeck = { ...clone(DATA), template: "document", data: { title: "Not a Word operation" } };
   const rawDeck = "Plan.\n" + fence(docShapedDeck);
   const rawLegacy = "Old plan.\n" + fence(oldModel);
   const rawMixedDoc = fence(DATA) + "\n" + fence(docData, "document");
   const rawMixedPdf = '```pptx\n{"filename":"bad.pptx",}\n```\n' + fence(pdfData, "pdf");
-  const restored = loadMessages([
+  const restored = await loadMessages([
     { role: "assistant", content: rawDeck },
     { role: "assistant", content: rawDeck, pptx: { filename: "saved.pptx", html: SLIDE1 } },
     { role: "assistant", content: rawMixedDoc },

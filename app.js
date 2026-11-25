@@ -1,10 +1,12 @@
 /* No beforeunload reload banner: it cannot distinguish a user refresh from an automatic reload. */
 /* ============================================================
    OpenChat — client. No frameworks, no dependencies.
-   Talks to ./api/* (see server.js). The model key lives server-side.
+   Provider keys and chat transport are browser-owned (js/client-runtime.js).
    ============================================================ */
 (async () => {
   "use strict";
+  const client = window.OpenChatClient;
+  const fetch = (...args) => client ? client.request(...args) : window.fetch(...args);
   cleanupAppServiceWorkers();
 
   /* ---------------------------------------------------------
@@ -379,6 +381,7 @@
     st.collapsed = boolean(st.collapsed, defaults.collapsed);
     st.sidebarHiddenV2 = boolean(st.sidebarHiddenV2, defaults.sidebarHiddenV2);
     st.model = typeof st.model === "string" ? st.model : "";
+    st.isAuto = typeof st.isAuto === "boolean" ? st.isAuto : !st.model;
     st.memory = typeof st.memory === "string" ? st.memory : "";
     return st;
   }
@@ -547,12 +550,15 @@
   /* ---------------------------------------------------------
      2. storage
      --------------------------------------------------------- */
-  function load() {
+  let stateReadFailed = false;
+  async function load() {
     try {
-      const raw = localStorage.getItem(CFG.storeKey);
+      const stored = client ? await client.loadState() : null;
+      const raw = stored ? JSON.stringify(stored) : localStorage.getItem(CFG.storeKey);
       if (!raw) return;
       let d = JSON.parse(raw);
       if (!d || typeof d !== "object") d = {};
+      if (client && !stored) await client.saveState(d);
       S.chats = Array.isArray(d.chats)
         ? d.chats.map((chat) => {
             if (!chat || !Array.isArray(chat.msgs)) return chat;
@@ -622,6 +628,10 @@
       S.activeChatId = typeof d.activeChatId === "string" ? d.activeChatId : null;
     } catch (e) {
       console.warn("state load failed", e);
+      if (client) {
+        stateReadFailed = true;
+        toast("Could not load browser history. Close other tabs and check storage permissions. Existing history will not be overwritten.");
+      }
     }
     // first run (or an old install) -> the side menu starts hidden
     if (typeof S.settings.collapsed !== "boolean") S.settings.collapsed = true;
@@ -700,7 +710,7 @@
       try {
         /* hidden tool turns make the model remember what it ran, but
            they are not part of the conversation and never need to be stored */
-        const chats = S.chats.slice(-CFG.maxChats).map((c) => ({
+        const chats = (client ? S.chats : S.chats.slice(-CFG.maxChats)).map((c) => ({
           ...c,
           msgs: (c.msgs || []).filter((m) => !m.hidden),
         }));
@@ -715,6 +725,10 @@
           settings: S.settings,
           activeChatId: S.activeChatId,
         };
+        if (client) {
+          if (stateReadFailed) return;
+          return client.saveState(payload).catch(() => toast("Chat could not be saved. Browser storage is unavailable or full; export your chat before closing."));
+        }
         let json = JSON.stringify(payload);
         /* Shrink in one pass: chats are kept newest-first and dropped one
            at a time — the old loop re-serialised the whole payload on every
@@ -795,7 +809,7 @@
         console.warn("state save failed", e);
       }
     };
-    if (now) doIt();
+    if (now || client) return doIt();
     else saveTimer = setTimeout(doIt, 400);
   }
 
@@ -2387,6 +2401,7 @@ When the user asks about the upload/file size limit, answer with these numbers: 
   void ragModule().catch(() => {}); // Small capability gate only; no worker/model load at startup.
   // The server validates compatible backups and appends a paid model only if configured.
   function fallbackModelsFor(primary) {
+    if (client) return [primary].filter(Boolean);
     const info = S.models.find(m => m.id === primary);
     const backup = info && S.models.find(m => m.id !== primary && m.id.endsWith(":free") &&
       m.ctx >= info.ctx && (!info.vision || m.vision) && (!info.tools || m.tools) &&
@@ -2395,10 +2410,11 @@ When the user asks about the upload/file size limit, answer with these numbers: 
   }
   async function ragSummarize(text, query, model, signal, phase = 'map') {
     const { extractFacts } = await import("./js/rag-api.js");
-    return extractFacts(text, query, { models: fallbackModelsFor(model), signal, phase });
+    return extractFacts(text, query, { models: fallbackModelsFor(model), signal, phase, fetchImpl: fetch });
   }
 
   async function send(text, opts = {}) {
+    if (client && !client.ready()) { client.showKeys(); return; }
     if (sendPreparing) {
       toast("Preparing the selected attachments — please wait.");
       return;
@@ -2698,7 +2714,9 @@ Never explain. Output only the JSON.`;
 
   async function stream(chat, opts = {}) {
     const models = S.models;
-    const model = opts.model || S.settings.model || (models[0] && models[0].id);
+    const requestPrompt = String(opts.trigger || [...(opts.history || chat.msgs)].reverse().find(m => m.role === "user")?.content || "");
+    const sourceTokens = Math.ceil((opts.history || chat.msgs).reduce((n, m) => n + String(m.content || "").length + (m.files || []).reduce((k, f) => k + String(f.text || "").length, 0), 0) / 3);
+    const model = opts.model || (client && S.settings.isAuto ? client.choose(requestPrompt, sourceTokens)?.id : S.settings.model) || (models[0] && models[0].id);
     // Keep this turn's request, even if another turn starts during the async
     // presentation fit check (or an older message is being regenerated).
     const requestUser = opts.detectUser || [...(opts.history || chat.msgs)].reverse().find((m) => m.role === "user");
@@ -3677,6 +3695,7 @@ Never explain. Output only the JSON.`;
     const cur = activeChat();
     if (chatId && cur && cur.id !== chatId) return; // belongs to another chat
     const btn = $("#btnSend");
+    btn.disabled = Boolean(client && !b && !client.ready());
     btn.classList.toggle("stop", b);
     btn.innerHTML = icon(b ? "i-stop" : "i-send");
     btn.setAttribute("aria-label", b ? "Stop generating" : "Send message");
@@ -4806,7 +4825,7 @@ Never explain. Output only the JSON.`;
       </div>`;
     openSheet(
       "Settings",
-      `<div class="rowset collapsible" id="appearanceHead" role="button" tabindex="0" aria-expanded="false">
+      `${client ? '<section><h3>Provider API keys</h3><p>Keys are stored only in this browser. Usage may incur provider charges.</p><button class="btn" id="manageProviderKeys">Manage masked keys</button></section>' : ""}<div class="rowset collapsible" id="appearanceHead" role="button" tabindex="0" aria-expanded="false">
          <div class="lbl"><b>Appearance</b><small>Tap to view colours, canvas and text settings</small></div>
          <svg class="ic sm sc-caret"><use href="#i-caret"/></svg>
        </div>
@@ -4814,7 +4833,7 @@ Never explain. Output only the JSON.`;
        <div class="settings-group-label">Assistant &amp; data</div>
          <div class="rowset">
            <div class="lbl"><b>Web search</b><small>${esc(
-             "Claude will automatically search the web when it determines it needs current information"
+             client ? "Unavailable in browser-only mode" : "Claude will automatically search the web when it determines it needs current information"
            )}</small></div>
            <div class="switch" role="switch" id="swWeb" aria-checked="${st.web}"></div>
          </div>
@@ -4832,7 +4851,7 @@ Never explain. Output only the JSON.`;
          <div class="switch" role="switch" id="swThink" aria-checked="${st.think}"></div>
        </div>
         <div class="rowset">
-          <div class="lbl"><b>Model</b><small>${S.settings.model ? esc(S.settings.model) : "Automatic (first free model)"}</small></div>
+          <div class="lbl"><b>Model</b><small>${S.settings.model ? esc(S.settings.model) : "Automatic (task-aware provider router)"}</small></div>
           <button class="btn ghost" id="btnSheetModel">Change</button>
         </div>
          <div class="rowset">
@@ -4853,7 +4872,7 @@ Never explain. Output only the JSON.`;
       <div class="sc-list" id="shortcutList" hidden>
         ${shortcutCardsHtml()}
       </div>
-      <p style="color:var(--faint);font-size:12px;padding:4px 2px 0">Server: ${S.keyOk ? "key loaded" : "<b>no key</b> — set OPENROUTER_API_KEY"} · version 1</p>`,
+      <p style="color:var(--faint);font-size:12px;padding:4px 2px 0">${client ? "Browser providers: " + (client.ready() ? "keys saved locally" : "add keys above") : "Server: " + (S.keyOk ? "key loaded" : "no key") } · version 1</p>`,
       () => {
         on($("#segTheme"), "click", (e) => {
           const b = e.target.closest("button[data-v]");
@@ -4907,8 +4926,8 @@ Never explain. Output only the JSON.`;
         bindSwitch("#swWrap", "wrap");
         bindSwitch("#swAnim", "anim");
         bindSwitch("#swSound", "sounds");
-        bindSwitch("#swWeb", "web");
-        bindSwitch("#swWebAuto", "webAuto");
+        if (!client) { bindSwitch("#swWeb", "web"); bindSwitch("#swWebAuto", "webAuto"); }
+        else { $("#swWeb").setAttribute("aria-disabled", "true"); $("#swWebAuto").setAttribute("aria-disabled", "true"); }
         bindSwitch("#swThink", "think");
         on($("#btnSheetModel"), "click", () => sheetModels());
         on($("#btnAbout"), "click", () => sheetAbout());
@@ -4933,13 +4952,14 @@ Never explain. Output only the JSON.`;
         };
         bindCollapsible("#appearanceHead", "#appearanceList");
         bindCollapsible("#scHead", "#shortcutList");
-        on($("#btnClear"), "click", () => {
+        on($("#btnClear"), "click", async () => {
           if (!confirm("Delete every chat, project, task and artifact stored in this browser?")) return;
           for (const live of streams.values()) {
             try { live.ctrl.abort(); } catch {}
           }
           streams.clear();
           cancelApproval();
+          if (client) await client.clearState();
           localStorage.removeItem(CFG.storeKey);
           location.reload();
         });
@@ -4949,12 +4969,12 @@ Never explain. Output only the JSON.`;
 
   function sheetModels() {
     if (!S.models.length) {
-      openSheet("Models", `<div class="list-empty">No free models available.<br>Set OPENROUTER_API_KEY on the server and restart, then try again.</div>`);
+      openSheet("Models", `<div class="list-empty">No free models available.<br>Add provider keys in Settings, then reopen the model picker.</div>`);
       return;
     }
     openSheet(
       "Choose a model",
-      `<div class="list-pick">${S.models
+      `<div class="list-pick"><button data-auto="true" class="${S.settings.isAuto ? "on" : ""}">Auto — choose by task</button>${S.models
         .map(
           (m) =>
             `<button data-id="${esc(m.id)}" class="${S.settings.model === m.id ? "on" : ""}">
@@ -4965,10 +4985,13 @@ Never explain. Output only the JSON.`;
         .join("")}</div>`,
       (root) => {
         on(root, "click", (e) => {
+          const auto = e.target.closest("button[data-auto]");
+          if (auto) { S.settings.isAuto = true; S.settings.model = ""; save(true); updateModelLabel(); closeSheet(); return; }
           const b = e.target.closest("button[data-id]");
           if (!b) return;
+          S.settings.isAuto = false;
           S.settings.model = b.dataset.id;
-          save();
+          save(true);
           updateModelLabel();
           closeSheet();
           toast("Model: " + b.dataset.id.replace(/:free$/, ""));
@@ -6448,7 +6471,7 @@ Before generating the payload, design the document for its audience and purpose:
   }
   function updateModelLabel() {
     const m = S.models.find((x) => x.id === S.settings.model);
-    $("#modelLabel").textContent = m ? m.name.replace(/:free$/i, "") : S.keyOk ? "Auto model" : "No key";
+    $("#modelLabel").textContent = client ? (S.settings.isAuto ? "Auto · smart router" : (m?.name || S.settings.model || "Choose a model")) : m ? m.name.replace(/:free$/i, "") : S.keyOk ? "Auto model" : "No key";
   }
 
   function toggleIncognito() {
@@ -10406,6 +10429,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       $("#input").focus();
     });
     on($("#btnSettings"), "click", sheetSettings);
+    on(document, "click", event => { if (event.target.closest?.("#manageProviderKeys") && client) { closeSheet(); client.showKeys(); } });
     on($("#btnModel"), "click", sheetModels);
     on($("#projChip"), "click", () => {
       const p = ensureProject();
@@ -10966,8 +10990,9 @@ Rules: only save personal, durable facts about the user — never secrets, crede
   }
 
   async function init() {
-    load();
+    await load();
     normalizeState();
+    if (client) { client.configure(() => S.settings); S.settings.web = false; }
     memLoad();
     applySettings();
     wire();
@@ -10984,8 +11009,20 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       S.keyOk = false;
     }
     updateModelLabel();
-    if (S.keyOk) loadModels();
+    if (S.keyOk) await loadModels();
+    else if (client) client.showKeys();
     else toast("No server key — chats will fail until one is set");
+    if (client) {
+      on(window, "provider-keys-changed", async () => { S.keyOk = client.ready(); await loadModels(); syncComposer(); });
+      on(window, "provider-status", event => {
+        let status = $("#providerStatus");
+        if (!status) { status = document.createElement("div"); status.id = "providerStatus"; status.setAttribute("role", "status"); $(".composer-meta").appendChild(status); }
+        status.textContent = event.detail;
+      });
+      on(window, "pagehide", () => save(true));
+      const web = $("#btnWeb"); if (web) { web.disabled = true; web.title = "Server web tools are unavailable in browser-only mode"; }
+      if (location.protocol === "file:") toast("For RAG and modules, serve this folder over localhost HTTP. Keys and chat requests still go directly to providers.");
+    }
 
     // the web search switch lives on the server - follow it
     await readWebFeature();
