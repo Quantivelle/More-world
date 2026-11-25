@@ -55,6 +55,7 @@ test('keyword worker indexes, persists, scopes and retrieves without any model f
   assert.equal((await request('batches', { files: [space, cooking] })).join('').includes('180 C'), true);
   const many = await request('index', { name: 'Many', text: ('saffron recipe ' + 'x'.repeat(470) + '.').repeat(30) });
   const second = await request('index', { name: 'Second', text: ('saffron cake ' + 'y'.repeat(470) + '.').repeat(25) });
+  assert.equal((await request('retrieve', { query: 'saffron', files: [many, second, space] })).length, 5);
   const selection = await request('synthesis-texts', { files: [many, second, space], query: 'saffron', exhaustive: false });
   assert.equal(selection.selected, 21);
   assert.equal(selection.texts.filter(t => t.startsWith('[Many]')).length, 10);

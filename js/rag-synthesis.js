@@ -66,19 +66,23 @@ export async function resilient(task, options = {}) {
   }
 }
 const checkpoints = new Map();
-export async function synthesize(texts, { context, extract, reduce = extract, signal, onStatus = () => {}, wait, now, jobKey }) {
-  const budget = batchBudget(context);
+export async function synthesize(texts, { context, extract, reduce = extract, signal, onStatus = () => {}, wait, now, jobKey, provider, fallbackProviders = [] }) {
+  // Bound every possible fallback, not just the primary's advertised context.
+  // Bytes conservatively bound characters too (including non-ASCII text).
+  const cap = [provider, ...fallbackProviders].includes('groq') ? 6000 : 20000;
+  const budget = Math.min(batchBudget(context), cap);
   // One selected source chunk per map call. Split only an oversized chunk for safety;
   // never coalesce separate source chunks into a single extraction request.
   const batches = [];
   for (const text of texts) {
     for (const batch of packTexts([text], budget)) batches.push(batch);
   }
-  let results = jobKey && checkpoints.get(jobKey);
+  const checkpointKey = jobKey && JSON.stringify([jobKey, budget]);
+  let results = checkpointKey && checkpoints.get(checkpointKey);
   if (!results) {
     results = [];
     if (jobKey) {
-      checkpoints.set(jobKey, results);
+      checkpoints.set(checkpointKey, results);
       // Bound session memory; oldest jobs can be re-extracted, never silently omitted.
       if (checkpoints.size > 3) checkpoints.delete(checkpoints.keys().next().value);
     }
@@ -103,7 +107,7 @@ export async function synthesize(texts, { context, extract, reduce = extract, si
         error.pending = batches.slice(i);
         if (shouldStop(error, signal) || retries === 3) {
           if (!signal?.aborted) {
-            error.userMessage = `Failed to process chunk ${i + 1} after ${retries} attempt${retries === 1 ? '' : 's'}. Pausing.`;
+            error.userMessage = `Failed to process chunk ${i + 1} after ${retries} attempt${retries === 1 ? '' : 's'}: ${error.message}. Pausing.`;
             onStatus(error.userMessage);
           }
           throw error;

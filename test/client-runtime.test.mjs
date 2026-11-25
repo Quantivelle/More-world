@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { JSDOM } from 'jsdom';
+import * as streamModule from '../js/rag-stream.js';
 import { IDBFactory } from 'fake-indexeddb';
 const runtime = fs.readFileSync('js/client-runtime.js', 'utf8');
 const html = fs.readFileSync('index.html', 'utf8');
@@ -35,10 +36,12 @@ async function boot({ db = new IDBFactory(), storage = {}, api = fakeApi(), app 
   Object.assign(w, { indexedDB: db, fetch: api.fetch, TextEncoder, TextDecoder, AbortController, ReadableStream, Response, Headers, Blob, File });
   w.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
   w.URL.createObjectURL = () => 'blob:test'; w.URL.revokeObjectURL = () => {};
-  w.eval(runtime);
+  w.__streamModule = streamModule;
+  w.eval(runtime.replace("import(new URL('./rag-stream.js', RUNTIME_URL).href)", 'Promise.resolve(window.__streamModule)'));
   if (app) {
     w.__load = async path => {
       if (path in modules) return modules[path];
+      if (path === './js/rag-stream.js') return streamModule;
       if (path === './js/rag-client.js') return { modeLabel: 'Keyword Search' };
       if (path === './js/extract.js') return { EXTRACT_TOOL_SCHEMAS: [], extractAny: async () => ({ text: '' }) };
       throw new Error('Not needed in plain chat test: ' + path);
@@ -317,4 +320,82 @@ test('composer preserves system prompt, full conversation and shared IndexedDB e
   assert.ok(JSON.parse(last.options.body).messages.some(m => m.role === 'system' && m.content.includes('180 C.')));
   assert.deepEqual(await rowsFor(ref.id), beforeRows);
   assert.equal((await request('index', file)).id, ref.id);
+});
+
+test('Batch 2 fails over within sequential synthesis; mixed provider SSE completes before Batch 3', async t => {
+  const { synthesize } = await import('../js/rag-synthesis.js');
+  const { extractFacts } = await import('../js/rag-api.js');
+  const api = fakeApi(), original = api.fetch, events = [];
+  let active = 0, peak = 0;
+  api.fetch = async (url, options = {}) => {
+    if (!String(url).endsWith('/chat/completions')) return original(url, options);
+    const body = JSON.parse(options.body);
+    const evidence = JSON.parse(body.messages.find(m => m.role === 'user').content).evidence.trim();
+    const provider = String(url).includes('openrouter') ? 'OpenRouter' : 'Groq';
+    events.push(provider + ':' + evidence);
+    if (provider === 'OpenRouter' && evidence === 'File2') return Response.json({ error: 'rate limit' }, { status: 429 });
+    active++; peak = Math.max(peak, active);
+    return new Response(new ReadableStream({ async start(controller) {
+      controller.enqueue(new TextEncoder().encode('data: ' + JSON.stringify({ choices: [{ delta: { content: 'Fact ' + evidence } }] }) + '\r\n\r\ndata: [DONE]'));
+      await pause(5); active--; events.push('EOF:' + evidence); controller.close();
+    } }));
+  };
+  const ctx = await boot({ api }); t.after(() => ctx.dom.window.close());
+  const client = ctx.w.OpenChatClient; client.saveKeys(goodKeys);
+  client.configure(() => ({ autoModel: false, modelId: 'openrouter::test/primary:free' }));
+  const result = await synthesize(['File1', 'File2', 'File3'], { context: 32000,
+    extract: text => extractFacts(text, 'Summary', { models: [], fetchImpl: client.request }),
+  });
+  assert.equal(result.batches, 3);
+  assert.equal(result.master, 'Fact File1\nFact File2\nFact File3');
+  assert.equal(peak, 1);
+  assert.deepEqual(events, ['OpenRouter:File1', 'EOF:File1', 'OpenRouter:File2', 'Groq:File2', 'EOF:File2', 'OpenRouter:File3', 'EOF:File3']);
+});
+
+test('partial fact streams are discarded and retried on a fallback for the same chunk', async t => {
+  const { extractFacts } = await import('../js/rag-api.js');
+  const api = fakeApi(), original = api.fetch, attempts = [];
+  api.fetch = async (url, options = {}) => {
+    if (!String(url).endsWith('/chat/completions')) return original(url, options);
+    attempts.push(String(url));
+    if (String(url).includes('openrouter')) return new Response('data: {"choices":[{"delta":{"content":"PARTIAL DO NOT KEEP"}}]}\n\ndata: {"error":{"message":"rate limited","code":429}}\n');
+    return new Response('data: {"choices":[{"delta":{"content":"Complete facts"},"finish_reason":"stop"}]}');
+  };
+  const ctx = await boot({ api }); t.after(() => ctx.dom.window.close());
+  const client = ctx.w.OpenChatClient; client.saveKeys(goodKeys);
+  client.configure(() => ({ autoModel: false, modelId: 'openrouter::test/primary:free' }));
+  assert.equal(await extractFacts('Whole original chunk', 'query', { models: [], fetchImpl: client.request }), 'Complete facts');
+  assert.equal(attempts.length, 2); assert.match(attempts[1], /groq/);
+});
+
+test('Gemini merges system evidence and consecutive roles without losing text or image parts', () => {
+  const messages = [{ role: 'system', content: 'Shared system' }, { role: 'user', content: 'Question' },
+    { role: 'system', content: 'Strict file evidence' }, { role: 'user', content: [{ type: 'image_url', image_url: { url: 'data:image/png;base64,abc' } }] },
+    { role: 'assistant', content: 'First' }, { role: 'assistant', content: 'Second' }, { role: 'user', content: 'Followup' }];
+  const snapshot = JSON.stringify(messages), normalized = streamModule.geminiMessages(messages);
+  assert.deepEqual(normalized.map(m => m.role), ['system', 'user', 'assistant', 'user']);
+  assert.equal(normalized[0].content, 'Shared system\n\nStrict file evidence');
+  assert.equal(normalized[1].content[0].text, 'Question');
+  assert.equal(normalized[1].content[1].image_url.url, 'data:image/png;base64,abc');
+  assert.equal(normalized[2].content, 'First\n\nSecond');
+  assert.equal(JSON.stringify(messages), snapshot);
+});
+
+test('exhausted extraction chain retains provider statuses and the longest retry-after', async t => {
+  const { extractFacts } = await import('../js/rag-api.js');
+  const api = fakeApi(), original = api.fetch;
+  api.fetch = async (url, options) => String(url).endsWith('/chat/completions')
+    ? Response.json({ error: 'limited' }, { status: 429, headers: { 'retry-after': String(url).includes('groq') ? '90' : '20' } })
+    : original(url, options);
+  const ctx = await boot({ api }); t.after(() => ctx.dom.window.close());
+  ctx.w.OpenChatClient.saveKeys(goodKeys);
+  ctx.w.OpenChatClient.configure(() => ({ autoModel: false, modelId: 'openrouter::test/primary:free' }));
+  await assert.rejects(extractFacts('source', 'query', { models: [], fetchImpl: ctx.w.OpenChatClient.request }), error => {
+    assert.equal(error.status, 503);
+    assert.equal(error.headers.get('retry-after'), '90');
+    assert.match(error.message, /OpenRouter HTTP 429/);
+    assert.match(error.message, /Groq HTTP 429/);
+    assert.match(error.message, /Google Gemini HTTP 429/);
+    return true;
+  });
 });

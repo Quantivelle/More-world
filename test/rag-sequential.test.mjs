@@ -111,5 +111,31 @@ test('exactly three failed map attempts retain pending chunks and never generate
   assert.deepEqual(waits, [15000, 15000]);
   assert.equal(final, false);
   assert.ok(statuses.includes('Processing chunk 1 of 3...'));
-  assert.equal(statuses.at(-1), 'Failed to process chunk 2 after 3 attempts. Pausing.');
+  assert.equal(statuses.at(-1), 'Failed to process chunk 2 after 3 attempts: rate limited. Pausing.');
+});
+
+test('OpenAI-compatible extraction accepts DONE without finish_reason and stop without DONE', async () => {
+  for (const ending of ['\ndata: [DONE]', '\ndata: {"choices":[{"delta":{},"finish_reason":"stop"}]}']) {
+    const body = 'data: {"choices":[{"delta":{"content":"Verified evidence"}}]}' + ending;
+    assert.equal(await extractFacts('source', 'query', { models: [], fetchImpl: async () => new Response(body) }), 'Verified evidence');
+  }
+});
+
+test('malformed, in-band error, missing completion and empty streams fail instead of accepting partial facts', async () => {
+  for (const body of [
+    'data: {not json}\n',
+    'data: {"error":{"message":"Provider quota exhausted","code":429}}\n',
+    'data: {"choices":[{"delta":{"content":"partial"}}]}\n',
+    'data: [DONE]\n',
+  ]) {
+    await assert.rejects(extractFacts('source', 'query', { models: [], fetchImpl: async () => new Response(body) }), /Malformed|quota exhausted|incomplete/);
+  }
+});
+
+test('stalled fact stream times out and cancels before a retry can start', async () => {
+  const { readCompletion } = await import('../js/rag-stream.js');
+  let cancelled = false;
+  const body = new ReadableStream({ cancel() { cancelled = true; } });
+  await assert.rejects(readCompletion(body, { idleTimeout: 5 }), /idle timeout/);
+  assert.equal(cancelled, true);
 });

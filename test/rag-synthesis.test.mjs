@@ -99,3 +99,14 @@ test('large master uses a separate consolidation phase, not fact extraction agai
   assert.ok(stages.includes('reduce'));
   assert.ok(result.master.includes('consolidated facts'));
 });
+
+test('provider-aware map budgets preserve all input, cap Groq and Groq fallbacks at 6000 bytes', async () => {
+  for (const options of [{ provider: 'groq' }, { provider: 'openrouter', fallbackProviders: ['groq', 'gemini'] }, { provider: 'gemini' }]) {
+    const source = 'हिंदी 😀 source '.repeat(2400), batches = [];
+    await synthesize([source], { context: 1000000, ...options, extract: async text => { batches.push(text); return 'facts'; } });
+    const cap = options.provider === 'gemini' ? 20000 : 6000;
+    assert.ok(batches.length > 1);
+    assert.ok(batches.every(text => tokens(text) <= cap));
+    assert.equal(batches.join('').replaceAll('\n', ''), source);
+  }
+});
