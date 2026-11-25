@@ -21,7 +21,7 @@ On a new browser profile, a dismissible onboarding dialog asks for:
 
 * OpenRouter: https://openrouter.ai/keys
 * Groq: https://console.groq.com/keys
-* Cerebras: https://cloud.cerebras.ai/platform/api-keys
+* Google Gemini: https://aistudio.google.com/apikey
 
 Sending is blocked until all three fields contain at least 12 non-space characters.
 This is a **format check, not proof the credentials are valid**. Providers authenticate
@@ -39,28 +39,42 @@ that contain localStorage dumps. Provider use may incur charges, including fallb
 
 ## Models and fallback
 
-Catalogs come directly from the three providers' `/models` endpoints. OpenRouter entries
-are restricted to `:free` models; Groq/Cerebras models use those providers' own billing
-and availability. No potentially retired model IDs are hard-coded. IDs are namespaced as
-`provider::remote-model-id` so a model from one service cannot be accidentally sent to
-another service. Legacy unprefixed manual IDs are treated as OpenRouter IDs.
+Catalogs come directly from all three providers' `/models` endpoints. Gemini uses
+`https://generativelanguage.googleapis.com/v1beta/openai` and strips a catalog `models/`
+prefix before sending a completion request. IDs are namespaced as
+`provider::remote-model-id`; legacy unprefixed manual IDs are treated as OpenRouter IDs.
 
-Manual selection sets `settings.isAuto = false` and immediately saves the exact model ID.
-Reload does not replace it with Auto, even if a catalog is temporarily unavailable.
-That model is tried first; only a failed connection/request triggers a provider fallback.
-400 validation/token errors are returned for normal error recovery, not silently hidden.
-The chain is the selected provider, then remaining OpenRouter/Groq/Cerebras providers in
-that order, one compatible available model per provider. Images require a vision-capable
-backup and context checks use the current request size, not the primary's advertised
-maximum. Stop aborts active completion requests. There is no automatic mid-stream failover
-after partial output starts. Extraction's bounded retry remains responsible for incomplete
-streams. “Connected via Groq” (or another provider) appears near the composer.
+**Show Free Models Only** appears above the picker, defaults ON, and persists in settings.
+It filters both the picker and automatic/fallback routing, without truncating fetched
+catalogs. ON includes OpenRouter `:free` IDs, Groq `llama-3.1-8b-instant` and
+`llama-3.3-70b-versatile`, and Gemini `gemini-2.5-flash`. These are free-tier candidates,
+not a promise of zero charges, no-card access, unlimited usage, or fixed quotas. Provider
+account eligibility, pricing and availability control actual usage. OFF exposes every
+returned catalog entry; providers may reject non-chat entries or charge for requests.
+If a saved manual model is hidden after switching ON, sending is blocked with an explicit
+error until a free model is chosen or the filter is disabled. Selection is not reset.
 
-Auto mode uses only the models available in the loaded catalogs:
+Manual selection sets `settings.autoModel = false` and `settings.modelId` to the exact ID.
+Legacy `isAuto`/`model` aliases are migrated and synchronized. Reload preserves selection,
+even if a catalog is temporarily unavailable. That model is tried first; failed requests
+(including 429) trigger compatible provider fallbacks. For a manual OpenRouter model the
+preferred chain is OpenRouter → Groq `llama-3.1-8b-instant` → Gemini `gemini-2.5-flash`.
+Each fallback must be in the catalog, pass the free filter, and meet context/image checks;
+if a preferred model is unavailable, another eligible compatible entry may be used.
+Manual Groq/Gemini choices remain primary. HTTP 400 validation/token errors are returned,
+not hidden by failover. Stop aborts active requests; no mid-stream failover occurs after
+partial output starts. Extraction's bounded retry handles incomplete streams.
 
-* Estimated input above 50,000 tokens → largest advertised context window.
-* Code-like requests → an available coder/Qwen model, preferring Cerebras.
-* Ordinary chat → a Groq 8B/instant model when available, then another available model.
+Auto uses only eligible available models:
+
+* Estimated input above 50,000 tokens → Gemini 2.5 Flash when its context fits (1,000,000
+  token fallback metadata), otherwise the largest advertised context window.
+* Ordinary and code chat → Groq Llama 3.1 8B instant when available, then an eligible model.
+
+The status identifies the selection, e.g. `Auto-selected: Llama 3.1 8B (Groq)`, and the
+provider actually being attempted. Existing Cerebras credentials are not repurposed as
+Gemini keys: onboarding preserves OpenRouter/Groq fields and requests a Gemini key.
+Saving replaces the old credential record with only the three current provider keys.
 
 The size estimate is not a model-specific tokenizer, and no speed/quality guarantee is
 claimed. The selected model/provider is displayed while connecting. A subsequent fallback
@@ -100,12 +114,14 @@ CORS policies. No application keys are transmitted to a server to restore those 
 Run `npm run test:all`. Runtime integration tests use mocked HTTPS providers, JSDOM and
 fake IndexedDB. They cover first-run gating, masked key inputs, saving/reloading keys,
 manual selection across reload, composer-to-reply history reload, OpenRouter 429 → Groq,
+Groq 429 → Gemini, free/all filtering and persistence, retired-key migration,
 correct Authorization separation, Auto routing, large snapshots, invalid input, and legacy
 history migration. Existing RAG and server tests still run. No live key, paid API call,
 real browser CORS test, or provider credential validation was performed in the sandbox.
 
 Local smoke test: enter your keys, select a model manually, send a short message, reload,
-and check both history and selection. Select Auto and try a code question. In Network,
+and check both history and selection. Toggle Show Free Models Only OFF/ON and verify
+all/free catalog entries and persistence after reload. Select Auto and try a short question. In Network,
 confirm completion requests go to provider HTTPS origins, not `/api/chat`. Then attach
 files and exercise targeted RAG and an all-file summary. Check the visible provider/mode
 labels and report exact provider HTTP/CORS errors if a live request fails.

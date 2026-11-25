@@ -380,8 +380,10 @@
     st.think = boolean(st.think, defaults.think);
     st.collapsed = boolean(st.collapsed, defaults.collapsed);
     st.sidebarHiddenV2 = boolean(st.sidebarHiddenV2, defaults.sidebarHiddenV2);
-    st.model = typeof st.model === "string" ? st.model : "";
-    st.isAuto = typeof st.isAuto === "boolean" ? st.isAuto : !st.model;
+    st.modelId = typeof st.modelId === "string" ? st.modelId : typeof st.model === "string" ? st.model : "";
+    st.autoModel = typeof st.autoModel === "boolean" ? st.autoModel : typeof st.isAuto === "boolean" ? st.isAuto : !st.modelId;
+    st.model = st.modelId; st.isAuto = st.autoModel; // Legacy helpers read these aliases.
+    st.freeModelsOnly = typeof st.freeModelsOnly === "boolean" ? st.freeModelsOnly : true;
     st.memory = typeof st.memory === "string" ? st.memory : "";
     return st;
   }
@@ -4972,9 +4974,10 @@ Never explain. Output only the JSON.`;
       openSheet("Models", `<div class="list-empty">No free models available.<br>Add provider keys in Settings, then reopen the model picker.</div>`);
       return;
     }
+    const visibleModels = client && S.settings.freeModelsOnly !== false ? S.models.filter(m => client.isFreeModel(m)) : S.models;
     openSheet(
       "Choose a model",
-      `<div class="list-pick"><button data-auto="true" class="${S.settings.isAuto ? "on" : ""}">Auto — choose by task</button>${S.models
+      `${client ? `<label class="model-filter"><input type="checkbox" id="freeModelsOnly" ${S.settings.freeModelsOnly !== false ? "checked" : ""}> Show Free Models Only</label><p class="field-note">Free-tier availability and quotas vary by account. All models may incur charges when this filter is off.</p>` : ""}<div class="list-pick"><button data-auto="true" class="${S.settings.isAuto ? "on" : ""}">Auto — choose by task</button>${visibleModels
         .map(
           (m) =>
             `<button data-id="${esc(m.id)}" class="${S.settings.model === m.id ? "on" : ""}">
@@ -4984,13 +4987,17 @@ Never explain. Output only the JSON.`;
         )
         .join("")}</div>`,
       (root) => {
+        on($("#freeModelsOnly"), "change", event => {
+          S.settings.freeModelsOnly = event.target.checked;
+          save(true); sheetModels();
+        });
         on(root, "click", (e) => {
           const auto = e.target.closest("button[data-auto]");
-          if (auto) { S.settings.isAuto = true; S.settings.model = ""; save(true); updateModelLabel(); closeSheet(); return; }
+          if (auto) { S.settings.autoModel = S.settings.isAuto = true; S.settings.modelId = S.settings.model = ""; save(true); updateModelLabel(); closeSheet(); return; }
           const b = e.target.closest("button[data-id]");
           if (!b) return;
-          S.settings.isAuto = false;
-          S.settings.model = b.dataset.id;
+          S.settings.autoModel = S.settings.isAuto = false;
+          S.settings.modelId = S.settings.model = b.dataset.id;
           save(true);
           updateModelLabel();
           closeSheet();
