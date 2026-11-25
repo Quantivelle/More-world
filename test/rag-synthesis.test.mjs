@@ -16,22 +16,22 @@ test('429 pauses and retries the same batch without losing inputs', async () => 
       return 'facts';
     },
   });
-  assert.equal(waits[0], 30000);
+  assert.equal(waits[0], 15000);
   assert.equal(seen[0], seen[1]);
   assert.ok(seen.join('').includes('alpha'));
   assert.ok(seen.join('').includes('beta'));
-  assert.ok(statuses.some(s => s.includes('30 seconds')));
+  assert.ok(statuses.some(s => s.includes('15s')));
   assert.ok(result.master.includes('facts'));
 });
 test('headers and chain-level retry delay; exhaustion never returns partial evidence', async () => {
-  assert.equal(retryDelay(new Headers(), 0), 30000);
-  assert.equal(retryDelay(new Headers(), 2), 30000);
-  assert.equal(retryDelay(new Headers({ 'X-RateLimit-Reset': '1700000015' }), 0, 1700000000000), 30000);
-  assert.equal(retryDelay(new Headers({ 'Retry-After': new Date(1700000015000).toUTCString() }), 0, 1700000000000), 30000);
+  assert.equal(retryDelay(new Headers(), 0), 15000);
+  assert.equal(retryDelay(new Headers(), 2), 15000);
+  assert.equal(retryDelay(new Headers({ 'X-RateLimit-Reset': '1700000015' }), 0, 1700000000000), 15000);
+  assert.equal(retryDelay(new Headers({ 'Retry-After': new Date(1700000015000).toUTCString() }), 0, 1700000000000), 15000);
   assert.equal(retryDelay(new Headers({ 'Retry-After': '90' }), 0), 90000);
   let calls = 0;
-  await assert.rejects(resilient(async () => { calls++; throw Object.assign(new Error('429'), { status: 429 }); }, { wait: async () => {} }), /API limit reached/);
-  assert.equal(calls, 5);
+  await assert.rejects(resilient(async () => { calls++; throw Object.assign(new Error('429'), { status: 429 }); }, { wait: async () => {} }), /429/);
+  assert.equal(calls, 3);
 });
 test('token-bound packing preserves all data including non-ASCII', () => {
   const input = ['a'.repeat(1000), 'हिंदी data 😀'.repeat(80)];
@@ -56,10 +56,11 @@ test('retrying a failed job reuses completed map batches', async () => {
   await synthesize(['a'.repeat(292), 'b'.repeat(292)], options);
   assert.equal(seen.filter(t => t.includes('a')).length, aCalls);
 });
-test('three-batch queue locks on batch 2 until the rate-limit wait completes', async () => {
+test('three-batch queue locks on batch 2 until the rate-limit wait completes', async t => {
   const events = [], statuses = [];
   let active = 0, maxActive = 0, secondAttempts = 0, releaseWait, enteredWait;
   const waiting = new Promise(resolve => { enteredWait = resolve; });
+  t.after(() => releaseWait?.());
   const run = synthesize(['a'.repeat(292), 'b'.repeat(292), 'c'.repeat(292)], {
     context: 3000, onStatus: s => statuses.push(s),
     wait: async ms => {
@@ -77,15 +78,15 @@ test('three-batch queue locks on batch 2 until the rate-limit wait completes', a
     },
   });
   await waiting;
-  assert.deepEqual(events, ['a', 'b', 'wait:30000']);
+  assert.deepEqual(events, ['a', 'b', 'wait:15000']);
   // A later microtask must not be able to advance to the next batch while locked.
   await Promise.resolve(); assert.equal(events.includes('c'), false);
   releaseWait();
   const result = await run;
-  assert.deepEqual(events, ['a', 'b', 'wait:30000', 'wait-finished', 'b', 'c']);
+  assert.deepEqual(events, ['a', 'b', 'wait:15000', 'wait-finished', 'b', 'c']);
   assert.equal(maxActive, 1);
   assert.equal(result.master, 'facts-a\nfacts-b\nfacts-c');
-  assert.ok(statuses.includes('API limit reached. Waiting 30 seconds to resume...'));
+  assert.ok(statuses.includes('API limit hit. Waiting 15s before retrying chunk 2...'));
 });
 
 test('large master uses a separate consolidation phase, not fact extraction again', async () => {

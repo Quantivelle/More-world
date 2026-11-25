@@ -2811,7 +2811,7 @@ Never explain. Output only the JSON.`;
             evidence = coverage + "\nMaster Context Document\n" + result.master;
             count = `${result.batches} evidence batches; ${exhaustive ? "all" : selection.selected + "/" + selection.total} source chunks`;
           } catch (error) {
-            onStatus(ctrl.signal.aborted ? "Synthesis stopped. No partial report generated." : error.status === 429 ? "API limit reached. Please try again in a few minutes." : "Synthesis stopped. No pending batches skipped; no partial report generated. " + error.message);
+            onStatus(ctrl.signal.aborted ? "Synthesis stopped. No partial report generated." : error.userMessage ? error.userMessage : error.status === 429 ? "API limit reached. Please try again in a few minutes." : "Synthesis stopped. No pending batches skipped; no partial report generated. " + error.message);
             throw error;
           }
         } else {

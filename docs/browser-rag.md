@@ -198,13 +198,13 @@ The master document is provided to the existing final answer path with the origi
 The queue retries the current item (never advancing past failure). HTTP 429 honors
 Retry-After seconds/HTTP dates, then X-RateLimit-Reset epoch seconds/milliseconds.
 When OpenRouter exhausts the native fallback chain, the sequential queue waits
-**30 seconds** before retrying the same batch (or longer when rate-limit headers request
-it). Five consecutive failed attempts total (initial plus four retries) stops explicitly.
+**15 seconds** before retrying the same batch (or longer when rate-limit headers request
+it). Three consecutive failed attempts total (initial plus two retries) stops explicitly.
 Network/5xx/interrupted-stream failures use the same chain-level pause; there is no
 per-model exponential-backoff loop. Permanent 4xx errors or retry
 exhaustion stop the job explicitly: no partial master is passed to final generation.
 The map loop awaits each request in strict sequence; the retry loop cannot advance to
-the next batch during a wait. “API limit reached. Waiting 30 seconds to resume...” counts down under
+the next batch during a wait. “API limit hit. Waiting 15s before retrying chunk X...” counts down under
 the user message. Permanent HTTP 400 responses during final generation are left to the
 existing token-limit adjustment handler rather than consumed by the retry wrapper. Stop aborts requests and waits.
 The existing chat transport forwards upstream rate-limit headers; fallback candidates are restricted to models with context windows at least as large
@@ -218,7 +218,7 @@ steps can repeat after failure. As with any LLM extraction, processing every bat
 not prove every fact survived. There is no guarantee of “100% accuracy” or completion
 under permanent API failures. Existing final-answer history/context limits still apply.
 
-Validation: synthesis tests simulate 429→success with a simulated 30-second wait (fake
+Validation: synthesis tests simulate 429→success with a simulated 15-second wait (fake
 clock/wait, not a real API pause), header-aware chain retry, retry exhaustion, cancellation,
 Unicode packing, completed-map reuse, and comprehensive-intent routing. Manually test
 exhaustive prompts and the countdown using a rate-limited endpoint before release. Extra extraction
@@ -244,7 +244,7 @@ The tests verify local routing with network access forbidden, the word-count bou
 explicit every-word routing, per-file BM25 filtering and coverage counts, all-chunk bypass,
 and cancellation. The three-batch queue test blocks the fake wait after batch 2 returns
 429 and proves batch 3 cannot start until that wait is released and batch 2 succeeds.
-This is a deterministic simulated wait, not a live 30-second API-limit test. Real semantic
+This is a deterministic simulated wait, not a live 15-second API-limit test. Real semantic
 ranking, LLM extraction completeness and live provider limits still require local testing.
 
 ### Local verification for this change
@@ -284,8 +284,8 @@ Policy:
   lists only free models. Old clients that send `model` remain supported.
 
 The browser sends at most one retryable batch at a time. If all candidates fail with a
-transient error, the queue shows “API limit reached. Waiting 30 seconds to resume...”
-and waits. Longer Retry-After/reset headers take precedence over the 30-second minimum.
+transient error, the queue shows “API limit hit. Waiting 15s before retrying chunk X...”
+and waits. Longer Retry-After/reset headers take precedence over the 15-second minimum.
 Stop and session checkpoints still work. Permanent errors do not loop. Mid-stream errors
 cannot reliably be failed over after a partial answer has begun; extraction detects
 incomplete streams and the bounded job retry applies.
@@ -312,9 +312,8 @@ does not remain active while the next attempt starts. Map and reduce loops do no
 parallel API requests. This guarantee is per synthesis job, not an account-wide lock
 across unrelated chats, tabs or users.
 
-When the fallback chain fails, the job shows “API limit reached. Waiting 30 seconds to
-resume...” with a countdown (longer server retry headers still take precedence). It retries
-the same chunk, never the next one. Stop remains available, and after five failed attempts
+When the fallback chain fails, the job shows “API limit hit. Waiting 15s before retrying chunk X...” with a countdown (longer server retry headers still take precedence). It retries
+the same chunk, never the next one. Stop remains available, and after three failed attempts
 the job stops explicitly rather than retrying forever. Completed chunks are checkpointed
 for retry in this session. All accepted facts form the Master Context Document used in
 the final request alongside the original user prompt. Oversized masters still require
@@ -370,3 +369,36 @@ the final request and a reply renders. Network responses are mocked; dynamic bro
 imports are bridged to the real Node modules because JSDOM lacks module workers. This
 is broader send-path coverage, not a claim of live browser/model validation. Separate
 regressions cover cancellation, numeric chunk order, consolidation and server output caps.
+
+
+## Strict sequential blueprint repair
+
+The map phase now explicitly uses an awaited `for` loop and an inner
+`while (!success && retries < 3)` loop. A chunk becomes successful only after the
+extraction HTTP helper has consumed the response until `reader.read().done === true`,
+parsed SSE text, validated completion, and returned nonempty facts. The accepted facts
+are checkpointed before the next map request. There is no asynchronous map or parallel
+request fan-out in this loop.
+
+Status text is “Processing chunk X of Y...”, then “Processed chunk X of Y...”.
+Transient failures pause that same chunk for 15 seconds by default, honoring longer
+Retry-After/reset instructions. After three failed attempts, status reads “Failed to
+process chunk X after 3 attempts. Pausing.” and final generation is blocked. Stop and
+permanent authentication/validation failures still exit promptly rather than repeating
+requests that cannot succeed. The final status is “All chunks processed. Generating
+final report...”. Cached map results still resume from the first incomplete chunk.
+
+A proxy-side early-completion path was also removed for extraction requests: previously
+finish_reason or [DONE] could trigger a response close after 25 ms. Requests marked
+`extraction: true` now wait for the upstream transformed stream to reach EOF. They retain
+a 120-second idle / five-minute total stream ceiling; timeout is an explicit retryable
+SSE error, not successful completion. Normal interactive/tool streaming keeps its existing
+logical-termination behavior for providers that leave sockets open after [DONE].
+
+Regression tests cover a real local proxy held open *after* both stop and [DONE], an
+extraction stream held open after logical completion, byte-by-byte UTF-8/SSE frames,
+exactly three attempts on a failed second chunk, retained pending data, and the final
+master containing all successful chunk facts. Mocked waits are not real provider tests.
+Native `models` fallback remains catalog-validated; no retired IDs or automatic paid
+backup is hard-coded. Sequential execution and failover still cannot guarantee freedom
+from rate limits or perfect factual extraction.
