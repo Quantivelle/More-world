@@ -4971,13 +4971,13 @@ Never explain. Output only the JSON.`;
 
   function sheetModels() {
     if (!S.models.length) {
-      openSheet("Models", `<div class="list-empty">No free models available.<br>Add provider keys in Settings, then reopen the model picker.</div>`);
+      openSheet("Models", `<div class="list-empty">No models available.<br>Add provider keys in Settings, then reopen the model picker.</div>`);
       return;
     }
     const visibleModels = client && S.settings.freeModelsOnly !== false ? S.models.filter(m => client.isFreeModel(m)) : S.models;
     openSheet(
       "Choose a model",
-      `${client ? `<label class="model-filter"><input type="checkbox" id="freeModelsOnly" ${S.settings.freeModelsOnly !== false ? "checked" : ""}> Show Free Models Only</label><p class="field-note">Free-tier availability and quotas vary by account. All models may incur charges when this filter is off.</p>` : ""}<div class="list-pick"><button data-auto="true" class="${S.settings.isAuto ? "on" : ""}">Auto — choose by task</button>${visibleModels
+      `${client ? `<label class="model-filter"><input type="checkbox" id="freeModelsOnly" ${S.settings.freeModelsOnly !== false ? "checked" : ""}> Show Free Models Only</label><p class="field-note">OpenRouter is filtered to :free. Groq/Gemini catalogs are shown in full; free-tier eligibility, quotas and charges depend on your provider account.</p>` : ""}<div class="list-pick"><button data-auto="true" class="${S.settings.isAuto ? "on" : ""}">Auto — choose by task</button>${visibleModels
         .map(
           (m) =>
             `<button data-id="${esc(m.id)}" class="${S.settings.model === m.id ? "on" : ""}">
@@ -11020,6 +11020,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     else if (client) client.showKeys();
     else toast("No server key — chats will fail until one is set");
     if (client) {
+      on(window, "provider-models-updated", event => { S.models = event.detail; updateModelLabel(); if ($("#freeModelsOnly")) sheetModels(); });
       on(window, "provider-keys-changed", async () => { S.keyOk = client.ready(); await loadModels(); syncComposer(); });
       on(window, "provider-status", event => {
         let status = $("#providerStatus");

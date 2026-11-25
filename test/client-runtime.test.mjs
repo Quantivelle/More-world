@@ -13,6 +13,7 @@ function fakeApi() {
   const fetch = async (url, options = {}) => {
     url = String(url); seen.push({ url, options });
     const provider = url.includes('openrouter.ai') ? 'openrouter' : url.includes('groq.com') ? 'groq' : 'gemini';
+    if (url.includes('googleapis.com/v1beta/models')) return Response.json({ models: [{ name: 'models/gemini-2.5-flash', inputTokenLimit: 1000000 }, { name: 'models/gemini-unlisted', inputTokenLimit: 1000000 }] });
     if (url.endsWith('/models')) return Response.json({ data: provider === 'openrouter'
       ? [{ id: 'test/primary:free', context_length: 200000 }, { id: 'test/paid', context_length: 500000 }]
       : provider === 'groq'
@@ -104,7 +105,7 @@ test('OpenRouter 429 switches to Groq; Auto uses fast Groq and high-context Gemi
   assert.equal(attempts[1].options.headers.Authorization, 'Bearer ' + goodKeys.groq);
   for (const attempt of attempts) for (const key of Object.values(goodKeys)) assert.equal(attempt.options.body.includes(key), false);
   assert.equal(JSON.parse(attempts[0].options.body).models[0], 'test/primary:free');
-  assert.equal(ctx.w.document.querySelector('#providerStatus').textContent, 'Connected via Groq');
+  assert.equal(ctx.w.document.querySelector('#providerStatus').textContent, 'OpenRouter limit hit. Switched to Groq. Connected via Groq');
   assert.equal(client.choose('Hello').provider, 'groq');
   assert.equal(client.choose('Debug this Python function').provider, 'groq');
   assert.equal(client.choose('Long report', 60000).provider, 'gemini');
@@ -140,23 +141,23 @@ test('free-only picker defaults on, toggles every provider, and persists across 
   const { w } = ctx;
   w.document.querySelector('#btnModel').click();
   assert.equal(w.document.querySelector('#freeModelsOnly').checked, true);
-  assert.equal(w.document.querySelectorAll('#sheetBody button[data-id]').length, 3);
+  assert.equal(w.document.querySelectorAll('#sheetBody button[data-id]').length, 5);
   assert.equal(w.document.querySelector('button[data-id="gemini::gemini-2.5-flash"]') !== null, true);
   const filter = w.document.querySelector('#freeModelsOnly'); filter.checked = false;
   filter.dispatchEvent(new w.Event('change', { bubbles: true }));
   assert.equal(w.document.querySelectorAll('#sheetBody button[data-id]').length, 6);
-  w.document.querySelector('button[data-id="groq::groq-unlisted"]').click();
+  w.document.querySelector('button[data-id="openrouter::test/paid"]').click();
   await w.OpenChat.__test.save();
   const reload = await boot({ db, app: true, storage: { 'openchat.keys': JSON.stringify(goodKeys) } });
   t.after(() => reload.dom.window.close());
-  assert.equal(reload.w.OpenChat.S.settings.modelId, 'groq::groq-unlisted');
+  assert.equal(reload.w.OpenChat.S.settings.modelId, 'openrouter::test/paid');
   assert.equal(reload.w.OpenChat.S.settings.autoModel, false);
   reload.w.document.querySelector('#btnModel').click();
   assert.equal(reload.w.document.querySelector('#freeModelsOnly').checked, false);
   assert.equal(reload.w.document.querySelectorAll('#sheetBody button[data-id]').length, 6);
   const on = reload.w.document.querySelector('#freeModelsOnly'); on.checked = true; on.dispatchEvent(new reload.w.Event('change', { bubbles: true }));
-  assert.equal(reload.w.document.querySelectorAll('#sheetBody button[data-id]').length, 3);
-  assert.equal(reload.w.OpenChat.S.settings.modelId, 'groq::groq-unlisted'); // no silent selection reset
+  assert.equal(reload.w.document.querySelectorAll('#sheetBody button[data-id]').length, 5);
+  assert.equal(reload.w.OpenChat.S.settings.modelId, 'openrouter::test/paid'); // no silent selection reset
   const result = await reload.w.OpenChatClient.request('/api/chat', { body: JSON.stringify({ messages: [{ role: 'user', content: 'Hi' }] }) });
   assert.equal(result.status, 400); // cannot accidentally bill a hidden manual model
 });
@@ -187,4 +188,52 @@ test('legacy Cerebras keys do not count as Gemini credentials; onboarding preser
   assert.equal(ctx.api.seen.some(call => call.url.includes('cerebras')), false);
   const fields = ctx.w.document.querySelectorAll('#providerKeys input');
   assert.deepEqual(Array.from(fields, input => input.dataset.provider), ['openrouter', 'groq', 'gemini']);
+});
+
+test('cached catalog returns immediately, refreshes dynamically, and follows native Gemini pagination', async t => {
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const api = fakeApi(); const original = api.fetch; const nativeCalls = [];
+  api.fetch = async (url, options) => {
+    await gate;
+    if (String(url).includes('googleapis.com/v1beta/models')) {
+      nativeCalls.push({ url, options });
+      return Response.json(String(url).includes('pageToken=')
+        ? { models: [{ name: 'models/new-gemini-model', displayName: 'New Gemini', inputTokenLimit: 250000 }] }
+        : { models: [{ name: 'models/gemini-2.5-flash', inputTokenLimit: 1000000 }], nextPageToken: 'page two' });
+    }
+    return original(url, options);
+  };
+  const cached = { id: 'groq::cached-model', remoteId: 'cached-model', provider: 'groq', name: 'Cached', ctx: 32000 };
+  const ctx = await boot({ api, storage: { 'openchat.keys': JSON.stringify(goodKeys), 'openchat.modelCatalog.v1': JSON.stringify({ models: [cached] }) } });
+  t.after(() => ctx.dom.window.close());
+  assert.equal((await ctx.w.OpenChatClient.catalog())[0].id, cached.id);
+  const refreshed = new Promise(resolve => ctx.w.addEventListener('provider-models-updated', resolve, { once: true }));
+  release(); await refreshed;
+  const models = await ctx.w.OpenChatClient.catalog();
+  assert.equal(models.length, 6);
+  assert.ok(models.some(m => m.id === 'gemini::new-gemini-model'));
+  assert.ok(models.some(m => m.id === 'groq::groq-unlisted'));
+  assert.equal(nativeCalls.length, 2);
+  assert.match(nativeCalls[1].url, /pageToken=page%20two/);
+  assert.equal(nativeCalls[0].options.headers['x-goog-api-key'], goodKeys.gemini);
+  assert.equal(nativeCalls[0].url.includes(goodKeys.gemini), false);
+  assert.equal(JSON.parse(ctx.w.localStorage.getItem('openchat.modelCatalog.v1')).models.length, 6);
+});
+
+test('non-429 primary failures also fail over; only exhaustion returns an aggregate error', async t => {
+  const api = fakeApi(); const original = api.fetch; let failAll = false;
+  api.fetch = async (url, options) => {
+    if (String(url).endsWith('/chat/completions') && (failAll || String(url).includes('openrouter.ai'))) return Response.json({ error: 'bad request' }, { status: 400 });
+    return original(url, options);
+  };
+  const ctx = await boot({ api }); t.after(() => ctx.dom.window.close());
+  ctx.w.OpenChatClient.saveKeys(goodKeys);
+  ctx.w.OpenChatClient.configure(() => ({ autoModel: false, modelId: 'openrouter::test/primary:free' }));
+  const request = () => ctx.w.OpenChatClient.request('/api/chat', { body: JSON.stringify({ messages: [{ role: 'user', content: 'Hi' }] }) });
+  assert.equal((await request()).status, 200);
+  failAll = true;
+  const response = await request();
+  assert.equal(response.status, 503);
+  assert.match((await response.json()).message, /All compatible API providers failed/);
 });
