@@ -5,6 +5,24 @@
    ============================================================ */
 (async () => {
   "use strict";
+  // Resolve against the external app script even when this classic script is eval'd
+  // by a host wrapper whose document has no useful module referrer.
+  const APP_MODULE_BASE = document.currentScript?.src ||
+    document.querySelector('script[src$="app.js"]')?.src || window.location.href;
+  const LOCAL_SERVER_MESSAGE = "Please run via npm start and open the HTTP URL shown in the terminal. File uploads require an HTTP(S) origin; file:// and about:blank are unsupported.";
+  function requireAppServer() {
+    if (!/^https?:$/.test(window.location.protocol)) throw new Error(LOCAL_SERVER_MESSAGE);
+  }
+  async function importAppModule(path) {
+    requireAppServer();
+    return import(new URL(path, APP_MODULE_BASE).href);
+  }
+  if (!/^https?:$/.test(window.location.protocol)) {
+    const notice = document.createElement("div");
+    notice.id = "localServerNotice"; notice.setAttribute("role", "alert");
+    notice.textContent = LOCAL_SERVER_MESSAGE;
+    document.body.prepend(notice);
+  }
   const client = window.OpenChatClient;
   const fetch = (...args) => client ? client.request(...args) : window.fetch(...args);
   cleanupAppServiceWorkers();
@@ -2331,6 +2349,9 @@ Output exactly one line.`;
 - Images at or under 2.5 MB are shown with a visual preview; larger images go through the consent-gated OCR path — recognized as text, not visually analyzed.
 When the user asks about the upload/file size limit, answer with these numbers: the soft cap depends on their device (50/100/150 MB), and the absolute ceiling is 500 MB. Do not invent a device-independent single number and do not promise that a file over the soft cap will be processed.`;
 
+  // Provider-independent core. Tool docs, persona/memory and project context are
+  // assembled once per turn below, never rebuilt when transport fails over.
+  const SYSTEM_PROMPT = "You are OpenChat, a helpful assistant. Preserve the conversation context and follow the user's instructions. Use only capabilities actually available in this app; never claim a tool ran when it did not.\n\nTOOL SCOPE: Choose only the tool(s) the user's request actually needs. Do not add web search, tasks, artifacts, or generated documents as extras. If one tool is sufficient, use only that tool; never emit unrelated tool blocks or ask the user to approve unnecessary work.";
   function systemPrompt(chat, extra, taskNote) {
     const parts = [];
     const requestUser = chat && [...chat.msgs].reverse().find((message) => message.role === "user");
@@ -2341,7 +2362,7 @@ When the user asks about the upload/file size limit, answer with these numbers: 
     const docNote = documentRequestNote(chat);
     const wantsArtifact = /\b(?:interactive dashboard|interactive tool|web app|website|browser game|interactive visualization)\b/i.test(requestText);
     const wantsTask = typeof looksLikeTaskRequest === "function" && looksLikeTaskRequest(requestText);
-    parts.push("TOOL SCOPE: Choose only the tool(s) the user's request actually needs. Do not add web search, tasks, artifacts, or generated documents as extras. If one tool is sufficient, use only that tool; never emit unrelated tool blocks or ask the user to approve unnecessary work.");
+    parts.push(SYSTEM_PROMPT);
     parts.push(FILE_LIMIT_DOC);
     /* Project material is not a memory preference — it is the user's own
        workspace, so it reaches every turn (memory-off chats included). */
@@ -2399,7 +2420,7 @@ When the user asks about the upload/file size limit, answer with these numbers: 
       ragStatusTimer = setTimeout(() => { status.hidden = true; }, detail.state === "error" ? 15000 : 3000);
     }
   });
-  const ragModule = () => import("./js/rag-client.js");
+  const ragModule = () => importAppModule("./js/rag-client.js");
   void ragModule().catch(() => {}); // Small capability gate only; no worker/model load at startup.
   // The server validates compatible backups and appends a paid model only if configured.
   function fallbackModelsFor(primary) {
@@ -2411,7 +2432,7 @@ When the user asks about the upload/file size limit, answer with these numbers: 
     return [primary, backup?.id].filter(Boolean);
   }
   async function ragSummarize(text, query, model, signal, phase = 'map') {
-    const { extractFacts } = await import("./js/rag-api.js");
+    const { extractFacts } = await importAppModule("./js/rag-api.js");
     return extractFacts(text, query, { models: fallbackModelsFor(model), signal, phase, fetchImpl: fetch });
   }
 
@@ -2800,7 +2821,7 @@ Never explain. Output only the JSON.`;
           }
         };
         const query = String(ragUser?.content || opts.trigger || "Describe the uploaded files");
-        const { routeIntent, wantsEveryWord } = await import("./js/rag-router.js");
+        const { routeIntent, wantsEveryWord } = await importAppModule("./js/rag-router.js");
         const route = await routeIntent(query, { signal: ctrl.signal, onStatus });
         const refs = [];
         for (const file of files) {
@@ -2812,7 +2833,7 @@ Never explain. Output only the JSON.`;
         let evidence, count;
         if (route === "FULL") {
           synthesisActive = true;
-          const synthesis = await import("./js/rag-synthesis.js");
+          const synthesis = await importAppModule("./js/rag-synthesis.js");
           synthesisStatus = onStatus;
           try {
             const exhaustive = wantsEveryWord(query);
@@ -2866,7 +2887,7 @@ Never explain. Output only the JSON.`;
     const sys = systemPrompt(chat, opts.systemExtra, taskDone && taskDone.note);
     const messages = [];
     if (sys) messages.push({ role: "system", content: sys });
-    if (ragBlock) messages.push((await import("./js/rag-api.js")).fileEvidenceMessage(ragBlock));
+    if (ragBlock) messages.push((await importAppModule("./js/rag-api.js")).fileEvidenceMessage(ragBlock));
     // a regeneration only shows the model the history up to that point
     for (const m of opts.history || chat.msgs) {
       if (m.role !== "user" && m.role !== "assistant") continue;
@@ -3060,7 +3081,7 @@ Never explain. Output only the JSON.`;
           retryFromEmpty = false;
         }
         const finalFetch = synthesisActive ? async (url, init) => {
-          const { resilient } = await import("./js/rag-synthesis.js");
+          const { resilient } = await importAppModule("./js/rag-synthesis.js");
           return resilient(async () => {
             const response = await fetch(url, init);
             // Preserve permanent responses for the existing output-limit adjustment path.
@@ -8051,7 +8072,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     if (/(research report|research-study|academic study)/.test(intended)) templateKey = pdfTemplateKey("research-report");
     else if (/human evolution|psychology|evolution/.test(intended)) templateKey = pdfTemplateKey("research-report");
     const templateUrl = PDF_TEMPLATES[templateKey] || PDF_TEMPLATES.form || "ai-document/form";
-    const { generateFilledPdf } = await import("./pdf.js");
+    const { generateFilledPdf } = await importAppModule("./pdf.js");
     const result = await generateFilledPdf(templateUrl, data);
     return { template: templateKey, filename, data, size: result.blob.size };
   }
@@ -8636,7 +8657,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
   async function downloadPdf(saved) {
     if (!saved || !saved.filename) return toast("That PDF is no longer available");
     try {
-      const { generateFilledPdf, downloadBlob } = await import("./pdf.js");
+      const { generateFilledPdf, downloadBlob } = await importAppModule("./pdf.js");
       const key = typeof pdfTemplateKey === "function" ? pdfTemplateKey(saved.template || "form") : "form";
       const templateUrl = PDF_TEMPLATES[key] || PDF_TEMPLATES.form || "ai-document/form";
       const result = await generateFilledPdf(templateUrl, saved.data || {});
@@ -8725,7 +8746,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     if (!templateUrl) throw new Error('no "' + wanted + '" template');
     const data = op.data && typeof op.data === "object" ? op.data : op;
     const filename = safeDocxName(op.filename, key + "-document");
-    const { generateDocxFromUrl } = await import("./docx.js");
+    const { generateDocxFromUrl } = await importAppModule("./docx.js");
     // built quietly in the background — nothing downloads until the user
     // presses Download on the card
     const blob = await generateDocxFromUrl(templateUrl, data);
@@ -8770,7 +8791,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     if (!saved || !saved.filename) return toast("That document is no longer available");
     const templateUrl = DOC_TEMPLATES[saved.template] || DOC_TEMPLATES.document;
     try {
-      const { generateDocxFromUrl, downloadBlob } = await import("./docx.js");
+      const { generateDocxFromUrl, downloadBlob } = await importAppModule("./docx.js");
       const blob = await generateDocxFromUrl(templateUrl, saved.data || {});
       await downloadBlob(blob, saved.filename);
       toast("Document downloaded");
@@ -8799,7 +8820,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       closing: "",
     };
     try {
-      const { generateDocxFromUrl, downloadBlob } = await import("./docx.js");
+      const { generateDocxFromUrl, downloadBlob } = await importAppModule("./docx.js");
       const blob = await generateDocxFromUrl(DOC_TEMPLATES.document, data);
       await downloadBlob(blob, safeDocxName(c.title, "chat-export"));
       toast("Word document downloaded");
@@ -10340,8 +10361,9 @@ Rules: only save personal, durable facts about the user — never secrets, crede
      A declined OCR consent is NOT an error — it is an honest empty envelope
      whose meta says the OCR was declined, so the chip and the model can say so. */
   async function extractFile(file) {
+    requireAppServer();
     const name = String((file && file.name) || "file");
-    const mod = await import("./js/extract.js");
+    const mod = await importAppModule("./js/extract.js");
 
     // Route on the magic bytes first — regardless of file type or extension,
     // any file the registry would OCR goes through the consent-gated path.
@@ -11115,7 +11137,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     // chunked text / litert-ocr). Loaded lazily so boot and extraction stay
     // decoupled; the registry is empty until the module lands.
     try {
-      const mod = await import("./js/extract.js");
+      const mod = await importAppModule("./js/extract.js");
       const extractImageRaw = mod.extractImage;
       window.OpenChat.extract = {
         tools: mod.EXTRACT_TOOL_SCHEMAS,

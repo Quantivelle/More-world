@@ -134,3 +134,27 @@ all/free catalog entries and persistence after reload. Select Auto and try a sho
 confirm completion requests go to provider HTTPS origins, not `/api/chat`. Then attach
 files and exercise targeted RAG and an all-file summary. Check the visible provider/mode
 labels and report exact provider HTTP/CORS errors if a live request fails.
+
+## Shared turn context and module origins
+
+Local app modules resolve from the external `app.js` URL, not an eval wrapper's
+module referrer. `file://` and `about:blank` show a server instruction and reject
+upload extraction before importing modules. Run `npm start` and use its HTTP URL;
+URL resolution does not override browser CORS policy.
+
+A common `SYSTEM_PROMPT` core plus request-specific capability, project, memory
+and document instructions is assembled once per turn. The transport snapshots
+all messages (including retrieved evidence and prior user/assistant turns) before
+awaiting catalogs and sends that identical snapshot on each provider attempt.
+No history is cleared on failover. Failed assistant messages are omitted and
+regeneration deliberately stops history at the selected turn. Specialized
+extraction/title requests retain their task-specific prompts, equally across
+providers; they must not receive unrelated chat/document-generation instructions.
+
+Chat state and RAG chunks/vectors share the existing provider-independent
+`openchat-rag` v2 database. No rename/migration is needed for model switching.
+Conversation file scoping remains intentional. Integration coverage verifies
+three user turns and prior assistant replies survive 429 failover with identical
+system/evidence messages, and a subsequent manual Gemini selection retrieves the
+same indexed file without changing its chunk rows. Replies are mocked; this is
+not a claim that a live model correctly answered or used a tool.

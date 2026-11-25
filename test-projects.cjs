@@ -142,7 +142,7 @@ function shutdown(code) {
      faithful stand-in that returns the file's real text the way extract-text
      does — the page logic under test is untouched */
   appSrc = appSrc.replace(
-    'const mod = await import("./js/extract.js");',
+    'const mod = await importAppModule("./js/extract.js");',
     'const mod = { routeForFile: async () => ({ toolId: "extract-text" }), extractAny: async (f) => ({ kind: "txt", text: await (typeof f.text === "function" ? f.text() : Promise.resolve("")), title: f.name, meta: { tool: "extract-text", truncated: false } }) };'
   );
   window.eval(appSrc);

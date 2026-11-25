@@ -54,7 +54,7 @@ function walkFiles(dir) {
 
 function dynamicImportSpecs(src) {
   const specs = [];
-  for (const m of src.matchAll(/import\(\s*["']([^"']+)["']\s*\)/g)) specs.push(m[1]);
+  for (const m of src.matchAll(/(?:import|importAppModule)\(\s*["']([^"']+)["']\s*\)/g)) specs.push(m[1]);
   for (const m of src.matchAll(/new URL\(\s*["']([^"']+)["']\s*,\s*import\.meta\.url/g)) specs.push(m[1]);
   return specs;
 }

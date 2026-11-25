@@ -144,6 +144,9 @@
   }
   async function chat(payload, signal) {
     if (!ready()) { showKeys(); return Response.json({ error: 'keys_required', message: 'Add all three provider keys before sending.' }, { status: 401 }); }
+    // Freeze the full caller-built turn (system prompt, evidence and history)
+    // before any await. Every provider receives an identical message snapshot.
+    const sharedMessages = JSON.stringify(payload.messages || []);
     await catalog();
     const settings = configured();
     const savedId = settings.modelId ?? settings.model;
@@ -174,7 +177,7 @@
       signal?.throwIfAborted();
       emit((previous ? previous + ' Switched to ' + PROVIDERS[model.provider].name + '. ' : '') + (isAuto ? 'Auto-selected: ' + model.name + ' · ' : '') + 'Connected via ' + PROVIDERS[model.provider].name);
       try {
-        const body = { messages: payload.messages, stream: true, temperature: payload.temperature ?? 0.7,
+        const body = { messages: JSON.parse(sharedMessages), stream: true, temperature: payload.temperature ?? 0.7,
           max_tokens: Math.min(payload.max_tokens || 2048, model.maxOutput || 2048) };
         if (model.provider === 'openrouter') body.models = [model.remoteId]; else body.model = model.remoteId;
         const response = await nativeFetch(PROVIDERS[model.provider].base + '/chat/completions', {
