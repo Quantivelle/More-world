@@ -452,3 +452,77 @@ partial-stream fallback without partial facts, native Gemini role normalization,
 Unicode batch limits, and stalled/malformed/marker variants. Upload envelopes and
 provider replies are mocked in these integrations; no live-provider comprehension,
 50-file real-browser performance, or perfect extraction claim is implied.
+
+## Disk-backed adaptive synthesis (staged chat uploads)
+
+New non-image chat uploads are staged **serially**. UTF-8 text/code/CSV/JSON files
+are decoded in 64 KiB reads and saved as segment records in the existing
+`openchat-rag` database. Chat history retains `sourceId`, name, size and character
+count, not raw text. PDFs/Office documents still use their existing extractor
+(one file at a time); its output is spooled and released. Those parsers may
+materialize a whole file internally. A truncated extractor result is explicitly
+marked and blocks full synthesis. Images retain the existing preview/OCR path.
+Legacy chats/project attachments keep their prior representation and routing;
+this change does not make pre-existing in-memory material disappear.
+
+For staged uploads a five-output-token, temperature-zero provider request returns
+exactly `FULL` or `SPECIFIC`. This replaces keyword routing on that path. Invalid
+or failed classification is a visible error, not a silent guess. It consumes API
+quota. The existing local classifier remains for legacy/non-browser callers.
+
+FULL reads every staged source range (not only ten search hits). The input budget
+is 70% of the active model's advertised context, less 4,096 units and a conservative
+query/JSON reserve. UTF-8 bytes are used as a conservative token upper bound;
+JSON escape expansion is reserved too. This is not an exact model tokenizer. A 1 MB payload ceiling bounds application
+buffers even for very large context models. The original 500-character retrieval
+index chunks are not used as map batches on this path.
+
+A job starts with the selected eligible model, rotates OpenRouter → Groq → Gemini
+at ten completed map/reduce requests on a provider, and switches immediately on
+failure. Missing providers are skipped. Selected IDs come from eligible fetched
+catalogs, preferring Groq instant and Gemini Flash; no retired OpenRouter ID is
+invented. Routing preferences do not guarantee billing eligibility. The job's
+active model/count is checkpointed after successful maps. Normal chat choices
+are not overwritten. This is load distribution, **not** a way to bypass provider
+quotas or an unlimited-service guarantee.
+
+On a switch the next attempt reads the **same uncommitted source offset** using
+the new model budget. Completed ranges are never re-chunked or discarded. Each
+fact record is persisted before advancing the source offset; failures do not
+advance it. Up to three provider attempts occur per range. Switching to a
+different provider is immediate; retrying the same provider keeps the existing
+15-second minimum wait. Exhaustion blocks final generation and shows the file
+and offset. The UI shows file count, source-range progress and active model; a
+range-based progress bar does not promise a fixed chunk count when sizes change.
+
+Map facts and source-range coverage live in IndexedDB. Repeating an interrupted
+identical prompt in the same turn/job can resume committed maps. Hierarchical
+reduction also reads/writes bounded disk segments instead of joining all facts
+in RAM. Reductions that do not shrink are errors, not truncation. Reduction passes
+may be repeated after reload; they are not fully resumable. The final bounded
+master is passed to the synthesis model without changing the saved manual choice.
+The existing full conversation/system prompt is still included in final requests,
+so a very long conversation can independently exceed a provider's context limit.
+
+SPECIFIC scans staged segments through the existing worker sequentially and keeps
+only the best five candidate matches. BM25 scores are local to each segment,
+so cross-segment ranking is approximate, not a global-index relevance guarantee.
+Raw document segments are never padded into model context to meet a quota.
+
+### Capacity and honesty
+
+There is no guaranteed 200 MB total browser memory ceiling: `performance.memory`
+is browser-specific, incomplete, and not available in this Node test environment.
+Tests verify bounded source reads/payloads and serial calls with 50 synthetic files;
+they do not load 50 real 67 MB PDFs or measure a real browser heap. Browser parsers,
+IndexedDB implementations, Blob storage and worker allocations can exceed the
+application buffers. A single text source is limited to 500 MB; disk quota,
+eviction, device capacity, provider quotas, and model output limits still apply.
+
+Large source/fact records consume persistent storage until site data is cleared;
+normal clear-history preserves RAG caches as before. Jobs are same-origin,
+provider-independent and not synchronized across devices. Do not promise zero
+loss: source-range coverage proves input was submitted, not that a model extracted
+every fact or that semantic reduction preserved all details. Keep original files
+and verify critical reports against them. Changing deployment origins separates
+browser storage; a chat export with source references does not embed the raw source.

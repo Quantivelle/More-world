@@ -146,7 +146,7 @@ function shutdown(code) {
     'const mod = { routeForFile: async () => ({ toolId: "extract-text" }), extractAny: async (f) => ({ kind: "txt", text: await (typeof f.text === "function" ? f.text() : Promise.resolve("")), title: f.name, meta: { tool: "extract-text", truncated: false } }) };'
   );
   window.__ragStream = await import('./js/rag-stream.js');
-  appSrc = appSrc.replace('await importAppModule("./js/rag-stream.js")', 'window.__ragStream');
+  appSrc = appSrc.replaceAll('await importAppModule("./js/rag-stream.js")', 'window.__ragStream');
   window.eval(appSrc);
   await wait(900);
 

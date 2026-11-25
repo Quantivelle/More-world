@@ -399,3 +399,40 @@ test('exhausted extraction chain retains provider statuses and the longest retry
     return true;
   });
 });
+
+test('staged-source composer classifies intent and uses disk-backed full synthesis without embedding raw text in chat', async t => {
+  const scaling = await import('../js/rag-scaling.js');
+  const synthesis = await import('../js/rag-synthesis.js');
+  const router = await import('../js/rag-router.js');
+  const evidenceApi = await import('../js/rag-api.js');
+  const source = await scaling.spoolText(['Unique disk-backed source material.'], { name: 'Stored.txt' });
+  const api = fakeApi(), original = api.fetch;
+  api.fetch = async (url, options = {}) => {
+    const response = await original(url, options);
+    if (String(url).endsWith('/chat/completions')) {
+      const body = JSON.parse(options.body);
+      if (body.messages[0]?.content?.startsWith('Classify')) return new Response('data: {"choices":[{"delta":{"content":"FULL"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n');
+    }
+    return response;
+  };
+  const ctx = await boot({ api, app: true, storage: { 'openchat.keys': JSON.stringify(goodKeys) }, modules: {
+    './js/rag-scaling.js': scaling, './js/rag-synthesis.js': synthesis,
+    './js/rag-router.js': router, './js/rag-api.js': evidenceApi,
+  } });
+  t.after(() => ctx.dom.window.close());
+  ctx.w.OpenChat.__test.seedPending([{ ...source, kind: 'txt', size: 36 }]);
+  ctx.w.document.querySelector('#input').value = 'Make a report.';
+  ctx.w.document.querySelector('#composer').dispatchEvent(new ctx.w.Event('submit', { bubbles: true, cancelable: true }));
+  await until(() => ctx.w.OpenChat.S.chats.some(c => c.msgs.some(m => m.role === 'assistant' && m.content.includes('Saved browser reply.'))));
+  await until(() => !ctx.w.document.querySelector('.is-stream'));
+  const bodies = api.seen.filter(c => c.url.endsWith('/chat/completions')).map(c => JSON.parse(c.options.body));
+  const classifier = bodies.find(b => b.messages[0]?.content?.startsWith('Classify'));
+  assert.equal(classifier.max_tokens, 5); assert.equal(classifier.temperature, 0);
+  assert.ok(bodies.some(b => b.messages[0]?.content?.startsWith('Extract all key facts') && JSON.stringify(b.messages).includes('Unique disk-backed source material.')));
+  assert.ok(bodies.some(b => b.messages.some(m => m.content?.includes('Master Context Document'))));
+  const user = ctx.w.OpenChat.S.chats.flatMap(c => c.msgs).find(m => m.role === 'user' && m.content === 'Make a report.');
+  assert.equal(user.files[0].sourceId, source.sourceId);
+  assert.equal(user.files[0].text, undefined);
+  assert.ok(user.pipelineJob.id);
+  assert.ok(ctx.w.document.querySelector('#fileSynthesisProgress'));
+});

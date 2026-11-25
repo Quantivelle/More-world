@@ -54,3 +54,13 @@ npm run test:all
 Provider integration tests use mock HTTPS responses and JSDOM. Cross-provider
 memory tests exercise actual keyword indexing/retrieval and fake IndexedDB, not
 live provider comprehension or real browser CORS.
+
+## Large staged uploads
+
+New UTF-8 text uploads are staged to IndexedDB in bounded slices, then FULL
+requests use disk-backed adaptive map/reduce with provider rotation every ten
+map/reduce calls. Non-text extraction remains parser-dependent; truncated
+extraction blocks full-report generation. See [capacity limits and pipeline
+behavior](docs/browser-rag.md#disk-backed-adaptive-synthesis-staged-chat-uploads).
+This is not a guarantee of 200 MB browser usage, quota-free processing, or a
+100%-complete AI report. Keep original files and check provider spending limits.
