@@ -39,18 +39,25 @@ that contain localStorage dumps. Provider use may incur charges, including fallb
 
 ## Models and fallback
 
-Catalogs come directly from all three providers' `/models` endpoints. Gemini uses
-`https://generativelanguage.googleapis.com/v1beta/openai` and strips a catalog `models/`
-prefix before sending a completion request. IDs are namespaced as
+Catalogs come directly from OpenRouter and Groq's `/models` endpoints and Gemini's
+native `https://generativelanguage.googleapis.com/v1beta/models` endpoint (including
+all pagination). Gemini catalog authentication uses the `x-goog-api-key` header, never
+a URL query key. Completion requests still use the OpenAI-compatible
+`https://generativelanguage.googleapis.com/v1beta/openai` base and strip `models/`
+from native catalog names. `localStorage['openchat.modelCatalog.v1']` caches model
+metadata (not keys). Cached entries load immediately while a background boot refresh
+updates the picker. Failed provider refreshes retain their cached entries; storage quota
+errors do not prevent fetching. No provider model list is a hardcoded array. IDs are namespaced as
 `provider::remote-model-id`; legacy unprefixed manual IDs are treated as OpenRouter IDs.
 
 **Show Free Models Only** appears above the picker, defaults ON, and persists in settings.
-It filters both the picker and automatic/fallback routing, without truncating fetched
-catalogs. ON includes OpenRouter `:free` IDs, Groq `llama-3.1-8b-instant` and
-`llama-3.3-70b-versatile`, and Gemini `gemini-2.5-flash`. These are free-tier candidates,
-not a promise of zero charges, no-card access, unlimited usage, or fixed quotas. Provider
-account eligibility, pricing and availability control actual usage. OFF exposes every
-returned catalog entry; providers may reject non-chat entries or charge for requests.
+It filters OpenRouter to `:free` IDs without truncating fetched catalogs. Groq and
+Gemini entries are shown in full in both modes: their catalog APIs do not expose reliable
+per-account free-tier eligibility. This is **not a zero-billing guard** for Groq/Gemini.
+All usage is subject to account pricing, quotas and availability; check spending controls
+at each provider. OFF additionally exposes paid OpenRouter entries. Native catalogs may
+include non-chat models that completion endpoints reject. Preferred fallback IDs are
+routing preferences only, not restrictions on which fetched models appear.
 If a saved manual model is hidden after switching ON, sending is blocked with an explicit
 error until a free model is chosen or the filter is disabled. Selection is not reset.
 
@@ -61,8 +68,9 @@ even if a catalog is temporarily unavailable. That model is tried first; failed 
 preferred chain is OpenRouter → Groq `llama-3.1-8b-instant` → Gemini `gemini-2.5-flash`.
 Each fallback must be in the catalog, pass the free filter, and meet context/image checks;
 if a preferred model is unavailable, another eligible compatible entry may be used.
-Manual Groq/Gemini choices remain primary. HTTP 400 validation/token errors are returned,
-not hidden by failover. Stop aborts active requests; no mid-stream failover occurs after
+Manual Groq/Gemini choices remain primary. All non-OK HTTP responses, including 400 and 429, and connection failures
+advance to the next compatible provider. Only exhaustion returns an aggregate 503 error.
+This may mask a primary validation error, so check browser console HTTP diagnostics. Stop aborts active requests; no mid-stream failover occurs after
 partial output starts. Extraction's bounded retry handles incomplete streams.
 
 Auto uses only eligible available models:
@@ -72,7 +80,7 @@ Auto uses only eligible available models:
 * Ordinary and code chat → Groq Llama 3.1 8B instant when available, then an eligible model.
 
 The status identifies the selection, e.g. `Auto-selected: Llama 3.1 8B (Groq)`, and the
-provider actually being attempted. Existing Cerebras credentials are not repurposed as
+provider actually being attempted, with notices such as “OpenRouter limit hit. Switched to Groq.” Existing Cerebras credentials are not repurposed as
 Gemini keys: onboarding preserves OpenRouter/Groq fields and requests a Gemini key.
 Saving replaces the old credential record with only the three current provider keys.
 
@@ -114,7 +122,8 @@ CORS policies. No application keys are transmitted to a server to restore those 
 Run `npm run test:all`. Runtime integration tests use mocked HTTPS providers, JSDOM and
 fake IndexedDB. They cover first-run gating, masked key inputs, saving/reloading keys,
 manual selection across reload, composer-to-reply history reload, OpenRouter 429 → Groq,
-Groq 429 → Gemini, free/all filtering and persistence, retired-key migration,
+Groq 429 → Gemini, non-429 failover and exhaustion, native Gemini pagination, cached
+loading/background refresh, full dynamic catalogs, free/all filtering and persistence, retired-key migration,
 correct Authorization separation, Auto routing, large snapshots, invalid input, and legacy
 history migration. Existing RAG and server tests still run. No live key, paid API call,
 real browser CORS test, or provider credential validation was performed in the sandbox.

@@ -7,17 +7,17 @@
     groq: { name: 'Groq', base: 'https://api.groq.com/openai/v1', url: 'https://console.groq.com/keys' },
     gemini: { name: 'Google Gemini', base: 'https://generativelanguage.googleapis.com/v1beta/openai', url: 'https://aistudio.google.com/apikey' },
   };
-  // Candidates for provider free tiers, not a billing or quota guarantee.
-  const FREE_TIER = {
-    groq: new Set(['llama-3.1-8b-instant', 'llama-3.3-70b-versatile']),
-    gemini: new Set(['gemini-2.5-flash']),
-  };
+  // Only OpenRouter exposes a free suffix. Other providers use account-level tiers.
   function isFreeModel(model) {
-    return model.provider === 'openrouter' ? String(model.remoteId || '').endsWith(':free') : Boolean(FREE_TIER[model.provider]?.has(model.remoteId));
+    return model.provider === 'openrouter' ? String(model.remoteId || '').endsWith(':free') : Boolean(PROVIDERS[model.provider]);
   }
   const eligibleModels = () => configured().freeModelsOnly === false ? models : models.filter(isFreeModel);
   const nativeFetch = window.fetch.bind(window);
-  let models = [], configured = () => ({}), writeQueue = Promise.resolve();
+  const CACHE_KEY = 'openchat.modelCatalog.v1';
+  let refreshing = null, refreshed = false;
+  let models = [];
+  try { const cached = JSON.parse(localStorage.getItem(CACHE_KEY) || '{}'); if (Array.isArray(cached.models)) models = cached.models.filter(m => PROVIDERS[m.provider] && typeof m.remoteId === 'string' && m.id === m.provider + '::' + m.remoteId); } catch {}
+  let configured = () => ({}), writeQueue = Promise.resolve();
   const emit = text => {
     let status = document.getElementById('providerStatus');
     const host = document.querySelector('.composer-meta');
@@ -31,7 +31,8 @@
   function saveKeys(value) {
     const clean = {};
     for (const p of Object.keys(PROVIDERS)) { if (!valid(value[p]?.trim())) throw new Error('Enter a key (at least 12 non-space characters) for ' + PROVIDERS[p].name); clean[p] = value[p].trim(); }
-    localStorage.setItem('openchat.keys', JSON.stringify(clean)); models = [];
+    localStorage.setItem('openchat.keys', JSON.stringify(clean)); models = []; refreshed = false; refreshing = null;
+    localStorage.removeItem(CACHE_KEY);
     window.dispatchEvent(new Event('provider-keys-changed'));
   }
   let opening;
@@ -75,30 +76,50 @@
     await new Promise((resolve, reject) => { const tx = db.transaction('state', 'readwrite'); tx.objectStore('state').delete('app'); tx.oncomplete = resolve; tx.onerror = () => reject(tx.error); });
   }
   async function catalog() {
+    if (!refreshed && !refreshing) refreshing = refreshCatalog().finally(() => { refreshing = null; });
     if (models.length) return models;
+    if (refreshing) await refreshing;
+    return models;
+  }
+  async function refreshCatalog() {
+    const credentials = JSON.stringify(keys());
     const result = [], failures = [];
+
     await Promise.all(Object.entries(PROVIDERS).map(async ([provider, p]) => {
       const key = keys()[provider]; if (!valid(key)) return;
       try {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 15000);
-        let response;
-        try { response = await nativeFetch(p.base + '/models', { headers: { Authorization: 'Bearer ' + key }, signal: controller.signal }); }
-        finally { clearTimeout(timer); }
-        if (!response.ok) throw new Error(String(response.status));
-        const data = await response.json();
-        for (const m of data.data || []) {
-          if (typeof m.id !== 'string') continue;
-          const remoteId = provider === 'gemini' ? m.id.replace(/^models\//, '') : m.id;
+        const entries = [];
+        try {
+          let page = '';
+          do {
+            const url = provider === 'gemini' ? 'https://generativelanguage.googleapis.com/v1beta/models' + (page ? '?pageToken=' + encodeURIComponent(page) : '') : p.base + '/models';
+            const response = await nativeFetch(url, { headers: provider === 'gemini' ? { 'x-goog-api-key': key } : { Authorization: 'Bearer ' + key }, signal: controller.signal });
+            if (!response.ok) throw new Error(String(response.status));
+            const data = await response.json();
+            entries.push(...(provider === 'gemini' ? data.models || [] : data.data || []));
+            page = provider === 'gemini' ? data.nextPageToken || '' : '';
+          } while (page);
+        } finally { clearTimeout(timer); }
+        for (const m of entries) {
+          const id = provider === 'gemini' ? m.name : m.id;
+          if (typeof id !== 'string') continue;
+          const remoteId = provider === 'gemini' ? id.replace(/^models\//, '') : id;
           const knownContext = provider === 'gemini' && remoteId === 'gemini-2.5-flash' ? 1000000 : 8192;
           const friendly = remoteId === 'llama-3.1-8b-instant' ? 'Llama 3.1 8B' : remoteId === 'gemini-2.5-flash' ? 'Gemini 2.5 Flash' : remoteId;
-          result.push({ id: provider + '::' + remoteId, remoteId, provider, name: (m.name || friendly) + ' (' + p.name + ')',
+          result.push({ id: provider + '::' + remoteId, remoteId, provider, name: (m.displayName || (provider !== 'gemini' && m.name) || friendly) + ' (' + p.name + ')',
             ctx: Number(m.context_length || m.context_window || m.inputTokenLimit || knownContext), maxOutput: Number(m.top_provider?.max_completion_tokens || 2048),
             vision: (m.architecture?.input_modalities || []).includes('image'), tools: false });
         }
       } catch { failures.push(p.name); }
     }));
+    if (credentials !== JSON.stringify(keys())) return models;
+    for (const old of models) if (failures.includes(PROVIDERS[old.provider].name)) result.push(old);
+    refreshed = true;
     models = result.sort((a, b) => a.id.localeCompare(b.id));
+    try { localStorage.setItem(CACHE_KEY, JSON.stringify({ models, updatedAt: Date.now() })); } catch {}
+    window.dispatchEvent(new CustomEvent('provider-models-updated', { detail: models }));
     if (failures.length) emit('Could not load models from ' + failures.join(', ') + '. Check keys, network and browser CORS support.');
     return models;
   }
@@ -148,10 +169,10 @@
       const candidate = compatible.find(m => m.remoteId === preferred) || compatible[0];
       if (candidate) chain.push(candidate);
     }
-    let last;
+    let last, previous;
     for (const model of chain) {
       signal?.throwIfAborted();
-      emit((isAuto ? 'Auto-selected: ' + model.name + ' · ' : '') + 'Connected via ' + PROVIDERS[model.provider].name);
+      emit((previous ? previous + ' Switched to ' + PROVIDERS[model.provider].name + '. ' : '') + (isAuto ? 'Auto-selected: ' + model.name + ' · ' : '') + 'Connected via ' + PROVIDERS[model.provider].name);
       try {
         const body = { messages: payload.messages, stream: true, temperature: payload.temperature ?? 0.7,
           max_tokens: Math.min(payload.max_tokens || 2048, model.maxOutput || 2048) };
@@ -164,14 +185,18 @@
           const headers = new Headers(response.headers); headers.set('x-openchat-model', model.id);
           return new Response(response.body, { status: response.status, headers });
         }
-        if (response.status === 400) return providerError(response, model.provider); // Let token/validation recovery see its error.
+        previous = PROVIDERS[model.provider].name + (response.status === 429 ? ' limit hit.' : ' request failed.');
+        console.warn(PROVIDERS[model.provider].name + ' HTTP ' + response.status + '; trying next provider.');
         last = await providerError(response, model.provider);
       } catch (error) {
         if (signal?.aborted) throw error;
+        previous = PROVIDERS[model.provider].name + ' connection failed.';
+        console.warn(previous + ' Trying next provider.');
         last = Response.json({ message: 'Provider connection failed. Check browser CORS support and your connection.' }, { status: 502 });
       }
     }
-    return last || Response.json({ message: 'No provider available.' }, { status: 503 });
+    await last?.body?.cancel().catch(() => {});
+    return Response.json({ message: 'All compatible API providers failed. Please try again later or check provider keys and availability.' }, { status: 503 });
   }
   async function request(url, options = {}) {
     const path = String(url);
