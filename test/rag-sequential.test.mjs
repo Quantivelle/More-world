@@ -3,13 +3,14 @@ import assert from 'node:assert/strict';
 import { synthesize } from '../js/rag-synthesis.js';
 import { extractFacts, fileEvidenceMessage } from '../js/rag-api.js';
 
-test('map waits for each full HTTP stream; final request carries every extracted fact and original prompt', async () => {
+test('map waits for EOF even after stop and DONE markers; final request carries all facts', async t => {
   const models = ['primary/free', 'backup/free'];
   const query = 'Read every single word and write a report.';
   const chunks = ['Source A', 'Source B', 'Source C'];
   const events = [], requests = [], progress = [];
   let active = 0, maxActive = 0, release, waiting;
   const enteredFirst = new Promise(resolve => { waiting = resolve; });
+  t.after(() => release?.());
   const encoder = new TextEncoder();
   const frame = data => encoder.encode(`data: ${JSON.stringify(data)}\n\n`);
   const fetchImpl = async (_, options) => {
@@ -24,9 +25,10 @@ test('map waits for each full HTTP stream; final request carries every extracted
     return new Response(new ReadableStream({
       async start(controller) {
         controller.enqueue(frame({ choices: [{ delta: { content: `Fact ${index}` } }] }));
+        controller.enqueue(frame({ choices: [{ delta: {}, finish_reason: 'stop' }] }));
+        controller.enqueue(encoder.encode('data: [DONE]\n\n'));
         if (index === 1) { waiting(); await new Promise(resolve => { release = resolve; }); }
         else await new Promise(resolve => setTimeout(resolve, 5));
-        controller.enqueue(frame({ choices: [{ delta: {}, finish_reason: 'stop' }] }));
         active--; events.push(`end:${index}`); controller.close();
       },
     }));
@@ -48,6 +50,7 @@ test('map waits for each full HTTP stream; final request carries every extracted
   assert.deepEqual(events, ['start:1', 'end:1', 'start:2', 'end:2', 'start:3', 'end:3', 'generate']);
   for (let i = 0; i < 3; i++) {
     assert.deepEqual(requests[i].models, models);
+    assert.equal(requests[i].extraction, true);
     assert.equal(JSON.parse(requests[i].messages[1].content).evidence.trim(), chunks[i]);
     assert.ok(requests.at(-1).messages[0].content.includes(`Fact ${i + 1}`));
     assert.ok(progress.includes(`Processed chunk ${i + 1} of 3...`));
@@ -73,4 +76,40 @@ test('a permanent map failure prevents master completion and final generation', 
     generate = true;
   })(), /Forbidden/);
   assert.equal(generate, false);
+});
+
+test('SSE frames and UTF-8 codepoints split across network reads decode correctly', async () => {
+  const text = 'Facts: हिंदी café 😀';
+  const bytes = new TextEncoder().encode(': keepalive\r\ndata: ' + JSON.stringify({ choices: [{ delta: { content: text } }] }) + '\r\n\r\ndata: ' + JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] }) + '\r\n\r\ndata: [DONE]');
+  let cursor = 0;
+  const response = new Response(new ReadableStream({ pull(controller) {
+    if (cursor === bytes.length) return controller.close();
+    controller.enqueue(bytes.slice(cursor, ++cursor));
+  } }));
+  assert.equal(await extractFacts('source', 'query', { models: ['primary/free'], fetchImpl: async () => response }), text);
+});
+
+test('exactly three failed map attempts retain pending chunks and never generate', async () => {
+  const statuses = [], attempts = [], waits = [];
+  let final = false;
+  await assert.rejects((async () => {
+    await synthesize(['one', 'two', 'three'], {
+      extract: async text => {
+        attempts.push(text.trim());
+        if (text.trim() === 'two') throw Object.assign(new Error('rate limited'), { status: 429 });
+        return 'accepted fact';
+      },
+      wait: async ms => waits.push(ms), onStatus: text => statuses.push(text),
+    });
+    final = true;
+  })(), error => {
+    assert.deepEqual(error.completed, ['accepted fact']);
+    assert.deepEqual(error.pending.map(t => t.trim()), ['two', 'three']);
+    return true;
+  });
+  assert.deepEqual(attempts, ['one', 'two', 'two', 'two']);
+  assert.deepEqual(waits, [15000, 15000]);
+  assert.equal(final, false);
+  assert.ok(statuses.includes('Processing chunk 1 of 3...'));
+  assert.equal(statuses.at(-1), 'Failed to process chunk 2 after 3 attempts. Pausing.');
 });

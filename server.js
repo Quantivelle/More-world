@@ -472,6 +472,8 @@ async function chat(req, res) {
   /* one request + one streamed answer */
   const streamRound = async (b, writeHead) => {
     const ac = new AbortController();
+    const awaitEof = payload.extraction === true;
+    let roundError = null;
     let upstream;
     try {
       upstream = await fetch(`${OR}/chat/completions`, {
@@ -521,9 +523,10 @@ async function chat(req, res) {
     const src = Readable.fromWeb(upstream.body);
     src.on("error", (e) => {
       console.error("[upstream stream]", (e && e.message) || e);
-      try {
-        res.end();
-      } catch {}
+      roundError ||= { status: 502, message: "Upstream extraction stream interrupted" };
+      if (awaitEof && !finished && !res.writableEnded) res.write("data: " + JSON.stringify({ error: { code: 502, message: roundError.message } }) + "\n\n");
+      endNow();
+      try { res.end(); } catch {}
     });
 
     // OpenRouter signals the end of the answer with "data: [DONE]" but often
@@ -545,10 +548,19 @@ async function chat(req, res) {
       // answer stream stays open until the last round is done
       resolveDone();
     };
+    const expire = () => {
+      if (finished) return;
+      if (awaitEof) {
+        roundError = { status: 408, message: "Extraction stream did not close before its timeout" };
+        if (!res.writableEnded) res.write("data: " + JSON.stringify({ error: { code: 408, message: roundError.message } }) + "\n\n");
+      }
+      endNow();
+      ac.abort();
+    };
     const watchdog = setInterval(() => {
-      if (Date.now() - lastByte > 300000) endNow(); // 5 min of silence -> give up
+      if (Date.now() - lastByte > (awaitEof ? 120000 : 300000)) expire();
     }, 5000);
-    const hardCap = setTimeout(endNow, 30 * 60 * 1000); // long-document absolute ceiling
+    const hardCap = setTimeout(expire, awaitEof ? 5 * 60 * 1000 : 30 * 60 * 1000);
 
     // the assistant text and the tool calls of this round
     let assistantText = "";
@@ -578,7 +590,7 @@ async function chat(req, res) {
             // reading while a tool round follows - but the terminator still
             // goes through, so the client sees a clean end
             out += line + "\n";
-            setTimeout(endNow, 25);
+            if (!awaitEof) setTimeout(endNow, 25);
             continue;
           }
           try {
@@ -608,7 +620,7 @@ async function chat(req, res) {
             }
             if (ch && ch.finish_reason) {
               roundFinish = String(ch.finish_reason);
-              setTimeout(endNow, 25);
+              if (!awaitEof) setTimeout(endNow, 25);
             }
           } catch {}
           out += line + "\n";
@@ -629,13 +641,15 @@ async function chat(req, res) {
     });
     // end:false - the answer stream stays open, a tool round may follow
     src.pipe(tap).pipe(res, { end: false });
-    src.on("end", () => setTimeout(endNow, 25));
+    if (awaitEof) tap.on("end", endNow);
+    else src.on("end", () => setTimeout(endNow, 25));
     res.on("close", () => {
       clearInterval(watchdog);
       clearTimeout(hardCap);
       endNow();
     });
     await done;
+    if (roundError) return { error: roundError };
     return {
       assistantText,
       reasoningText,

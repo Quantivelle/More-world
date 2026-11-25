@@ -18,7 +18,8 @@ test('fallback policy: selected first, compatible free second, paid opt-in only'
 });
 function listen(server) { return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server.address().port))); }
 test('proxy sends native models array: mocked primary 429 falls back to secondary; whole-chain failure forwards headers', { timeout: 20000 }, async t => {
-  const requests = [], attempts = []; let failAll = false;
+  const requests = [], attempts = []; let failAll = false, holdCompletion = false, releaseCompletion;
+  t.after(() => releaseCompletion?.());
   const upstream = http.createServer(async (req, res) => {
     if (req.url === '/models') return res.end(JSON.stringify({ data: catalog.map(m => ({ id: m.id, context_length: m.ctx, top_provider: { max_completion_tokens: 1024 } })) }));
     let text = ''; for await (const chunk of req) text += chunk;
@@ -28,7 +29,13 @@ test('proxy sends native models array: mocked primary 429 falls back to secondar
       attempts.push({ id, status: failAll || id === catalog[0].id ? 429 : 200 });
       if (failAll || id === catalog[0].id) continue;
       res.writeHead(200, { 'content-type': 'text/event-stream' });
-      return res.end(`data: ${JSON.stringify({ model: id, choices: [{ delta: { content: 'Fallback answer' }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`);
+      const output = `data: ${JSON.stringify({ model: id, choices: [{ delta: { content: 'Fallback answer' }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`;
+      if (holdCompletion) {
+        res.write(output);
+        await new Promise(resolve => { releaseCompletion = resolve; });
+        return res.end();
+      }
+      return res.end(output);
     }
     res.writeHead(429, { 'retry-after': '45' }); res.end('All candidates rate-limited');
   });
@@ -45,8 +52,8 @@ test('proxy sends native models array: mocked primary 429 falls back to secondar
     child.on('exit', code => { clearTimeout(timer); reject(new Error(`Server exited ${code}`)); });
     child.stdout.on('data', bytes => { if (/localhost|127\.0\.0\.1/.test(String(bytes))) { clearTimeout(timer); resolve(); } });
   });
-  const call = synthesis => fetch(`http://127.0.0.1:${port}/api/chat`, { method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ models: ['llama/primary:free', 'mistral/backup:free'], synthesis, web: false, max_tokens: 10000,
+  const call = (synthesis, extraction = false) => fetch(`http://127.0.0.1:${port}/api/chat`, { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ models: ['llama/primary:free', 'mistral/backup:free'], synthesis, extraction, web: false, max_tokens: 10000,
       messages: [{ role: 'user', content: 'Explain the provided evidence.' }] }) });
   for (const synthesis of [true, false]) {
     const response = await call(synthesis);
@@ -54,6 +61,7 @@ test('proxy sends native models array: mocked primary 429 falls back to secondar
     assert.match(await response.text(), /Fallback answer/);
     assert.deepEqual(requests.at(-1).models, ['llama/primary:free', 'mistral/backup:free', 'paid/emergency']);
     assert.equal('model' in requests.at(-1), false);
+    assert.equal(requests.at(-1).stream, true);
     assert.equal(requests.at(-1).max_tokens, 1024);
     assert.deepEqual(attempts.slice(-2).map(a => a.status), [429, 200]);
   }
@@ -63,4 +71,14 @@ test('proxy sends native models array: mocked primary 429 falls back to secondar
   assert.equal(failed.status, 429); assert.equal(failed.headers.get('retry-after'), '45');
   assert.match(await failed.text(), /All models are currently busy/);
   assert.equal(requests.length, 3);
+  failAll = false; holdCompletion = true;
+  const response = await call(true, true);
+  let closed = false;
+  const reading = response.text().then(text => { closed = true; return text; });
+  try {
+    await new Promise(resolve => setTimeout(resolve, 100));
+    assert.equal(closed, false, 'Proxy must not close an extraction on stop/DONE markers before upstream EOF');
+  } finally { releaseCompletion(); }
+  assert.match(await reading, /Fallback answer/);
+  assert.equal(closed, true);
 });
