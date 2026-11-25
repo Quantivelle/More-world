@@ -53,7 +53,7 @@ test('composer → real keyword worker/store → synthesis → final request and
     './js/extract.js': { EXTRACT_TOOL_SCHEMAS: [], routeForFile: async () => ({ toolId: 'extract-text' }), extractAny: async f => ({ text: await f.text(), kind: 'txt' }) },
   };
   w.__loadModule = async path => { if (!(path in modules)) throw new Error(`Unexpected import ${path}`); return modules[path]; };
-  w.eval(fs.readFileSync('app.js', 'utf8').replace(/import\("(\.\/[^"\n]+)"\)/g, 'window.__loadModule("$1")'));
+  w.eval(fs.readFileSync('app.js', 'utf8').replace(/importAppModule\("(\.\/[^"\n]+)"\)/g, 'window.__loadModule("$1")'));
   await until(() => w.OpenChat);
   const { S, __test: T } = w.OpenChat;
   S.incognito = true; S.settings.web = false; S.settings.model = 'mock/primary:free';

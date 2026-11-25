@@ -239,7 +239,7 @@ async function main() {
   check("app.js has no pdfText() reference left anywhere (grep-gate)",
     !/pdfText/.test(appSrc));
   check("app.js routes uploads through the registry (lazy import + extractAny)",
-    /await import\("\.\/js\/extract\.js"\)/.test(appSrc) && /mod\.extractAny\(/.test(appSrc));
+    /await importAppModule\("\.\/js\/extract\.js"\)/.test(appSrc) && /mod\.extractAny\(/.test(appSrc));
 
   // (ii) an image over 2.5 MB routes to the registry's image tool, never the vision path
   const pngHeadBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);

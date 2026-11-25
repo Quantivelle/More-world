@@ -28,7 +28,7 @@ function fakeApi() {
   };
   return { fetch, seen, limit: () => { limited = true; }, limitGroq: () => { groqLimited = true; } };
 }
-async function boot({ db = new IDBFactory(), storage = {}, api = fakeApi(), app = false } = {}) {
+async function boot({ db = new IDBFactory(), storage = {}, api = fakeApi(), app = false, modules = {} } = {}) {
   const dom = new JSDOM(html, { url: 'http://client.test/', runScripts: 'outside-only', pretendToBeVisual: true });
   const w = dom.window;
   for (const [key, value] of Object.entries(storage)) w.localStorage.setItem(key, value);
@@ -38,11 +38,12 @@ async function boot({ db = new IDBFactory(), storage = {}, api = fakeApi(), app 
   w.eval(runtime);
   if (app) {
     w.__load = async path => {
+      if (path in modules) return modules[path];
       if (path === './js/rag-client.js') return { modeLabel: 'Keyword Search' };
       if (path === './js/extract.js') return { EXTRACT_TOOL_SCHEMAS: [], extractAny: async () => ({ text: '' }) };
       throw new Error('Not needed in plain chat test: ' + path);
     };
-    w.eval(fs.readFileSync('app.js', 'utf8').replace(/import\("(\.\/[^"\n]+)"\)/g, 'window.__load("$1")'));
+    w.eval(fs.readFileSync('app.js', 'utf8').replace(/importAppModule\("(\.\/[^"\n]+)"\)/g, 'window.__load("$1")'));
     await until(() => w.OpenChat);
   }
   return { w, dom, api, db };
@@ -236,4 +237,84 @@ test('non-429 primary failures also fail over; only exhaustion returns an aggreg
   const response = await request();
   assert.equal(response.status, 503);
   assert.match((await response.json()).message, /All compatible API providers failed/);
+});
+
+test('file and about:blank show a server instruction; module URL uses external script base', async t => {
+  const source = fs.readFileSync('app.js', 'utf8');
+  const helpers = source.slice(source.indexOf('  const APP_MODULE_BASE'), source.indexOf('  const client ='));
+  for (const url of ['file:///tmp/openchat/index.html', 'about:blank', 'https://chat.test/nested/index.html']) {
+    const dom = new JSDOM('<body><script src="https://chat.test/assets/app.js"></script></body>', { url, runScripts: 'outside-only' });
+    t.after(() => dom.window.close());
+    dom.window.eval(helpers.replace('return import(new URL(path, APP_MODULE_BASE).href);', 'return new URL(path, APP_MODULE_BASE).href;') + '\nwindow.loadAppModule = importAppModule;');
+    if (url.startsWith('https:')) {
+      assert.equal(await dom.window.loadAppModule('./js/extract.js'), 'https://chat.test/assets/js/extract.js');
+      assert.equal(dom.window.document.querySelector('#localServerNotice'), null);
+    } else {
+      assert.match(dom.window.document.querySelector('[role="alert"]').textContent, /Please run via npm start/);
+      await assert.rejects(dom.window.loadAppModule('./js/extract.js'), /Please run via npm start/);
+    }
+  }
+});
+
+test('composer preserves system prompt, full conversation and shared IndexedDB evidence across failover and manual switch', { timeout: 15000 }, async t => {
+  const db = new IDBFactory();
+  const oldDb = globalThis.indexedDB, oldSelf = globalThis.self;
+  globalThis.indexedDB = db;
+  let sequence = 0; const pending = new Map();
+  globalThis.self = { postMessage(message) {
+    const call = pending.get(message.id);
+    if (call) { pending.delete(message.id); message.error ? call.reject(new Error(message.error)) : call.resolve(message.result); }
+  } };
+  t.after(() => { globalThis.indexedDB = oldDb; globalThis.self = oldSelf; });
+  await import('../js/rag-worker.js');
+  const request = (type, payload) => new Promise((resolve, reject) => {
+    const id = ++sequence; pending.set(id, { resolve, reject }); self.onmessage({ data: { id, type, payload } });
+  });
+  await request('configure', { mode: 'keyword' });
+  const router = await import('../js/rag-router.js');
+  const evidenceApi = await import('../js/rag-api.js');
+  const api = fakeApi();
+  const ctx = await boot({ db, api, app: true, storage: { 'openchat.keys': JSON.stringify(goodKeys) }, modules: {
+    './js/rag-client.js': { request, modeLabel: 'Keyword Search' },
+    './js/rag-router.js': router, './js/rag-api.js': evidenceApi,
+  } });
+  t.after(() => ctx.dom.window.close());
+  const { w } = ctx;
+  w.document.querySelector('#btnModel').click();
+  w.document.querySelector('button[data-id="openrouter::test/primary:free"]').click();
+  const file = { name: 'Cooking.txt', kind: 'txt', text: 'Saffron cake bake temperature is 180 C.', size: 40 };
+  // Same extracted-file envelope used by the upload UI; real index/retrieval below.
+  w.OpenChat.__test.seedPending([file]);
+  const send = async text => {
+    const before = api.seen.filter(c => c.url.endsWith('/chat/completions')).length;
+    w.document.querySelector('#input').value = text;
+    w.document.querySelector('#composer').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }));
+    await until(() => api.seen.filter(c => c.url.endsWith('/chat/completions')).length > before);
+    await until(() => !w.document.querySelector('.is-stream'));
+  };
+  await send('What is the saffron cake bake temperature?');
+  await send('Remember the saffron cake temperature.');
+  api.limit();
+  await send('What was the saffron cake temperature again?');
+  const attempts = api.seen.filter(c => c.url.endsWith('/chat/completions'));
+  const primary = JSON.parse(attempts.at(-2).options.body), fallback = JSON.parse(attempts.at(-1).options.body);
+  assert.match(attempts.at(-2).url, /openrouter/); assert.match(attempts.at(-1).url, /groq/);
+  assert.deepEqual(fallback.messages, primary.messages);
+  assert.equal(fallback.messages.filter(m => m.role === 'user').length, 3);
+  assert.ok(fallback.messages.filter(m => m.role === 'assistant').length >= 2);
+  assert.match(fallback.messages[0].content, /You are OpenChat/);
+  assert.match(fallback.messages[0].content, /TOOL SCOPE/);
+  assert.ok(fallback.messages.some(m => m.role === 'system' && m.content.includes('180 C.')));
+  const ref = await request('index', file);
+  const { rowsFor } = await import('../js/rag-store.js');
+  const beforeRows = await rowsFor(ref.id);
+  assert.ok(beforeRows.length > 0);
+  w.document.querySelector('#btnModel').click();
+  w.document.querySelector('button[data-id="gemini::gemini-2.5-flash"]').click();
+  await send('Please repeat the saffron cake bake temperature.');
+  const last = api.seen.filter(c => c.url.endsWith('/chat/completions')).at(-1);
+  assert.match(last.url, /googleapis/);
+  assert.ok(JSON.parse(last.options.body).messages.some(m => m.role === 'system' && m.content.includes('180 C.')));
+  assert.deepEqual(await rowsFor(ref.id), beforeRows);
+  assert.equal((await request('index', file)).id, ref.id);
 });
