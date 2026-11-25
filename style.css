@@ -1698,3 +1698,10 @@ input[type=range]{width:100%;height:22px;margin:0;accent-color:var(--brand);curs
   box-shadow: 0 4px 20px #0003; font-size: .8rem; pointer-events: none;
 }
 .rag-model-status[hidden] { display: none; }
+.provider-keys { position: fixed; z-index: 2000; inset: 0; background: #0009; overflow: auto; padding: 3vh 1rem; }
+.provider-keys[hidden] { display: none; }
+.provider-keys form { max-width: 34rem; margin: auto; padding: 1.5rem; border-radius: 1rem; background: var(--paper, #fff); color: var(--ink, #222); }
+.provider-keys label { display: block; margin: 1rem 0; }
+.provider-keys input { display: block; width: 100%; box-sizing: border-box; margin-top: .4rem; padding: .6rem; }
+.provider-keys a { margin-left: .4rem; font-size: .8rem; }
+#providerStatus { font-size: .75rem; }
