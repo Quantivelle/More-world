@@ -297,7 +297,7 @@ async function chat(req, res) {
   };
   const outputLimits = chain.map(id => catalog.find(m => m.id === id)?.maxOutput).filter(n => Number.isFinite(n) && n > 0);
   if (outputLimits.length) body.max_tokens = Math.min(body.max_tokens, ...outputLimits);
-  if (payload.synthesis || payload.reasoning === "off") body.reasoning = { enabled: false };
+  if (payload.reasoning === "off") body.reasoning = { enabled: false };
   if (payload.top_p) body.top_p = payload.top_p;
   /* the model may search the web by itself - the same tool the Claude app
      gives its model, in the function format OpenRouter speaks.
@@ -472,7 +472,6 @@ async function chat(req, res) {
   /* one request + one streamed answer */
   const streamRound = async (b, writeHead) => {
     const ac = new AbortController();
-    const awaitEof = payload.extraction === true;
     let roundError = null;
     let upstream;
     try {
@@ -523,8 +522,7 @@ async function chat(req, res) {
     const src = Readable.fromWeb(upstream.body);
     src.on("error", (e) => {
       console.error("[upstream stream]", (e && e.message) || e);
-      roundError ||= { status: 502, message: "Upstream extraction stream interrupted" };
-      if (awaitEof && !finished && !res.writableEnded) res.write("data: " + JSON.stringify({ error: { code: 502, message: roundError.message } }) + "\n\n");
+      roundError ||= { status: 502, message: "Upstream stream interrupted" };
       endNow();
       try { res.end(); } catch {}
     });
@@ -550,17 +548,13 @@ async function chat(req, res) {
     };
     const expire = () => {
       if (finished) return;
-      if (awaitEof) {
-        roundError = { status: 408, message: "Extraction stream did not close before its timeout" };
-        if (!res.writableEnded) res.write("data: " + JSON.stringify({ error: { code: 408, message: roundError.message } }) + "\n\n");
-      }
       endNow();
       ac.abort();
     };
     const watchdog = setInterval(() => {
-      if (Date.now() - lastByte > (awaitEof ? 120000 : 300000)) expire();
+      if (Date.now() - lastByte > 300000) expire();
     }, 5000);
-    const hardCap = setTimeout(expire, awaitEof ? 5 * 60 * 1000 : 30 * 60 * 1000);
+    const hardCap = setTimeout(expire, 30 * 60 * 1000);
 
     // the assistant text and the tool calls of this round
     let assistantText = "";
@@ -590,7 +584,7 @@ async function chat(req, res) {
             // reading while a tool round follows - but the terminator still
             // goes through, so the client sees a clean end
             out += line + "\n";
-            if (!awaitEof) setTimeout(endNow, 25);
+            setTimeout(endNow, 25);
             continue;
           }
           try {
@@ -620,7 +614,7 @@ async function chat(req, res) {
             }
             if (ch && ch.finish_reason) {
               roundFinish = String(ch.finish_reason);
-              if (!awaitEof) setTimeout(endNow, 25);
+              setTimeout(endNow, 25);
             }
           } catch {}
           out += line + "\n";
@@ -641,8 +635,7 @@ async function chat(req, res) {
     });
     // end:false - the answer stream stays open, a tool round may follow
     src.pipe(tap).pipe(res, { end: false });
-    if (awaitEof) tap.on("end", endNow);
-    else src.on("end", () => setTimeout(endNow, 25));
+    src.on("end", () => setTimeout(endNow, 25));
     res.on("close", () => {
       clearInterval(watchdog);
       clearTimeout(hardCap);

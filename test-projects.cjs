@@ -145,8 +145,8 @@ function shutdown(code) {
     'const mod = await importAppModule("./js/extract.js");',
     'const mod = { routeForFile: async () => ({ toolId: "extract-text" }), extractAny: async (f) => ({ kind: "txt", text: await (typeof f.text === "function" ? f.text() : Promise.resolve("")), title: f.name, meta: { tool: "extract-text", truncated: false } }) };'
   );
-  window.__ragStream = await import('./js/rag-stream.js');
-  appSrc = appSrc.replaceAll('await importAppModule("./js/rag-stream.js")', 'window.__ragStream');
+  window.__chatStream = await import('./js/stream.js');
+  appSrc = appSrc.replaceAll('await importAppModule("./js/stream.js")', 'window.__chatStream');
   window.eval(appSrc);
   await wait(900);
 
@@ -203,7 +203,7 @@ function shutdown(code) {
   const seen = JSON.parse(await get(MOCK + "/__seen"));
   /* identify calls by their system prompt — the mock's reply text mentions a
      title, so matching on reply text would confuse the two calls */
-  const chatCall = seen.find((x) => /TOOL SCOPE/.test(String(((x.messages || []).find((m) => m.role === "system") || {}).content || "")));
+  const chatCall = seen.find((x) => /You are a helpful AI assistant/.test(String(((x.messages || []).find((m) => m.role === "system") || {}).content || "")));
   check("the chat turn reached the model", !!chatCall, "calls=" + seen.length);
 
   const sys = chatCall ? String((chatCall.messages.find((m) => m.role === "system") || {}).content || "") : "";

@@ -8,7 +8,7 @@ Before writing or editing code, read **all three** root project guides:
 2. `ARCHITECTURE.md` — current stack, file map, and runtime boundaries.
 3. `PROGRESS.md` — completed work, verification, and known gaps.
 
-Then inspect the relevant implementation, tests, and feature documentation. Treat the current source as authoritative when older notes disagree. In particular, `docs/client-providers.md` describes the current browser-owned provider path, and the final “Agentic file tools (current raw-upload path)” section of `docs/browser-rag.md` supersedes earlier notes about automatic staging for new chat uploads.
+Then inspect the relevant implementation, tests, and feature documentation. Treat the current source as authoritative when older notes disagree. In particular, `docs/client-providers.md` describes the current browser-owned provider path, and `docs/browser-rag.md` describes the simple extracted-text attachment flow after the RAG rollback.
 
 At the end of **every completed task**, update `PROGRESS.md` with the outcome and verification, and review all three guides. Update `ARCHITECTURE.md` when the file map, stack, data flow, or shipped features change; update this file when durable engineering rules change. Never leave known stale information in the guides or make artificial no-op edits.
 
@@ -49,7 +49,7 @@ Those names are examples from another style of app; in OpenChat, substitute the 
 This repository currently has **no `build`, `lint`, or type-check script** and no TypeScript configuration. Do not claim those checks ran. Use the closest existing checks after each code-editing change:
 
 - `npm run check` — syntax checks plus the root document, PPTX, extraction, and static-route regression suites.
-- `npm run test:all` — `check`, project integration tests, and the RAG/client test suite.
+- `npm run test:all` — `check`, project integration tests, and the client/provider test suite.
 - Run the narrowest relevant test as well when one exists (for example `npm run test:projects`, `npm run test:pptx`, or `npm run test:extract`).
 
 If dependencies are absent, say so; `npm ci` installs the lockfile-defined development dependencies. Report exact commands and outcomes, including any non-fatal warnings. Documentation-only edits do not require a code build, but still run `git diff --check` before finishing.

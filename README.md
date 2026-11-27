@@ -18,7 +18,7 @@ HTTP(S) origin. Unsupported origins show **“Please run via npm start”**; an
 absolute module URL alone cannot bypass browser file-origin CORS restrictions.
 Trusted static HTTP(S) hosting is also supported. See
 [provider setup and security](docs/client-providers.md) and
-[local document retrieval](docs/browser-rag.md).
+[simple file attachments](docs/browser-rag.md).
 
 Enter your OpenRouter, Groq and Gemini keys in the app; server API keys are not
 required for this browser path. Keys remain in browser localStorage, which is
@@ -28,17 +28,16 @@ CORS policies, pricing and quotas.
 ## Context and persistence
 
 The app assembles one provider-independent system prompt per turn, including
-applicable document instructions, persona/memory, project context and retrieved
-file evidence. All fallback attempts receive the same message snapshot and
+applicable document instructions, persona/memory, project context and raw
+file text. All fallback attempts receive the same message snapshot and
 conversation history. Failed/empty assistant placeholders are omitted;
 regeneration intentionally includes only the history up to the regenerated turn.
 
-Existing `openchat-rag` IndexedDB v2 is the shared database for chat/settings
-snapshots, file records, chunks and embedding vectors. It is **not** keyed by
-provider or model. It is intentionally not renamed to `openchat_db`, which would
-orphan existing users' data. Retrieval remains scoped to files in the current
-conversation/project; global storage does not expose every chat's files to every
-request. Browser profiles/origins remain separate and data may be evicted.
+Existing `openchat-rag` IndexedDB v2 remains the database for chat/settings
+snapshots so existing history is not orphaned. Its historical name is retained;
+retrieval, chunk and embedding stores are no longer used by chat. Raw attachment
+bytes remain in their separate database. Files are scoped to the current conversation
+or project. Browser profiles/origins remain separate and data may be evicted.
 Export important chats before clearing site data or changing deployment origins.
 
 The browser path does not provide server-only web search or tools. No prompt can
@@ -51,32 +50,24 @@ part of the same prompt for every provider.
 npm run test:all
 ```
 
-Provider integration tests use mock HTTPS responses and JSDOM. Cross-provider
-memory tests exercise actual keyword indexing/retrieval and fake IndexedDB, not
-live provider comprehension or real browser CORS.
+Provider integration tests use mock HTTPS responses, JSDOM and fake IndexedDB.
+They exercise real PDF extraction, raw attachment context, history persistence,
+context-limit rejection and provider fallback, not live provider comprehension or CORS.
 
-## Agent-directed file access
+## Simple file attachments
 
-New chat uploads store raw file references only. Sending does not wait for text
-extraction, indexing, embeddings, or an intent-classification API call. The first
-model request receives the conversation, file metadata and a JSON tool protocol.
-The model decides when to call `read_file_chunk`, `search_files`, `store_fact`,
-`generate_report`, or answer from observed evidence. The expandable **Agent Log**
-shows actual local tool activity. Stop aborts model requests and pending worker work.
+Upload a file to extract its text with the existing PDF, Office, CSV/text or OCR
+adapters. The next message includes the raw text as `[Attached File: name]` followed
+by a newline and the text. No indexing, embeddings, classification, map/reduce,
+file tools or agent loop runs. Images within the existing preview limit retain
+normal vision support. OCR remains consent-gated.
 
-Plain UTF-8 files support bounded byte-range reads. PDF/Office/image ranges are
-not independently parseable: small files are extracted on demand, with explicit
-partial-extraction flags; whole-document formats over 5 MiB return an actionable
-error rather than pretending that smaller arbitrary byte slices will work.
-This does **not** make a 67 MB PDF range-readable. Export/split such documents first.
+The complete conversation and file text must fit the selected model's context.
+A conservative token estimate plus an output reserve checks the context before
+sending; it is not a model-specific tokenizer. Oversized context shows:
 
-Provider fallback replays the same agent turn on another compatible provider;
-no provider-switch instruction is inserted into the model's conversation. Exhausted
-providers still pause visibly. Loops are bounded (256 tool/model steps, three repeated
-identical tool failures); an unlimited retry loop would risk runaway API spending.
+> This file is too large for the current model. Please upload a smaller file or switch to a model with a larger context window.
 
-See [agentic file tools and limits](docs/browser-rag.md#agentic-file-tools-current-raw-upload-path).
-Legacy text-only snapshots retain their old RAG path without an API classifier.
-The prior adaptive map/reduce helpers remain for those snapshots but are no longer
-run automatically for new uploads. There is no guarantee of zero loss, a 200 MB
-browser ceiling, quota-free processing, or a 100%-complete AI report.
+The extraction tools retain their existing device and output limits. Extraction
+that reports truncation is rejected rather than silently sending partial text.
+See [attachment behavior and limits](docs/browser-rag.md).

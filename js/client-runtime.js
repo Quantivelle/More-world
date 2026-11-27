@@ -3,7 +3,7 @@
 (() => {
   'use strict';
   const RUNTIME_URL = document.currentScript?.src || document.querySelector('script[src$="client-runtime.js"]')?.src || new URL('js/client-runtime.js', window.location.href).href;
-  const streamModule = () => import(new URL('./rag-stream.js', RUNTIME_URL).href);
+  const streamModule = () => import(new URL('./stream.js', RUNTIME_URL).href);
   const PROVIDERS = {
     openrouter: { name: 'OpenRouter', base: 'https://openrouter.ai/api/v1', url: 'https://openrouter.ai/keys' },
     groq: { name: 'Groq', base: 'https://api.groq.com/openai/v1', url: 'https://console.groq.com/keys' },
@@ -153,7 +153,7 @@
     const settings = configured();
     const savedId = settings.modelId ?? settings.model;
     const isAuto = settings.autoModel ?? settings.isAuto ?? !savedId;
-    const requested = (payload.extraction || payload.synthesis) && payload.pipelineModel ? payload.pipelineModel : !isAuto && savedId ? savedId : payload.models?.[0] || payload.model;
+    const requested = !isAuto && savedId ? savedId : payload.models?.[0] || payload.model;
     const selected = models.find(m => m.id === requested || (m.provider === 'openrouter' && m.remoteId === requested));
     // A manual selection is never silently replaced before it has been tried.
     let primary = selected;
@@ -168,7 +168,7 @@
     const hasImages = payload.messages.some(m => Array.isArray(m.content) && m.content.some(p => p.type === 'image_url'));
     const chain = [primary];
     for (const provider of ['openrouter', 'groq', 'gemini']) {
-      if (provider === primary.provider || (payload.extraction && payload.pipelineSingle)) continue;
+      if (provider === primary.provider) continue;
       const compatible = eligibleModels().filter(m => m.provider === provider && m.ctx >= needed && (!hasImages || m.vision));
       const preferred = provider === 'groq' ? 'llama-3.1-8b-instant' : provider === 'gemini' ? 'gemini-2.5-flash' : '';
       const candidate = compatible.find(m => m.remoteId === preferred) || compatible[0];
@@ -192,16 +192,6 @@
         if (last) await last.body?.cancel().catch(() => {});
         if (response.ok) {
           const headers = new Headers(response.headers); headers.set('x-openchat-model', model.id);
-          if (payload.extraction || payload.agent) {
-            // Fact streams are small: validate/buffer them before committing so a
-            // mid-stream error can retry this SAME chunk on the next provider.
-            let text;
-            try { text = await (await streamModule()).readCompletion(response.body); }
-            catch (error) { await response.body?.cancel().catch(() => {}); throw error; }
-            const frame = { model: model.id, choices: [{ delta: { content: text }, finish_reason: 'stop' }] };
-            headers.delete('content-length'); headers.delete('content-encoding'); headers.set('content-type', 'text/event-stream');
-            return new Response('data: ' + JSON.stringify(frame) + '\n\ndata: [DONE]\n\n', { headers });
-          }
           return new Response(response.body, { status: response.status, headers });
         }
         previousProvider = PROVIDERS[model.provider].name;

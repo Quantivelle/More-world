@@ -14,8 +14,8 @@
     "test:pptx": "node test-pptx-pipeline.cjs",
     "test:extract": "node test-extract.cjs",
     "test:projects": "node test-projects.cjs",
-    "test:all": "npm run check && npm run test:projects && npm run test:rag",
-    "test:rag": "node --test test/file-agent.test.mjs test/rag-scaling.test.mjs test/rag.test.mjs test/rag-client.test.mjs test/rag-hybrid.test.mjs test/rag-synthesis.test.mjs test/rag-router.test.mjs test/model-fallback.test.mjs test/rag-sequential.test.mjs test/rag-send.test.mjs test/client-runtime.test.mjs"
+    "test:all": "npm run check && npm run test:projects && npm run test:client",
+    "test:client": "node --test test/model-fallback.test.mjs test/client-runtime.test.mjs test/stream.test.mjs"
   },
   "engines": {
     "node": ">=18"

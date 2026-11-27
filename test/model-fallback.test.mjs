@@ -52,11 +52,11 @@ test('proxy sends native models array: mocked primary 429 falls back to secondar
     child.on('exit', code => { clearTimeout(timer); reject(new Error(`Server exited ${code}`)); });
     child.stdout.on('data', bytes => { if (/localhost|127\.0\.0\.1/.test(String(bytes))) { clearTimeout(timer); resolve(); } });
   });
-  const call = (synthesis, extraction = false) => fetch(`http://127.0.0.1:${port}/api/chat`, { method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ models: ['llama/primary:free', 'mistral/backup:free'], synthesis, extraction, web: false, max_tokens: 10000,
+  const call = () => fetch(`http://127.0.0.1:${port}/api/chat`, { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ models: ['llama/primary:free', 'mistral/backup:free'], web: false, max_tokens: 10000,
       messages: [{ role: 'user', content: 'Explain the provided evidence.' }] }) });
-  for (const synthesis of [true, false]) {
-    const response = await call(synthesis);
+  for (let i = 0; i < 2; i++) {
+    const response = await call();
     assert.equal(response.status, 200);
     assert.match(await response.text(), /Fallback answer/);
     assert.deepEqual(requests.at(-1).models, ['llama/primary:free', 'mistral/backup:free', 'paid/emergency']);
@@ -67,17 +67,17 @@ test('proxy sends native models array: mocked primary 429 falls back to secondar
   }
   assert.equal(requests.length, 2); // one upstream request per browser call, not per candidate
   failAll = true;
-  const failed = await call(true);
+  const failed = await call();
   assert.equal(failed.status, 429); assert.equal(failed.headers.get('retry-after'), '45');
   assert.match(await failed.text(), /All models are currently busy/);
   assert.equal(requests.length, 3);
   failAll = false; holdCompletion = true;
-  const response = await call(true, true);
+  const response = await call();
   let closed = false;
   const reading = response.text().then(text => { closed = true; return text; });
   try {
     await new Promise(resolve => setTimeout(resolve, 100));
-    assert.equal(closed, false, 'Proxy must not close an extraction on stop/DONE markers before upstream EOF');
+    assert.equal(closed, true, 'Proxy must finish on stop/DONE even if upstream keeps its socket open');
   } finally { releaseCompletion(); }
   assert.match(await reading, /Fallback answer/);
   assert.equal(closed, true);

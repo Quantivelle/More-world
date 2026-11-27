@@ -1,5 +1,4 @@
 // Shared OpenAI-compatible SSE boundary for OpenRouter, Groq and Gemini.
-// A completion marker never releases the next map batch until network EOF.
 export async function* readSSE(reader, { read, idleTimeout = 180000 } = {}) {
   const next = read || (() => new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('Provider stream idle timeout')), idleTimeout);
@@ -30,6 +29,7 @@ export async function* readSSE(reader, { read, idleTimeout = 180000 } = {}) {
       for (const line of lines) {
         const event = parse(line);
         if (event !== undefined) yield event;
+        if (event === null) return;
       }
       if (done) {
         const event = parse(buffer);
@@ -42,22 +42,6 @@ export async function* readSSE(reader, { read, idleTimeout = 180000 } = {}) {
     reader.releaseLock();
   }
 }
-export async function readCompletion(body, options) {
-  if (!body) throw new Error('Provider returned no stream');
-  let text = '', finished = false;
-  for await (const data of readSSE(body.getReader(), options)) {
-    if (data === null) { finished = true; continue; }
-    const choice = data.choices?.[0];
-    if (choice?.finish_reason === 'length') throw new Error('Evidence extraction was truncated; retrying batch');
-    if (choice?.finish_reason === 'stop') finished = true;
-    if (choice?.finish_reason && choice.finish_reason !== 'stop') throw new Error('Evidence extraction stopped: ' + choice.finish_reason);
-    const content = choice?.delta?.content;
-    if (typeof content === 'string') text += content;
-  }
-  if (!finished || !text.trim()) throw new Error('Evidence extraction incomplete; retrying batch');
-  return text;
-}
-
 // Preserve all text and image parts while combining consecutive roles for Gemini.
 export function geminiMessages(messages) {
   const systems = [], turns = [];

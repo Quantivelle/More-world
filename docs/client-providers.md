@@ -11,7 +11,7 @@ not use its environment credentials, chat proxy, or native fallback configuratio
 
 Opening a file via `file://` is not a supported full-feature deployment: browsers restrict
 module workers, module fetches, static templates and storage for opaque/file origins.
-The classic-script onboarding can explain this, but use localhost/HTTPS for RAG. Browser
+The classic-script onboarding can explain this, but use localhost/HTTPS for extraction. Browser
 CORS support at each provider must permit the app origin. CORS restrictions cannot be
 bypassed by client JavaScript and have not been tested live in this sandbox.
 
@@ -71,7 +71,7 @@ if a preferred model is unavailable, another eligible compatible entry may be us
 Manual Groq/Gemini choices remain primary. All non-OK HTTP responses, including 400 and 429, and connection failures
 advance to the next compatible provider. Only exhaustion returns an aggregate 503 error.
 This may mask a primary validation error, so check browser console HTTP diagnostics. Stop aborts active requests; no mid-stream failover occurs after
-partial output starts. Extraction's bounded retry handles incomplete streams.
+partial output starts. File extraction is local and does not call providers.
 
 Auto uses only eligible available models:
 
@@ -91,7 +91,7 @@ may use a different provider. Optional title/task calls use the same direct tran
 ## History durability
 
 `openchat-rag` IndexedDB is now schema version 2, with a `state` object store alongside
-`chunks` and `files`. The complete chat/project/task/artifact/settings snapshot is written
+historical `chunks` and `files` stores, which chat no longer uses. The complete chat/project/task/artifact/settings snapshot is written
 there. Startup awaits hydration before rendering. Writes are serialized and initiated on
 state changes, rather than shrinking large state to a ~1.1MB localStorage budget. Normal
 history is not capped to 80 chats in this new path. Incognito chats remain intentionally
@@ -99,8 +99,8 @@ unpersisted. Newest/oldest ordering is preserved.
 
 Existing `openchat.v1` localStorage state migrates on first boot if IndexedDB has no
 snapshot. The legacy copy is left untouched as a migration safety copy. Clear-all deletes
-the IndexedDB app snapshot and the legacy state. It does not remove provider keys or RAG
-caches. Storage failure is reported; a failed hydration prevents overwriting the existing
+the IndexedDB app snapshot and the legacy state. It does not remove provider keys or old unused retrieval
+data. Storage failure is reported; a failed hydration prevents overwriting the existing
 history with an empty snapshot. Browser quota limits, storage eviction, private-mode
 restrictions and clearing site data can still erase local data: export important chats.
 Close old tabs if an IndexedDB upgrade is blocked. There is no cross-device sync or
@@ -109,13 +109,12 @@ immediate browser/process crash.
 
 ## Scope / limitations
 
-The direct provider path supports streaming chat, local RAG and map/reduce, and existing
+The direct provider path supports streaming chat, simple raw-text attachments, and existing
 client-side document rendering/export. Server-only web search, computer actions, approval
 endpoints, and server-installed skills are not provided by a static host. The web button
 is disabled; unsupported server tools return an explicit error, not a fake success.
-Existing document/extraction libraries and local model assets must still be served from
-valid paths; this change does not bundle missing neural weights or guarantee provider
-CORS policies. No application keys are transmitted to a server to restore those tools.
+Existing document/extraction libraries must still be served from valid paths.
+Provider CORS policies are outside the app’s control. No application keys are transmitted to a server to restore those tools.
 
 ## Validation
 
@@ -125,14 +124,14 @@ manual selection across reload, composer-to-reply history reload, OpenRouter 429
 Groq 429 → Gemini, non-429 failover and exhaustion, native Gemini pagination, cached
 loading/background refresh, full dynamic catalogs, free/all filtering and persistence, retired-key migration,
 correct Authorization separation, Auto routing, large snapshots, invalid input, and legacy
-history migration. Existing RAG and server tests still run. No live key, paid API call,
+history migration. Extraction, project, document and server tests also run. No live key, paid API call,
 real browser CORS test, or provider credential validation was performed in the sandbox.
 
 Local smoke test: enter your keys, select a model manually, send a short message, reload,
 and check both history and selection. Toggle Show Free Models Only OFF/ON and verify
 all/free catalog entries and persistence after reload. Select Auto and try a short question. In Network,
 confirm completion requests go to provider HTTPS origins, not `/api/chat`. Then attach
-files and exercise targeted RAG and an all-file summary. Check the visible provider/mode
+a small PDF and ask a question about it. Check the visible provider
 labels and report exact provider HTTP/CORS errors if a live request fails.
 
 ## Shared turn context and module origins
@@ -144,17 +143,14 @@ URL resolution does not override browser CORS policy.
 
 A common `SYSTEM_PROMPT` core plus request-specific capability, project, memory
 and document instructions is assembled once per turn. The transport snapshots
-all messages (including retrieved evidence and prior user/assistant turns) before
+all messages (including raw attached text and prior user/assistant turns) before
 awaiting catalogs and sends that identical snapshot on each provider attempt.
 No history is cleared on failover. Failed assistant messages are omitted and
 regeneration deliberately stops history at the selected turn. Specialized
 extraction/title requests retain their task-specific prompts, equally across
 providers; they must not receive unrelated chat/document-generation instructions.
 
-Chat state and RAG chunks/vectors share the existing provider-independent
-`openchat-rag` v2 database. No rename/migration is needed for model switching.
-Conversation file scoping remains intentional. Integration coverage verifies
-three user turns and prior assistant replies survive 429 failover with identical
-system/evidence messages, and a subsequent manual Gemini selection retrieves the
-same indexed file without changing its chunk rows. Replies are mocked; this is
-not a claim that a live model correctly answered or used a tool.
+Chat state keeps the existing provider-independent `openchat-rag` v2 database name.
+No rename/migration is needed for model switching. The RAG, map/reduce and file-agent
+engines are removed. Files use the simple flow documented in [attachments](browser-rag.md).
+Provider attempts receive identical raw text and history (with Gemini role normalization).
