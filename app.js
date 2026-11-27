@@ -2241,7 +2241,8 @@ Rules:
 - Reply with the title ONLY: 2 to 5 words, no quotes, no trailing punctuation, no emoji, no markdown.
 - Use the language the user wrote in.
 - Name the specific thing this chat is about, in the user's own words — concrete nouns beat vague ones ("Q3 pricing deck for Acme", not "Help with work").
-- Project files and instructions are background context. Never copy their wording, never name the project, never reproduce their phrasing or tone — the title must sound like the user, not like the project material.
+- Use only the user's request and actual included context. Do not add an unsupported topic or assume the user supplied extra material.
+- If project context is included below, treat it as background only: Never copy their wording, never name the project, and never reproduce their phrasing or tone — the title must sound like the user.
 - If the request is short or unclear, name its topic plainly.
 
 Output exactly one line.`;
@@ -2415,13 +2416,22 @@ Output exactly one line.`;
     const wantsImplicitDocument = !fileOutputFormat && userWantsDocument(requestText);
     const wantsWordOutput = /^(?:docx|word document|word file|invoice|receipt)$/.test(fileOutputFormat) || wantsImplicitDocument;
     const docNote = documentRequestNote(chat);
+    const project = projectOf(chat);
     const projectPromptBlock = projectContextBlock(chat);
+    const history = turn.history || (chat && chat.msgs) || [];
+    const projectFileRecords = project ? projMetaList(project) : [];
+    const projectFilesIncluded = project ? projReadyFiles(project).some(file => projFileText(file).trim()) : false;
+    const historyHasFiles = history.some(message => message && (
+      Array.isArray(message.attachments) && message.attachments.length > 0 ||
+      Array.isArray(message.files) && message.files.length > 0
+    ));
+    const fileContext = !!turn.fileAgent || !!turn.fileEvidence || projectFileRecords.length > 0 || historyHasFiles;
+    const userMentionsFile = /\b(?:attached|uploaded|mentioned|provided|shared|referenced)\b[\s\S]{0,24}\b(?:file|document|attachment|pdf|spreadsheet|workbook)\b|\b(?:read|open|analy[sz]e|summari[sz]e|review|extract|describe|inspect|check)\b[\s\S]{0,28}\b(?:file|document|attachment|pdf|spreadsheet|workbook)\b|\b(?:what(?:'s| is)|tell me about)\b[\s\S]{0,24}\b(?:file|document|attachment|pdf|spreadsheet|workbook)\b/i.test(requestText);
     const artifactNoun = /\b(?:interactive (?:dashboard|tool|calculator|game|visualization|form|prototype|experience)|web app|website|browser game|interactive visualization)\b/i.test(requestText);
     const artifactIntent = /\b(?:create|make|build|generate|design|prototype|implement|need|want)\b/i.test(requestText);
     const wantsArtifact = artifactNoun && artifactIntent;
     const wantsTask = typeof looksLikeTaskRequest === "function" && looksLikeTaskRequest(requestText);
     const memoryAllowed = !(chat && chat.memory === "off");
-    const history = turn.history || (chat && chat.msgs) || [];
     let memoryContext = "";
     const memoryWriteActive = memoryAllowed && MEM.enabled && MEM.auto;
     if (memoryAllowed) {
@@ -2440,6 +2450,9 @@ Output exactly one line.`;
           runtime: client ? "browser-client" : "legacy-server",
           fileAgent: !!turn.fileAgent,
           fileEvidence: !!turn.fileEvidence,
+          fileContext,
+          fileMentioned: userMentionsFile && !fileContext,
+          projectFiles: projectFilesIncluded,
           projectContext: !!projectPromptBlock,
           memoryContext: !!memoryContext,
           memoryWrite: memoryWriteActive,
@@ -2454,7 +2467,7 @@ Output exactly one line.`;
       : "Use only the tool contracts explicitly included for this turn.";
     parts.push(SYSTEM_PROMPT);
     parts.push(capabilityDoc);
-    if (FILE_LIMIT_DOC) parts.push(FILE_LIMIT_DOC);
+    if (FILE_LIMIT_DOC && fileContext) parts.push(FILE_LIMIT_DOC);
     /* Project material is not a memory preference — it is the user's own
        workspace, so it reaches every turn (memory-off chats included). */
     if (projectPromptBlock) parts.push(projectPromptBlock);
@@ -5248,45 +5261,64 @@ Never explain. Output only the JSON.`;
            <div class="lbl"><b>About</b><small>Runtime, privacy and licenses</small></div>
            <button class="btn ghost" id="btnAbout">Details</button>
          </div>
-       ${appearanceCard("Data Management", "Review, export, and delete data stored by OpenChat on this device. Deletion does not remove exports or information already sent to a model or search provider.", `
-         <div class="rowset">
-           <div class="lbl"><b>Stored data</b><small id="storedDataSummary">${esc(storedDataSummary())}</small></div>
-         </div>
-         <div class="rowset">
-           <div class="lbl"><b>Export conversations</b><small>Download chats and project conversation text as Markdown</small></div>
-           <button class="btn ghost" id="btnExport">Export all</button>
-         </div>
-         <div class="rowset">
-           <div class="lbl"><b>Chats and artifacts</b><small>Remove conversations, their raw attachments, and generated artifacts</small></div>
-           <button class="btn danger" id="btnClearChats">Clear</button>
-         </div>
-         <div class="rowset">
-           <div class="lbl"><b>Uploaded files and indexes</b><small>Remove chat/project file copies, extracted file text, and local retrieval indexes; keep chat text</small></div>
-           <button class="btn danger" id="btnClearFiles">Remove</button>
-         </div>
-         <div class="rowset">
-           <div class="lbl"><b>Projects</b><small>Manage project files and instructions; project chats can be kept</small></div>
-           <button class="btn ghost" id="btnManageProjects">Manage</button>
-           <button class="btn danger" id="btnClearProjects">Delete all</button>
-         </div>
-         <div class="rowset">
-           <div class="lbl"><b>Tasks and reminders</b><small>${S.tasks.length} saved</small></div>
-           <button class="btn ghost" id="btnManageTasks">Manage</button>
-         </div>
-         <div class="rowset">
-           <div class="lbl"><b>Personal memory</b><small>${memCount()} saved locally; review or delete individual entries</small></div>
-           <button class="btn ghost" id="btnManageMemory">Manage</button>
-         </div>
-         ${client ? `<div class="rowset">
-           <div class="lbl"><b>Provider API keys</b><small id="providerKeySummary">${Object.keys(client.keys() || {}).length ? "Stored separately in this browser; never included in chat exports" : "No keys stored; keys are never included in chat exports"}</small></div>
-           <button class="btn danger" id="btnRemoveProviderKeys">Remove</button>
-         </div>` : ""}
-         <div class="rowset">
-           <div class="lbl"><b>Web-search data</b><small id="webDataSummary">${S.webSearches || 0} searches; saved site permissions and local search cache</small></div>
-           <button class="btn danger" id="btnClearWebData">Clear</button>
-         </div>
-         <div class="btnrow">
-           <button class="btn danger" id="btnClear">Delete all data on this device</button>
+       ${appearanceCard("Data Management", "", `
+         <div class="data-management">
+           <div class="data-overview" role="status">
+             <span class="data-overview-icon" aria-hidden="true">${icon("i-file", "ic sm")}</span>
+             <div class="data-overview-copy">
+               <b>Stored on this device</b>
+               <span id="storedDataSummary">${esc(storedDataSummary())}</span>
+             </div>
+           </div>
+           <p class="data-privacy-note">Export a backup before deleting. Removing local data cannot remove downloaded exports or information already sent to a model or search provider.</p>
+           <section class="data-management-group" aria-labelledby="dataExportHeading">
+             <h4 id="dataExportHeading">Back up</h4>
+             <div class="data-management-row">
+               <div class="data-management-copy"><b>Export conversations</b><small>Download chat and project conversation text as a Markdown file.</small></div>
+               <div class="data-management-actions"><button class="btn ghost" type="button" id="btnExport">Export all</button></div>
+             </div>
+           </section>
+           <section class="data-management-group" aria-labelledby="dataWorkspaceHeading">
+             <h4 id="dataWorkspaceHeading">Workspace data</h4>
+             <div class="data-management-row">
+               <div class="data-management-copy"><b>Chats and artifacts</b><small>Delete conversations, chat attachments, and generated artifacts. Projects and tasks stay.</small></div>
+               <div class="data-management-actions"><button class="btn danger" type="button" id="btnClearChats">Delete chats</button></div>
+             </div>
+             <div class="data-management-row">
+               <div class="data-management-copy"><b>Uploaded files and indexes</b><small>Remove file copies, extracted text, and retrieval indexes from chats and projects. Chat text stays.</small></div>
+               <div class="data-management-actions"><button class="btn danger" type="button" id="btnClearFiles">Remove files</button></div>
+             </div>
+             <div class="data-management-row">
+               <div class="data-management-copy"><b>Projects</b><small>Review project files and instructions, or delete all projects. Project chats can be kept.</small></div>
+               <div class="data-management-actions">
+                 <button class="btn ghost" type="button" id="btnManageProjects">Manage</button>
+                 <button class="btn danger" type="button" id="btnClearProjects">Delete all</button>
+               </div>
+             </div>
+             <div class="data-management-row">
+               <div class="data-management-copy"><b>Tasks and reminders</b><small>${S.tasks.length} saved · review or delete individual tasks.</small></div>
+               <div class="data-management-actions"><button class="btn ghost" type="button" id="btnManageTasks">Manage</button></div>
+             </div>
+             <div class="data-management-row">
+               <div class="data-management-copy"><b>Personal memory</b><small>${memCount()} saved locally · review or delete individual entries.</small></div>
+               <div class="data-management-actions"><button class="btn ghost" type="button" id="btnManageMemory">Manage</button></div>
+             </div>
+           </section>
+           <section class="data-management-group" aria-labelledby="dataPrivacyHeading">
+             <h4 id="dataPrivacyHeading">Provider and search data</h4>
+             ${client ? `<div class="data-management-row">
+               <div class="data-management-copy"><b>Provider API keys</b><small id="providerKeySummary">${Object.keys(client.keys() || {}).length ? "Stored separately in this browser; never included in chat exports." : "No keys stored; keys are never included in chat exports."}</small></div>
+               <div class="data-management-actions"><button class="btn danger" type="button" id="btnRemoveProviderKeys">Remove keys</button></div>
+             </div>` : ""}
+             <div class="data-management-row">
+               <div class="data-management-copy"><b>Web-search history</b><small id="webDataSummary">${S.webSearches || 0} searches · saved site permissions and local search cache.</small></div>
+               <div class="data-management-actions"><button class="btn danger" type="button" id="btnClearWebData">Clear search data</button></div>
+             </div>
+           </section>
+           <section class="data-danger-zone" aria-labelledby="dataDeleteAllHeading">
+             <div class="data-management-copy"><b id="dataDeleteAllHeading">Delete all local data</b><small>Permanently remove OpenChat data stored on this device, including chats, artifacts, projects, uploaded files and indexes, tasks, memory, provider keys, and web-search history and permissions.</small></div>
+             <div class="data-management-actions"><button class="btn danger" type="button" id="btnClear">Delete all</button></div>
+           </section>
          </div>
        `)}
       <div class="rowset collapsible" id="scHead" role="button" tabindex="0" aria-expanded="false" aria-controls="shortcutList" data-collapse="#shortcutList">
@@ -9640,17 +9672,25 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     const project = projectOf(chat);
     if (!project) return "";
     projInit(project);
+    const projectFileRecords = projMetaList(project);
     const files = projReadyFiles(project);
+    const instructions = String(project.instructions || "").trim();
+    const chatNote = chat && typeof chat.projectNote === "string" ? chat.projectNote.trim() : "";
+    if (!projectFileRecords.length && !instructions && !chatNote) return "";
+
     const lines = [];
     lines.push('PROJECT CONTEXT — this chat belongs to the project "' + project.name + '".');
-    lines.push(
-      "The files and instructions below are the user's own material for this project and are already provided. Use them to ground every reply: keep the project's voice, terminology, formats and constraints, and answer this chat's request according to what the user needs and wants. Never ask the user to upload or re-attach these files — they are already in context."
-    );
-    const chatNote = chat && typeof chat.projectNote === "string" ? chat.projectNote.trim() : "";
-    if (project.instructions && project.instructions.trim()) {
+    if (files.length) {
+      lines.push("Only the project text actually shown below is available as file evidence. A filename or metadata alone is not evidence; do not claim to have read content that is not included.");
+    } else if (projectFileRecords.length) {
+      lines.push("This project has file records, but no readable document content is included in this turn. Do not claim to have read or seen a file; ask the user to reattach it or paste its contents if the request depends on it.");
+    } else {
+      lines.push("Use the project instructions and chat notes below as background for this project's requests.");
+    }
+    if (instructions) {
       lines.push("");
       lines.push("Project instructions (apply to every reply unless this message overrides them):");
-      lines.push(project.instructions.trim());
+      lines.push(instructions);
     }
     if (chatNote) {
       lines.push("");
@@ -9691,9 +9731,11 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       }
     }
     lines.push("");
-    lines.push(
-      "Rules: answer for THIS project and THIS chat only. Do not invent facts that are neither in the project files nor in the conversation; when the files do not cover something, say what you are assuming or ask one brief question. Every reply stays inside this chat."
-    );
+    lines.push(files.length
+      ? "Rules: answer for THIS project and THIS chat only. Ground document-related claims only in the text included above or actual tool results. When that evidence is insufficient, say so or ask one brief question; never imply complete coverage unless established. Every reply stays inside this chat."
+      : projectFileRecords.length
+        ? "Rules: answer for THIS project and THIS chat only. No readable document text is included here; if a request depends on it, say so and ask the user to reattach or paste the content. Every reply stays inside this chat."
+        : "Rules: answer for THIS project and THIS chat only, using the included instructions, notes, and conversation. Do not invent other project context. Every reply stays inside this chat.");
     return lines.join("\n");
   }
 
