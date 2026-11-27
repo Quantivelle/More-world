@@ -2353,51 +2353,76 @@ Output exactly one line.`;
     return !!requestedFileOutputFormat(text);
   }
 
-  /* The file-upload / extraction limit the model is required to know — so it
-     can answer "what is the file size limit?" honestly instead of inventing one.
-     Numbers are device-aware; see js/extract-reader.js and docs/FILE-EXTRACTION.md. */
-  const FILE_LIMIT_DOC = `FILE LIMITS: Attached files are read and extracted on the user's own device. There is no single fixed size that works everywhere — the limits are device-aware:
-- Hard ceiling: 500 MB per file, enforced by every tool before a single byte is read. Over it, the file is refused outright (a hard error), not truncated.
-- Soft cap for tools that must hold the whole file in memory (PDF, office documents, images/OCR): 50 MB on low-end or unknown devices, 100 MB with 4+ GB RAM or 4+ cores, 150 MB with 8+ GB RAM or 8+ cores. A file over the soft cap is refused with an honest error naming the cap — it is never silently truncated or dropped.
-- Plain text/code/logs stream in bounded chunks (default 4 MB) and never hold the whole file, and are bounded by the output cap (120,000 characters by default) rather than the memory soft cap.
-- Images at or under 2.5 MB are shown with a visual preview; larger images go through the consent-gated OCR path — recognized as text, not visually analyzed.
-When the user asks about the upload/file size limit, answer with these numbers: the soft cap depends on their device (50/100/150 MB), and the absolute ceiling is 500 MB. Do not invent a device-independent single number and do not promise that a file over the soft cap will be processed.`;
+  // Shared, testable prompt contracts live outside the legacy app monolith.
+  // The fallback keeps basic chat safe if an old static host serves stale HTML.
+  const PROMPT_DOCS = window.OpenChatPromptDocs || {};
+  const SYSTEM_PROMPT = PROMPT_DOCS.SYSTEM_PROMPT ||
+    "You are OpenChat. Use only tools explicitly available this turn; never invent tool results or claim an action that did not occur.";
+  const FILE_LIMIT_DOC = PROMPT_DOCS.FILE_LIMIT_DOC || "";
+  const PPT_TOOL_DOC = PROMPT_DOCS.PPT_TOOL_DOC || "";
 
-  // Provider-independent core. Tool docs, persona/memory and project context are
-  // assembled once per turn below, never rebuilt when transport fails over.
-  const SYSTEM_PROMPT = "You are OpenChat, a helpful assistant. Preserve the conversation context and follow the user's instructions. Use only capabilities actually available in this app; never claim a tool ran when it did not.\n\nTOOL SCOPE: Choose only the tool(s) the user's request actually needs. Do not add web search, tasks, artifacts, or generated documents as extras. If one tool is sufficient, use only that tool; never emit unrelated tool blocks or ask the user to approve unnecessary work.";
-  function systemPrompt(chat, extra, taskNote) {
+  // Provider-independent core and turn-specific capability inventory are
+  // assembled once per turn, never rebuilt when transport fails over.
+  function systemPrompt(chat, extra, taskNote, turn = {}) {
     const parts = [];
     const requestUser = chat && [...chat.msgs].reverse().find((message) => message.role === "user");
     const requestText = String(requestUser && requestUser.content || "");
     const fileOutputFormat = requestedFileOutputFormat(requestText);
     const wantsPdfOutput = fileOutputFormat === "pdf";
-    const wantsWordOutput = /^(?:docx|word document|word file|invoice|receipt)$/.test(fileOutputFormat);
+    const wantsPptxOutput = /^(?:powerpoint|pptx|presentation|slide deck|slides)$/.test(fileOutputFormat);
+    const wantsImplicitDocument = !fileOutputFormat && userWantsDocument(requestText);
+    const wantsWordOutput = /^(?:docx|word document|word file|invoice|receipt)$/.test(fileOutputFormat) || wantsImplicitDocument;
     const docNote = documentRequestNote(chat);
-    const wantsArtifact = /\b(?:interactive dashboard|interactive tool|web app|website|browser game|interactive visualization)\b/i.test(requestText);
+    const projectPromptBlock = projectContextBlock(chat);
+    const artifactNoun = /\b(?:interactive (?:dashboard|tool|calculator|game|visualization|form|prototype|experience)|web app|website|browser game|interactive visualization)\b/i.test(requestText);
+    const artifactIntent = /\b(?:create|make|build|generate|design|prototype|implement|need|want)\b/i.test(requestText);
+    const wantsArtifact = artifactNoun && artifactIntent;
     const wantsTask = typeof looksLikeTaskRequest === "function" && looksLikeTaskRequest(requestText);
+    const memoryAllowed = !(chat && chat.memory === "off");
+    const history = turn.history || (chat && chat.msgs) || [];
+    let memoryContext = "";
+    const memoryWriteActive = memoryAllowed && MEM.enabled && MEM.auto;
+    if (memoryAllowed) {
+      if (S.settings.memory) memoryContext = `User memory:\n${S.settings.memory}`;
+      if (MEM.enabled) {
+        const lastUser = [...history].reverse().find((message) => message.role === "user");
+        const block = memContextBlock(lastUser ? lastUser.content : "");
+        if (block) memoryContext = [memoryContext, block].filter(Boolean).join("\n\n");
+      }
+    }
+    const capabilityDoc = typeof PROMPT_DOCS.turnCapabilities === "function"
+      ? PROMPT_DOCS.turnCapabilities({
+          runtime: client ? "browser-client" : "legacy-server",
+          fileAgent: !!turn.fileAgent,
+          fileEvidence: !!turn.fileEvidence,
+          projectContext: !!projectPromptBlock,
+          memoryContext: !!memoryContext,
+          memoryWrite: memoryWriteActive,
+          tasks: wantsTask,
+          artifact: wantsArtifact,
+          word: !!docNote && wantsWordOutput,
+          pdf: !!docNote && wantsPdfOutput,
+          pptx: !!docNote && wantsPptxOutput,
+          web: !client && !!S.settings.web,
+          hasImages: history.some((message) => Array.isArray(message.images) && message.images.length),
+        })
+      : "Use only the tool contracts explicitly included for this turn.";
     parts.push(SYSTEM_PROMPT);
-    parts.push(FILE_LIMIT_DOC);
+    parts.push(capabilityDoc);
+    if (FILE_LIMIT_DOC) parts.push(FILE_LIMIT_DOC);
     /* Project material is not a memory preference — it is the user's own
        workspace, so it reaches every turn (memory-off chats included). */
-    const projectPromptBlock = projectContextBlock(chat);
     if (projectPromptBlock) parts.push(projectPromptBlock);
-    if (!(chat && chat.memory === "off")) {
-      if (S.settings.memory) parts.push(`User memory:\n${S.settings.memory}`);
-      if (MEM.enabled) {
-        const lastUser = chat && [...chat.msgs].reverse().find((m) => m.role === "user");
-        const block = memContextBlock(lastUser ? lastUser.content : "");
-        if (block) parts.push(block);
-        if (MEM.auto) parts.push(MEM_TOOL_DOC);
-      }
-      if (S.settings.think)
-        parts.push("Think step by step before answering. Keep the final answer well organised and self-contained.");
-    }
-    if (S.settings.web) parts.push(webToolDoc());
+    if (memoryContext) parts.push(memoryContext);
+    if (memoryWriteActive) parts.push(MEM_TOOL_DOC);
+    if (memoryAllowed && S.settings.think)
+      parts.push("Reason carefully internally. Keep the final answer well organised and self-contained; do not reveal private chain-of-thought.");
+    if (S.settings.web && !client) parts.push(webToolDoc());
     if (wantsTask) parts.push(taskSystemBlock());
     if (wantsArtifact) parts.push(ARTIFACT_TOOL_DOC);
     if (docNote && wantsWordOutput) parts.push(documentToolDoc());
-    if (wantsPdfOutput) parts.push(pdfToolDoc());
+    if (docNote && wantsPdfOutput) parts.push(pdfToolDoc());
+    if (docNote && wantsPptxOutput && PPT_TOOL_DOC) parts.push(PPT_TOOL_DOC);
     if (docNote) parts.push(docNote);
     if (taskNote) {
       parts.push(
@@ -2970,7 +2995,11 @@ Never explain. Output only the JSON.`;
       return bail();
     }
     if (ctrl.signal.aborted) return bail();
-    const sys = systemPrompt(chat, opts.systemExtra, taskDone && taskDone.note);
+    const sys = systemPrompt(chat, opts.systemExtra, taskDone && taskDone.note, {
+      fileAgent: agentMode,
+      fileEvidence: !!ragBlock,
+      history: opts.history || chat.msgs,
+    });
     const messages = [];
     if (sys) messages.push({ role: "system", content: sys });
     if (ragBlock) messages.push((await importAppModule("./js/rag-api.js")).fileEvidenceMessage(ragBlock));
@@ -3235,8 +3264,9 @@ Never explain. Output only the JSON.`;
           const j = await res.json().catch(() => ({}));
           const why = j.detail || j.message || j.error || `HTTP ${res.status}`;
           /* Some models publish lower output limits than OpenRouter's request
-             default. Retry downward instead of treating the provider limit as a
-             document page limit; document length is never chosen or hard-capped by the app. */
+             default. Retry downward instead of treating a provider token ceiling
+             as a document page-count rule; the outer response loop still has a
+             finite continuation budget. */
           if (maxOut > 65536 && res.status === 400 && /max[_ ]?tokens|too large|maximum|exceed/i.test(String(why))) {
             maxOut = 65536;
             toast("This model has a lower output limit — continuing at 65,536 tokens");
@@ -5350,7 +5380,7 @@ Choose the document category and visual direction from this catalog by intent, p
 __PDF_CATALOG__
 
 Use lowercase document-style data keys: title, subtitle, date, author, intro, sections[{heading, body}], and closing. Do not emit padded placeholder text, generic labels, repeated filler, form labels, or box-style field names.
-Write the PDF as a complete real document. Use complete sentences, a logical title, a precise audience, and clearly named major sections. Put substantial prose into sections[]; add as many meaningful sections as the request requires. The page count is unlimited and must not be chosen or capped by the app.
+Write the PDF as a complete real document. Use complete sentences, a logical title, a precise audience, and clearly named major sections. Put substantial prose into sections[]; add as many meaningful sections as the request requires. The renderer has no fixed page-count cap, but generation is bounded by provider/context limits and at most 60 continuation rounds; it may stop earlier on provider errors, repeated non-progress, or user cancellation. Do not promise content that was not generated or claim a truncated document is complete.
 For invoices use title, number, date, from, to, items[{description,quantity,unitPrice,amount}], subtotal, tax, total, notes; keep money fields and calculations consistent. For every other document use title, subtitle, date, author, intro, sections[], and closing.
 Do not put the PDF JSON in chat prose. Do not claim the PDF is ready before the app card appears. Nothing downloads automatically; the card provides Preview and Download.
 
@@ -5414,7 +5444,7 @@ letters, cover letters, CVs, resumes, reports, briefs, proposals, notes, minutes
 fields — title, subtitle (optional), date, author (optional), intro (optional), sections[] of {heading, body} (at least one), closing (optional).
 
 === LONG DOCUMENTS ===
-A document is not limited to an app-defined page count — Word flows across as many pages as the requested scope requires. Put all substantial content into sections[]: one entry for a clearly named major section, with well-structured paragraphs separated by a line break.
+Word has no fixed renderer page-count cap, so fit the document to the requested scope. Generation is still bounded by provider/context limits and at most 60 continuation rounds; it may stop earlier on provider errors, repeated non-progress, or user cancellation. Do not promise content that was not generated or claim a truncated document is complete. Put all substantial content into sections[]: one entry for a clearly named major section, with well-structured paragraphs separated by a line break.
 
 === PROFESSIONAL DOCUMENT STRUCTURE ===
 Before generating the payload, design the document for its audience and purpose:
@@ -5425,7 +5455,7 @@ Before generating the payload, design the document for its audience and purpose:
 - End with a genuine conclusion, recommendations, next steps, limitations, or acknowledgement of the source facts.
 - Prefer precise, formal but readable prose. Use varied sentence length, strong topic sentences, logical transitions, and consistent terminology.
 - Do not pad with repetition, filler, generic lists, or unsupported claims. Do not reuse the same structure for unrelated topics.
-- Use the user's requested length when specific. A request for 25+ pages means develop 25+ pages of complete, coherent content rather than repeatedly using one section or summary paragraph.
+- Use the user's requested length when specific. For very long requests, develop the requested scope within provider/context limits and the app's bounded continuation budget; if output is reported as truncated or incomplete, do not claim the full requested length was produced.
 
 === RULES ===
 - pick an "invoice"-shape id for money documents; otherwise choose the best-matching id from the catalog above ("document" is the safe default).
@@ -5451,15 +5481,14 @@ Before generating the payload, design the document for its audience and purpose:
     return DOCUMENT_TOOL_DOC.replace("__CATALOG__", DOC_CATALOG_TEXT);
   }
 
-  /* the web tool doc is always part of the system prompt - the Web switch
-     only decides whether the functions are offered on a turn, never whether
-     the model knows the linked tool exists or how to call it */
+  /* This contract is included only in the retained server-backed runtime when
+     its Web setting is on. Browser-direct providers cannot call these routes. */
   function webToolDoc() {
     return (
-      "You have a real web tool linked to this chat: the web_search and web_fetch function tools, backed by a background search system that executes queries on the live internet and returns real titles, URLs, and snippets. Never say you have no web tool, no internet access, or no linked search capability - the tool is part of this app." +
-      "\n\nHow to use it: call web_search with a short query (the user's own words work well) BEFORE answering anything that may have changed since your training data - news, prices, weather, scores, schedules, releases, availability, reviews, comparisons, the current state of a product, person, company, law or policy. Then answer from the real results and cite the URLs that came back. Call web_fetch with a full https URL from a search result (or from the user) to read one page in depth; the user is asked for permission first. If your channel cannot emit function calls, the same call as JSON text is executed identically: {\"name\": \"web_search\", \"arguments\": {\"query\": \"...\"}} or {\"name\": \"web_fetch\", \"arguments\": {\"url\": \"https://...\"}}." +
-      "\n\nResearch plus deliverables: when one request asks you to research a topic and then create documents, PDFs, or other files, treat it as one pipeline - run web_search FIRST, then build every deliverable from the real results and cite the URLs that came back. Never build the files from memory alone when the request asked for research." +
-      "\n\nAvailability: when the Web switch (Settings) is on - the default - the two functions are in your request and you should use them freely. If they are NOT in your function list but the user explicitly asked for internet research, still make the call in JSON text form exactly as shown above - the system executes it in the background just like a function call. Only when that call comes back as switched off should you tell the user the web tool exists but the Web switch in Settings is off. In all cases: never invent search results, quotes, or URLs, and never claim a search was done unless a web tool actually returned results."
+      "WEB ACCESS (server-backed runtime only): This request is being sent through OpenChat's legacy server web integration with the Web setting enabled. The server may attach web_search/web_fetch function schemas when its per-request decision allows them; it also recognizes the exact JSON text form below when a model cannot emit native calls. Do not claim a search or page read until an actual result is returned. If a tool result says the feature is switched off, denied, unavailable, or failed, stop and report that limitation." +
+      "\n\nWhen to search: use web_search when the user's answer depends on current or changing information, or when they explicitly request research/sources. Avoid unrelated or redundant searches. Build research deliverables from returned evidence, cite returned URLs, and distinguish sourced facts from your analysis. Never invent results, quotations, dates, or URLs." +
+      "\n\nHow to call: web_search takes a short query: {\"name\":\"web_search\",\"arguments\":{\"query\":\"...\"}}. web_fetch takes an https URL to read one page in depth: {\"name\":\"web_fetch\",\"arguments\":{\"url\":\"https://...\"}}. Use native function calls if their schemas are present; otherwise this JSON form is accepted by the server for this enabled request. A page read may require user approval; respect a denial or timeout and continue without that page." +
+      "\n\nAvailability is conditional: the browser-provider runtime has no web tools, and this instruction is not sent there. Here it appears only when the app's Web setting is on, but the server can still decline or omit tools for this request. If the server reports the Web feature switched off or the JSON call returns no usable results, do not retry with invented tool names or claim success."
     );
   }
 
@@ -8964,7 +8993,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     const text = String(lastUser && lastUser.content || "");
     if (!hasExplicitFileOutputIntent(text)) return "";
     return (
-      "Only use a file-generation tool when the user explicitly requests a deliverable. Choose the requested format: .pdf means use the PDF tool; .docx or Word means use the Word template tool; .pptx, PowerPoint, presentation, or slides means use the PPTX semantic-HTML tool. Never generate Word or PowerPoint as an HTML artifact. Do not create extra formats. Keep the brief plan visible and let the application render the preview and summary."
+      "The user explicitly requested a file deliverable. Use only the matching app-parsed output fence: .pdf → pdf, .docx/Word → document, .pptx/PowerPoint/presentation/slides → pptx. These are text protocols parsed by the application, not provider-native function calls. Never substitute an HTML artifact or create extra formats. Keep the requested brief plan visible; claim the file exists only after the app displays its successful preview/download card."
     );
   }
 
@@ -11136,7 +11165,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       visibleDocumentText,
       DOC_TEMPLATES,
       DOCUMENT_TOOL_DOC,
-      systemPrompt: (c) => systemPrompt(c || activeChat()),
+      systemPrompt: (c, turn) => systemPrompt(c || activeChat(), undefined, undefined, turn),
       sheetNewProject,
       ensureProject,
       toast,

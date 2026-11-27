@@ -14,7 +14,9 @@ never appears in the main chat list.
 | `files[]` | Metadata rows; the text lives on the row, the bytes live in IndexedDB. |
 
 Files are read **on the device** by the extractor registry in `js/extract.js`.
-Nothing is uploaded while a project is being built.
+Raw file bytes are not uploaded while a project is being built. When a project chat
+uses its context, the extracted text included in the system prompt is sent to the
+selected provider so it can answer; local extraction is not provider privacy.
 
 ## How the context reaches the model
 
@@ -75,7 +77,8 @@ npm run test:projects  # full stack: page + server + mock model
 
 `test:projects` boots `test/mock-model.cjs` (an OpenAI-compatible SSE mock) and
 the real `server.js` with `OR_BASE` pointed at it, then drives the page with
-jsdom: it creates a project through the sheet, attaches a real file, sends a
-turn, and asserts the system prompt, the title prompt, the streamed answer, the
-isolation rule and the save round trip. It needs `jsdom` (`npm install
---no-save jsdom@24`) and skips cleanly when jsdom is absent.
+jsdom: it checks turn-specific prompt contracts, creates a project through the
+sheet, attaches a real file, sends a turn, and asserts project context, title
+prompt, streamed answer, isolation and save round-trip behavior. `jsdom` is a
+declared dev dependency and is installed by `npm ci`; the test still skips cleanly
+if development dependencies were intentionally omitted.

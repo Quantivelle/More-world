@@ -1,18 +1,24 @@
 ---
 name: pptx-generation
-description: "Creates editable PowerPoint presentations from semantic slide HTML and application-owned styles. The browser converts the slides into native PowerPoint shapes on demand."
+description: "Conditional PowerPoint/PPTX output contract for requests the app has identified as a presentation file. Defines the semantic-HTML pptx fence and browser-side editable export; not a provider-native function tool."
 user-invocable: true
 disable-model-invocation: false
 ---
 
 # PowerPoint Generation
 
-When the user requests a presentation file, emit semantic slide HTML inside a
-`pptx` tool block. The application validates the markup, supplies the layout
-and typography, and converts the slides to editable PowerPoint shapes when the
-user chooses Download. Do not substitute an HTML artifact or Markdown outline
-for a requested `.pptx`. Ordinary discussion about slide design does not
-require a file.
+When the user explicitly requests a PowerPoint/presentation/slide-deck file and
+this contract is active, emit semantic slide HTML inside one `pptx` fence. The
+fence is an app-parsed text protocol, not a provider-native function call. The
+application validates the markup, supplies layout and typography, and converts
+the slides to editable PowerPoint shapes only when the user chooses Download.
+Do not substitute an HTML artifact or Markdown outline for a requested `.pptx`.
+Ordinary discussion about slide design does not require a file.
+
+`server.js` loads this skill only when its request parser detects a PowerPoint,
+PPTX, presentation, slide-deck, or slides output format. The browser-direct path
+does not receive workspace skills; it uses the equivalent turn-specific
+`PPT_TOOL_DOC` from `js/system-prompt-contracts.js`.
 
 ## One-reply workflow
 
@@ -85,8 +91,10 @@ facts.
 
 ## How it works
 
-`PPT_TOOL_DOC` is included in the system prompt. `extractPptxOps()` strictly
-parses the fenced JSON; `validateSemanticPptxData()` and
+When active, the browser runtime includes the concise `PPT_TOOL_DOC` from
+`js/system-prompt-contracts.js`; the legacy server runtime loads this workspace
+skill conditionally. `extractPptxOps()` strictly parses the fenced JSON;
+`validateSemanticPptxData()` and
 `validateSemanticPptx()` check the fields, inert HTML structure, allowed
 classes/styles, colours and limits. Invalid or incomplete JSON and unsafe or
 invalid markup produce a visible error, not a partial card. The application

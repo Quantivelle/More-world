@@ -55,6 +55,7 @@ test('composer → real keyword worker/store → synthesis → final request and
     './js/extract.js': { EXTRACT_TOOL_SCHEMAS: [], routeForFile: async () => ({ toolId: 'extract-text' }), extractAny: async f => ({ text: await f.text(), kind: 'txt' }) },
   };
   w.__loadModule = async path => { if (!(path in modules)) throw new Error(`Unexpected import ${path}`); return modules[path]; };
+  w.eval(fs.readFileSync('js/system-prompt-contracts.js', 'utf8'));
   w.eval(fs.readFileSync('app.js', 'utf8').replace(/importAppModule\("(\.\/[^"\n]+)"\)/g, 'window.__loadModule("$1")'));
   await until(() => w.OpenChat);
   const { S, __test: T } = w.OpenChat;
@@ -71,6 +72,7 @@ test('composer → real keyword worker/store → synthesis → final request and
   await until(() => !w.document.querySelector('.is-stream'));
   const first = calls.find(c => c.messages.some(m => m.role === 'system' && m.content.includes('Uploaded-file evidence')));
   assert.ok(first);
+  assert.match(first.messages[0].content, /Legacy server runtime/);
   assert.ok(first.messages.some(m => m.role === 'system' && m.content.includes('using ONLY the provided context') && m.content.includes("say 'I don't know'")));
   assert.match(w.document.querySelector('.rag-info').title, /Cooking.txt.*chunk|Cooking.txt.*bm25/);
   assert.equal(JSON.stringify(first.messages).includes('250 rupees'), false);
