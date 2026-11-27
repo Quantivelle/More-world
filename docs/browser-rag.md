@@ -590,7 +590,8 @@ context stays intact; important notes must be stored. Facts remain in IndexedDB
 on pause, but automatic end-to-end job resume is not implemented. The UI retains
 up to 200 Agent Log entries with tool names/file ranges/counts, not raw document
 text. Temporary fact records follow the existing RAG cache retention policy;
-clear site data to remove them. Chat exports do not contain raw attached files.
+use Settings → Data Management → Uploaded files and indexes (or delete all local data)
+to clear them. Chat exports do not contain raw attached files.
 
 Tests mock the model's tool decisions and provider replies. Coverage includes no
 upload-time reads/extraction/classification, oversized-range correction, 429
@@ -603,3 +604,18 @@ Editing/regenerating browser chats also restores raw handles without re-extracti
 attachments. A finished agent turn is not automatically restarted by the legacy
 long-document continuation loop; an unfinished generated format pauses with a
 request to shorten/regenerate rather than multiplying the agent step budget.
+
+## Local data removal
+
+Settings → Data Management separates conversation, file, project, task, memory,
+provider-key, and web-search cleanup. “Uploaded files and indexes” removes raw chat and
+project file copies, local extracted file text and RAG chunks/facts; it removes file
+references from chats but keeps chat text and prior assistant replies. “Chats and
+artifacts” removes conversation history and chat attachments while keeping projects,
+tasks, memory, and provider keys. Deleting projects removes their instructions and
+project files but keeps project chats as regular chats. The full local reset also clears
+provider keys/catalogs and, when reachable, the same-origin search-service count,
+permissions, feedback, and result cache. These actions cannot remove exported files or
+information already sent to model/search providers. Close other OpenChat tabs if an
+IndexedDB operation is blocked; the UI reports storage failures rather than claiming a
+successful full deletion.

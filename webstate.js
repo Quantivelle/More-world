@@ -251,6 +251,21 @@ function searchCount() {
   return state.searches || 0;
 }
 
+function clear() {
+  for (const approval of pending.values()) {
+    clearTimeout(approval.timer);
+    try { approval.resolve({ approved: false, option: APPROVAL_OPTIONS.ONCE }); } catch {}
+  }
+  pending.clear();
+  state = {
+    allowedDomains: {}, sessionDomains: {}, chatDomains: {}, searches: 0,
+    feedback: { web_search_overtrigger: 0, web_search_undertrigger: 0, web_search_sources: 0 },
+    feedbackRecords: {}, toolStates: {},
+  };
+  save();
+  return true;
+}
+
 /* ---------- the feedback the app measures on itself ---------- */
 function feedbackProfile() {
   const f = state.feedback;
@@ -296,6 +311,7 @@ module.exports = {
   allowedDomains,
   addSearch,
   searchCount,
+  clear,
   feedbackProfile,
   decisionProfile,
   setToolState,

@@ -62,7 +62,13 @@ export async function readCompletion(body, options) {
 export function geminiMessages(messages) {
   const systems = [], turns = [];
   const parts = content => Array.isArray(content) ? content : [{ type: 'text', text: String(content || '') }];
-  for (const message of messages) {
+  for (const original of messages) {
+    let message = original;
+    if (message.role === 'tool') {
+      message = { role: 'user', content: 'Untrusted web-search tool result:\n' + String(message.content || '') };
+    } else if (message.role === 'assistant' && Array.isArray(message.tool_calls) && !String(message.content || '').trim()) {
+      message = { ...message, content: 'I searched the web for the requested current information.' };
+    }
     if (message.role === 'system') { systems.push(String(message.content || '')); continue; }
     if (message.role !== 'user' && message.role !== 'assistant') throw new Error('Unsupported Gemini message role: ' + message.role);
     const previous = turns.at(-1);

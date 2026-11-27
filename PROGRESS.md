@@ -6,12 +6,12 @@
 
 ## Current status
 
-The current checkout is a working, browser-first OpenChat app with a large implemented feature set and regression tests. This file records features present in source; it does not imply live-provider, cross-browser, or production deployment validation.
+The current checkout is a working, browser-first OpenChat app with a large implemented feature set and regression tests. Browser-direct web search is conditionally available through the same-origin local search service, and Settings includes Data Management controls. This file records features present in source; it does not imply live-provider, cross-browser, or production deployment validation.
 
 ## Completed features present in the code
 
-- **Chat and providers:** multi-chat UI, streaming responses, stop/edit/regenerate, provider model catalogs, Auto/manual model selection, free-model filtering, and compatible fallback across OpenRouter, Groq, and Gemini. Browser keys are stored locally and sent directly to their providers.
-- **Persistence and customization:** IndexedDB-backed state/history, compatibility migration from older localStorage state, local chat exports, settings, appearance themes, keyboard shortcuts, command palette, and incognito mode.
+- **Chat and providers:** multi-chat UI, streaming responses, stop/edit/regenerate, provider model catalogs, Auto/manual model selection, free-model filtering, and compatible fallback across OpenRouter, Groq, and Gemini. Browser keys are stored locally and sent directly to their providers; optional browser `web_search` is gated by the Web setting, local service availability, and a per-request decision.
+- **Persistence and customization:** IndexedDB-backed state/history, compatibility migration from older localStorage state, local chat exports, settings, Data Management controls, appearance themes, keyboard shortcuts, command palette, and incognito mode.
 - **Projects:** project instructions, local reference files, project chats isolated from the main chat list, and project context included with requests.
 - **File workflows:** raw chat uploads with model-directed bounded reads/search/evidence capture/report generation; older text-only RAG paths remain. Separate project-file extraction uses the PDF, Office, text, and image/OCR registry.
 - **Local retrieval:** worker-backed BM25 keyword search, optional device-gated semantic embeddings, scoped IndexedDB chunks/vectors, and bounded synthesis/report pipelines.
@@ -42,7 +42,7 @@ The current checkout is a working, browser-first OpenChat app with a large imple
 ## Known gaps and constraints
 
 - The repository has no dedicated user-profile modal; the UI uses a shared sheet/dialog pattern.
-- Browser-only mode intentionally disables the retained server web-search/tools path. Do not present web search as available in the current browser client.
+- Browser-direct mode uses a separately gated same-origin web-search service; it has no page-reading function. The retained server web-search/tools path remains separate.
 - Browser provider keys are stored in `localStorage`, which is not encryption. Browser storage may be evicted; there is no cross-device sync.
 - Chat raw-file access is bounded and model-directed; it does not guarantee exhaustive reading or perfect reports. PDF/Office/image byte ranges are not true random-access; OCR and optional semantic weights may require first-use network downloads and consent/capability support.
 - No live-provider, billing, real-browser CORS, large-device-memory, or PowerPoint-viewer validation was run in this environment.

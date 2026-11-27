@@ -93,7 +93,8 @@ test('onboarding gates sending; keys, manual model, and chat survive reload in I
   const outgoing = api.seen.filter(r => r.url.endsWith('/chat/completions'));
   assert.ok(outgoing.every(r => r.url.startsWith('https://')));
   assert.ok(outgoing.some(r => r.options.headers.Authorization === 'Bearer ' + goodKeys.openrouter));
-  assert.equal(api.seen.some(r => r.url.startsWith('/api/')), false);
+  assert.equal(api.seen.some(r => r.url === '/api/chat'), false); // browser chat bypasses the local model proxy
+  assert.ok(api.seen.some(r => r.url.startsWith('/api/websearch/'))); // local search-service capability probe
 });
 test('OpenRouter 429 switches to Groq; Auto uses fast Groq and high-context Gemini', async t => {
   const api = fakeApi(); const ctx = await boot({ api }); t.after(() => ctx.dom.window.close());
@@ -117,6 +118,201 @@ test('OpenRouter 429 switches to Groq; Auto uses fast Groq and high-context Gemi
   assert.equal(client.choose('Long report', 60000).remoteId, 'gemini-2.5-flash');
   assert.equal(client.choose('Long report', 60000).ctx, 1000000);
 });
+test('browser web_search uses the local snippet service, then follows up with retrieved evidence', async t => {
+  const api = fakeApi(); const original = api.fetch; const calls = [];
+  api.fetch = async (url, options = {}) => {
+    const path = String(url); calls.push({ url: path, options });
+    if (path === '/api/websearch/context') {
+      const body = JSON.parse(options.body);
+      return Response.json({ query: body.query, text: 'Example result: https://example.test/current with a useful current fact.', provider: 'DuckDuckGo', results: 1, searches: 1 });
+    }
+    if (path.endsWith('/chat/completions')) {
+      const body = JSON.parse(options.body);
+      const isFollowUp = body.messages.some(message => message.role === 'tool');
+      if (isFollowUp) return new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: 'The current fact is supported by the search result.' }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`);
+      return new Response([
+        'data: ' + JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_web_1', type: 'function', function: { name: 'web_search', arguments: JSON.stringify({ query: 'OpenChat current release' }) } }] } }] }),
+        'data: ' + JSON.stringify({ choices: [{ delta: {}, finish_reason: 'tool_calls' }] }),
+        'data: [DONE]', '',
+      ].join('\n\n'));
+    }
+    return original(url, options);
+  };
+  const ctx = await boot({ api }); t.after(() => ctx.dom.window.close());
+  const client = ctx.w.OpenChatClient; client.saveKeys(goodKeys); await client.catalog();
+  client.configure(() => ({ autoModel: false, modelId: 'openrouter::test/primary:free', freeModelsOnly: true, web: true }));
+  const response = await client.request('/api/chat', { body: JSON.stringify({
+    model: 'openrouter::test/primary:free', web: true, webQuery: 'current release', chatId: 'chat-1',
+    messages: [{ role: 'system', content: 'Use the web tool only when needed.' }, { role: 'user', content: 'What is the current release?' }],
+  }) });
+  assert.equal(response.status, 200);
+  const frames = await response.text();
+  assert.match(frames, /"type":"tool_use","tool":"web_search"/);
+  assert.match(frames, /"type":"web_search","state":"done"/);
+  assert.match(frames, /The current fact is supported by the search result/);
+  const initial = calls.find(call => call.url.includes('openrouter.ai') && call.url.endsWith('/chat/completions'));
+  const followUp = calls.filter(call => call.url.includes('openrouter.ai') && call.url.endsWith('/chat/completions'))[1];
+  const initialBody = JSON.parse(initial.options.body), followBody = JSON.parse(followUp.options.body);
+  assert.equal(initialBody.tools[0].function.name, 'web_search');
+  assert.equal(initialBody.tool_choice, 'auto');
+  assert.equal(followBody.tools, undefined);
+  assert.ok(followBody.messages.some(message => message.role === 'tool' && message.content.includes('https://example.test/current')));
+  const search = calls.find(call => call.url === '/api/websearch/context');
+  assert.equal(JSON.parse(search.options.body).query, 'OpenChat current release');
+  assert.equal(JSON.parse(search.options.body).chatId, 'chat-1');
+  assert.equal(search.options.headers.Authorization, undefined);
+  assert.equal(JSON.stringify(search.options).includes(goodKeys.openrouter), false);
+  assert.ok(calls.filter(call => call.url.endsWith('/chat/completions')).every(call => !call.options.body.includes(goodKeys.openrouter)));
+});
+
+test('the app composes web instructions and provider schemas from the request-level gate', { timeout: 15000 }, async t => {
+  for (const decision of ['offline', 'defer']) {
+    const api = fakeApi(); const original = api.fetch; const localCalls = [];
+    api.fetch = async (url, options = {}) => {
+      const path = String(url); localCalls.push({ path, options });
+      if (path === '/api/websearch/config') return Response.json({ enabled: true });
+      if (path === '/api/websearch/state') return Response.json({ searches: 0 });
+      if (path === '/api/websearch/decide') return Response.json({ decision, explain: decision === 'offline' ? 'stable information' : 'may need current information' });
+      return original(url, options);
+    };
+    const ctx = await boot({ api, app: true, storage: { 'openchat.keys': JSON.stringify(goodKeys) } });
+    t.after(() => ctx.dom.window.close());
+    const { w } = ctx;
+    assert.equal(w.OpenChat.S.webAvailable, true);
+    w.document.querySelector('#input').value = 'What is the current status of this service?';
+    w.document.querySelector('#composer').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }));
+    await until(() => w.OpenChat.S.chats.some(chat => chat.msgs.some(message => message.role === 'assistant' && message.content.includes('Saved browser reply.'))));
+    await until(() => !w.document.querySelector('.is-stream'));
+    const request = api.seen.filter(call => call.url.endsWith('/chat/completions')).find(call =>
+      JSON.parse(call.options.body).messages.some(message => message.role === 'user' && message.content.includes('current status')));
+    assert.ok(request, 'the user turn reaches the selected provider');
+    const body = JSON.parse(request.options.body);
+    const system = body.messages.find(message => message.role === 'system').content;
+    assert.equal(Array.isArray(body.tools) && body.tools[0]?.function?.name === 'web_search', decision === 'defer');
+    assert.match(system, decision === 'offline' ? /Web search is off for this turn/ : /Browser-direct web search: eligible/);
+    assert.equal(localCalls.some(call => call.path === '/api/websearch/decide'), true);
+    assert.equal(localCalls.some(call => call.path === '/api/websearch/context'), false);
+  }
+});
+
+test('browser Web setting can be enabled and disabled through the local service', { timeout: 15000 }, async t => {
+  const api = fakeApi(); const original = api.fetch; const configChanges = [];
+  api.fetch = async (url, options = {}) => {
+    const path = String(url);
+    if (path === '/api/websearch/config') {
+      if (options.method === 'POST') configChanges.push(JSON.parse(options.body).enabled);
+      return Response.json({ enabled: options.method === 'POST' ? JSON.parse(options.body).enabled : true });
+    }
+    if (path === '/api/websearch/state') return Response.json({ searches: 0 });
+    return original(url, options);
+  };
+  const ctx = await boot({ app: true, api, storage: { 'openchat.keys': JSON.stringify(goodKeys) } });
+  t.after(() => ctx.dom.window.close());
+  const { w } = ctx;
+  assert.equal(w.OpenChat.S.webAvailable, true);
+  assert.equal(w.OpenChat.S.settings.web, true);
+  w.document.querySelector('#btnSettings').click();
+  const toggle = w.document.querySelector('#swWeb');
+  assert.equal(toggle.getAttribute('aria-checked'), 'true');
+  toggle.click();
+  await until(() => configChanges.length >= 2 && toggle.getAttribute('aria-checked') === 'false');
+  assert.equal(w.OpenChat.S.settings.web, false);
+  toggle.click();
+  await until(() => configChanges.length >= 3 && toggle.getAttribute('aria-checked') === 'true');
+  assert.deepEqual(configChanges, [true, false, true]);
+  assert.equal(w.OpenChat.S.settings.web, true);
+  assert.equal(toggle.getAttribute('aria-checked'), 'true');
+  await w.OpenChat.__test.save();
+});
+
+test('Settings Data Management controls are wired; clearing chats preserves unrelated local data', { timeout: 15000 }, async t => {
+  const db = new IDBFactory();
+  const ctx = await boot({ db, app: true, storage: { 'openchat.keys': JSON.stringify(goodKeys) } });
+  t.after(() => ctx.dom.window.close());
+  const { w } = ctx;
+  w.confirm = () => true; w.alert = message => { throw new Error(message); };
+  w.OpenChat.S.chats = [{ id: 'chat-1', title: 'A saved chat', project: null, msgs: [{ id: 'msg-1', role: 'user', content: 'Keep the task.' }] }];
+  w.OpenChat.S.tasks = [{ id: 'task-1', text: 'Keep this reminder', dueAt: 0, done: false }];
+  w.OpenChat.S.artifacts = [{ id: 'artifact-1', chatId: 'chat-1', name: 'Chart' }];
+  w.OpenChat.S.activeChatId = 'chat-1';
+  w.document.querySelector('#btnSettings').click();
+  for (const id of ['btnExport', 'btnClearChats', 'btnClearFiles', 'btnManageProjects', 'btnClearProjects', 'btnManageTasks', 'btnManageMemory', 'btnRemoveProviderKeys', 'btnClearWebData', 'btnClear']) {
+    assert.ok(w.document.querySelector('#' + id), `missing Settings control #${id}`);
+  }
+  w.document.querySelector('#btnClearChats').click();
+  await until(() => w.OpenChat.S.chats.length === 0 && w.OpenChat.S.artifacts.length === 0);
+  const persisted = await w.OpenChatClient.loadState();
+  assert.equal(persisted.chats.length, 0);
+  assert.equal(persisted.artifacts.length, 0);
+  assert.equal(persisted.tasks[0].text, 'Keep this reminder');
+  assert.match(w.document.querySelector('#storedDataSummary').textContent, /0 chats/);
+  w.document.querySelector('#btnSettings').click();
+  w.document.querySelector('#btnRemoveProviderKeys').click();
+  assert.equal(w.localStorage.getItem('openchat.keys'), null);
+  assert.equal(w.OpenChatClient.ready(), false);
+  assert.match(w.document.querySelector('#providerKeySummary').textContent, /No keys stored/);
+  await pause(100); // let the provider-keys-changed refresh settle before closing JSDOM
+});
+
+test('Data Management removes all uploaded-file copies and indexes while preserving chat text and projects', { timeout: 15000 }, async t => {
+  const db = new IDBFactory();
+  const ctx = await boot({ db, app: true, storage: { 'openchat.keys': JSON.stringify(goodKeys) } });
+  t.after(() => ctx.dom.window.close());
+  const { w } = ctx;
+  w.confirm = () => true; w.alert = message => { throw new Error(message); };
+  const openDb = (name, version, upgrade) => new Promise((resolve, reject) => {
+    const request = w.indexedDB.open(name, version);
+    request.onupgradeneeded = () => upgrade?.(request.result);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  const write = (database, stores, records) => new Promise((resolve, reject) => {
+    const tx = database.transaction(stores, 'readwrite');
+    for (const [name, record] of records) tx.objectStore(name).put(record);
+    tx.oncomplete = resolve; tx.onerror = tx.onabort = () => reject(tx.error);
+  });
+  const readAll = (database, store) => new Promise((resolve, reject) => {
+    const request = database.transaction(store).objectStore(store).getAll();
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  const attachmentDb = await openDb('openchat-attachment-files', 1, database => database.createObjectStore('messages', { keyPath: 'id' }));
+  await write(attachmentDb, ['messages'], [['messages', { id: 'msg-1', files: [{ fileId: 'chat-file-1', name: 'Chat.txt', type: 'text/plain', size: 4, file: new w.Blob(['chat']) }] }]]);
+  const projectDb = await openDb('openchat-project-files', 1, database => database.createObjectStore('files', { keyPath: 'id' }));
+  await write(projectDb, ['files'], [['files', { id: 'project-1:project-file-1', name: 'Project.txt', file: new w.Blob(['project']) }]]);
+  const ragDb = await openDb('openchat-rag', 2);
+  await write(ragDb, ['files', 'chunks'], [
+    ['files', { id: 'chat-file-1', name: 'Chat.txt', text: 'chat extracted text' }],
+    ['chunks', { id: 'chat-file-1:0', fileId: 'chat-file-1', text: 'chat indexed text' }],
+  ]);
+  w.OpenChat.S.chats = [{ id: 'chat-1', title: 'Keep the conversation', project: 'project-1', msgs: [{
+    id: 'msg-1', role: 'user', content: 'Keep this text.', attachments: [{ name: 'Chat.txt', size: 4 }],
+    files: [{ fileId: 'chat-file-1', name: 'Chat.txt', text: 'chat extracted text' }], images: ['data:image/png;base64,AA=='], ragInfo: 'retrieved evidence',
+  }] }];
+  w.OpenChat.S.projects = [{ id: 'project-1', name: 'Keep this project', instructions: 'Keep these instructions', files: [{ id: 'project-file-1', name: 'Project.txt', text: 'project extracted text' }] }];
+  w.OpenChat.S.tasks = [{ id: 'task-1', text: 'Keep this task', dueAt: 0, done: false }];
+  w.OpenChat.S.activeChatId = 'chat-1';
+  w.document.querySelector('#btnSettings').click();
+  w.document.querySelector('#btnClearFiles').click();
+  await until(() => w.OpenChat.S.projects[0].files.length === 0 && !w.OpenChat.S.chats[0].msgs[0].files);
+  assert.equal(w.OpenChat.S.chats[0].msgs[0].content, 'Keep this text.');
+  assert.equal(w.OpenChat.S.chats[0].msgs[0].attachments, undefined);
+  assert.equal(w.OpenChat.S.chats[0].msgs[0].images, undefined);
+  assert.equal(w.OpenChat.S.chats[0].msgs[0].ragInfo, undefined);
+  assert.equal(w.OpenChat.S.projects[0].instructions, 'Keep these instructions');
+  assert.equal(w.OpenChat.S.tasks[0].text, 'Keep this task');
+  assert.equal((await readAll(attachmentDb, 'messages')).length, 0);
+  assert.equal((await readAll(projectDb, 'files')).length, 0);
+  assert.equal((await readAll(ragDb, 'files')).length, 0);
+  assert.equal((await readAll(ragDb, 'chunks')).length, 0);
+  assert.match(w.document.querySelector('#storedDataSummary').textContent, /0 uploaded files/);
+  await pause(100);
+  const persisted = await w.OpenChatClient.loadState();
+  assert.equal(persisted.chats[0].msgs[0].content, 'Keep this text.');
+  assert.equal(persisted.chats[0].msgs[0].attachments, undefined);
+  assert.equal(persisted.projects[0].files.length, 0);
+});
+
 test('large history is not truncated; invalid key input cannot enable sending', async t => {
   const ctx = await boot(); t.after(() => ctx.dom.window.close());
   const client = ctx.w.OpenChatClient;
@@ -308,8 +504,9 @@ test('composer preserves system prompt, full conversation and shared IndexedDB e
   assert.ok(fallback.messages.filter(m => m.role === 'assistant').length >= 2);
   assert.match(fallback.messages[0].content, /You are OpenChat/);
   assert.match(fallback.messages[0].content, /OPENCHAT FEATURE CATALOG/);
-  assert.match(fallback.messages[0].content, /sends no native function schemas/);
-  assert.match(fallback.messages[0].content, /Live web search\/fetch is unavailable/);
+  assert.match(fallback.messages[0].content, /optional native `web_search` schema/);
+  assert.match(fallback.messages[0].content, /Web search is off for this turn/);
+  assert.doesNotMatch(fallback.messages[0].content, /WEB SEARCH \(browser-direct runtime\)/);
   assert.ok(fallback.messages.some(m => m.role === 'system' && m.content.includes('180 C.')));
   const ref = await request('index', file);
   const { rowsFor } = await import('../js/rag-store.js');

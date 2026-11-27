@@ -1212,6 +1212,35 @@ const server = http.createServer(async (req, res) => {
       return json(res, 500, { error: "web_search_failed", message: String((e && e.message) || e) });
     }
   }
+  if (p === "/api/websearch/context" && req.method === "POST") {
+    if (!webSearch.isEnabled()) {
+      return json(res, 403, { error: "web_search_disabled", message: "The web search feature is switched off." });
+    }
+    let body = {};
+    try {
+      body = JSON.parse((await readBody(req)) || "{}");
+    } catch {}
+    const query = typeof body.query === "string" ? body.query.trim().slice(0, 500) : "";
+    if (!query) return json(res, 400, { error: "query_required", message: "query is required" });
+    const chatId = typeof body.chatId === "string" ? body.chatId.slice(0, 160) : "";
+    try {
+      // Browser-direct provider calls use the keyless local search service for
+      // snippets only. Deep page reads remain behind the legacy approval gate.
+      const result = await webSearch.contextFor(query, { count: 6, waitMs: 15000, scope: chatId });
+      const searches = webstate.addSearch();
+      const toolId = "browser_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 8);
+      webstate.setToolState(toolId, "web_search", query, "searched");
+      return json(res, 200, {
+        query,
+        text: String((result && result.text) || "No results found."),
+        provider: String((result && result.provider) || ""),
+        results: Number((result && result.results) || 0),
+        searches,
+      });
+    } catch (e) {
+      return json(res, 502, { error: "web_search_failed", message: String((e && e.message) || e) });
+    }
+  }
   if (p === "/api/websearch/decide" && req.method === "POST") {
     let body = {};
     try {
@@ -1247,6 +1276,11 @@ const server = http.createServer(async (req, res) => {
       error: ok ? undefined : "no_pending_approval",
       pending: webstate.pendingApprovals(),
     });
+  }
+  if (p === "/api/websearch/state" && req.method === "DELETE") {
+    webstate.clear();
+    webSearch.clearData();
+    return json(res, 200, { ok: true, searches: webstate.searchCount(), allowedDomains: [] });
   }
   if (p === "/api/websearch/state" && req.method === "GET") {
     return json(res, 200, {

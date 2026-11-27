@@ -22,8 +22,11 @@ The prompt builder is exposed as `window.OpenChat.systemPrompt()` for inspection
 - `js/client-runtime.js` sends chat messages directly from the browser to the selected
   OpenRouter, Groq, or Gemini provider. Provider API keys stay in browser storage and are
   sent to the matching provider, not to OpenChat's Node chat proxy.
-- This runtime sends **no native function schemas**. Web search/fetch and other server-only
-  `/api/*` tools are unavailable. The Web control is disabled.
+- It may send a native `web_search` schema only when the Web setting is on, the
+  same-origin OpenChat search service is available, and the local request-level decision
+  returns `search` or `defer`. The query and returned snippets pass through that keyless
+  service; browser-direct mode has no `web_fetch` or full-page reader. Other server-only
+  `/api/*` tools are unavailable.
 - App-parsed fences (`memory`, `tasks`, `document`, `pdf`, `pptx`) and the file-agent's
   JSON command protocol are application text protocols, not provider-native function calls.
 - Raw chat attachments use the local file agent described below. The file bytes stay in
@@ -48,7 +51,8 @@ the equivalent browser prompt contracts are assembled by `app.js`.
 
 | Capability | How it is invoked | Availability and limits |
 | --- | --- | --- |
-| Web search / page read | Native `web_search` / `web_fetch` calls, or the server-supported JSON text form documented in the active web instructions | Legacy server path only; Web enabled and per-request gate must permit it. A real tool result is required before claiming search or citing URLs. Page access may need approval. |
+| Web search | Native `web_search` or the documented JSON text-call form | Browser-direct: Web enabled, local same-origin search service available, and per-request decision is `search` or `defer`; only returned snippets/URLs are evidence. Legacy server: Web enabled and server decision permits it. A real result is required before claiming search or citing. |
+| Page read | Native `web_fetch` or the server-supported JSON text-call form | Legacy server path only; may require user approval. Browser-direct mode has no page-reading function. |
 | Raw chat-file access | One JSON object per file-agent turn: `{"action":"…","arguments":{…}}` | Active only when local attachment references are available. Actions and schemas are in `js/file-agent.js:FILE_AGENT_PROMPT`; dispatch is local in `createFileTools()`. The file-agent is not a provider-native tool. |
 | Retrieved file evidence | A read-only system message made by `js/rag-api.js:fileEvidenceMessage()` | Active only when the RAG pipeline has retrieved context. Answer from supplied evidence, cite filenames, and disclose missing/filtered/partial context. It is not a read/write tool. |
 | Memory | One fenced `memory` JSON block | App-parsed and stored in browser memory. It is prompted only when the memory switches/chat state permit it. Selected saved facts are included in the provider request; do not imply local storage means they are never sent. |

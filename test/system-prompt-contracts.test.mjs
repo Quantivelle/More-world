@@ -12,7 +12,7 @@ test('the core prompt constrains capability claims and untrusted evidence', () =
   assert.match(docs.SYSTEM_PROMPT, /Do not expose private chain-of-thought/);
 });
 
-test('browser turns expose only local file actions and app-parsed output protocols', () => {
+test('browser turns expose local file actions and conditionally gated web search', () => {
   const prompt = docs.turnCapabilities({
     runtime: 'browser-client', fileAgent: true, fileEvidence: true, projectContext: true,
     memoryContext: true, memoryWrite: true, tasks: true, artifact: true,
@@ -22,9 +22,10 @@ test('browser turns expose only local file actions and app-parsed output protoco
     assert.ok(prompt.includes(action), `missing file action ${action}`);
   }
   assert.match(prompt, /app-parsed `memory`, `tasks`, `document`, `pdf`, and `pptx` fences/);
-  assert.match(prompt, /sends no native function schemas/);
-  assert.match(prompt, /Live web search\/fetch is unavailable/);
-  assert.match(prompt, /Do not call web tools or emit JSON pseudo-calls/);
+  assert.match(prompt, /optional native `web_search` schema/);
+  assert.match(prompt, /Browser-direct web search: eligible/);
+  assert.match(prompt, /There is no web_fetch, shell/);
+  assert.match(prompt, /No web_fetch\/page-reading tool is available here/);
   assert.match(prompt, /Image input is included/);
   assert.match(prompt, /Relevant local memory: active/);
   assert.match(prompt, /Retrieved-file evidence: active/);
@@ -38,7 +39,8 @@ test('browser turns without files or deliverables do not advertise inactive acti
   const prompt = docs.turnCapabilities({ runtime: 'browser-client' });
   assert.match(prompt, /No local file-agent or structured output action is active/);
   assert.doesNotMatch(prompt, /Local chat-file agent: active|Word output: active|PDF output: active|PowerPoint output: active/);
-  assert.match(prompt, /Live web search\/fetch is unavailable/);
+  assert.match(prompt, /Web search is off for this turn/);
+  assert.match(prompt, /Do not call web tools or emit JSON pseudo-calls/);
 });
 
 test('legacy server web access is conditional and absence is explicit', () => {

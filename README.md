@@ -41,9 +41,14 @@ conversation/project; global storage does not expose every chat's files to every
 request. Browser profiles/origins remain separate and data may be evicted.
 Export important chats before clearing site data or changing deployment origins.
 
-The browser path does not provide server-only web search or tools. No prompt can
-make an unavailable tool work. Applicable client document capabilities remain
-part of the same prompt for every provider.
+When `npm start` is serving the app, browser-direct chat can optionally use the local
+keyless web-search service. A same-origin request-level gate controls whether the provider
+receives `web_search`; the search query goes to the local service and returned snippets
+can be included in the provider conversation. Browser-direct mode has no full-page reader
+(`web_fetch`). A static host without the local search endpoint leaves Web unavailable;
+other server-only tools remain unavailable. No prompt can make an unavailable tool work.
+Settings → Data Management provides conversation export and selective/full local deletion.
+Applicable client document capabilities remain part of the same prompt for every provider.
 
 ## Tests
 

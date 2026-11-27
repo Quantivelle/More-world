@@ -3,11 +3,13 @@
 ## Run locally
 
 Serve the repository on a trusted static HTTP(S) origin, then open `index.html`.
-`npm ci && npm start` still serves the app for development, **without setting any server
-API keys**; any ordinary static host can serve it instead. The shipped HTML loads
-`js/client-runtime.js` before `app.js`. That runtime handles browser requests directly.
-The legacy Node API code remains for older clients/tests, but the new browser path does
-not use its environment credentials, chat proxy, or native fallback configuration.
+`npm ci && npm start` serves the app and its same-origin keyless web-search service for
+development, **without setting any model API keys**. An ordinary static host can serve
+the app for direct-provider chat, but browser web search requires the local OpenChat
+`/api/websearch/*` service to be reachable at the same origin. The shipped HTML loads
+`js/client-runtime.js` before `app.js`; model requests go directly to the browser-selected
+provider. The legacy Node chat proxy remains for older clients/tests, but the new browser
+path does not use its model credentials, chat proxy, or native fallback configuration.
 
 Opening a file via `file://` is not a supported full-feature deployment: browsers restrict
 module workers, module fetches, static templates and storage for opaque/file origins.
@@ -98,11 +100,15 @@ history is not capped to 80 chats in this new path. Incognito chats remain inten
 unpersisted. Newest/oldest ordering is preserved.
 
 Existing `openchat.v1` localStorage state migrates on first boot if IndexedDB has no
-snapshot. The legacy copy is left untouched as a migration safety copy. Clear-all deletes
-the IndexedDB app snapshot and the legacy state. It does not remove provider keys or RAG
-caches. Storage failure is reported; a failed hydration prevents overwriting the existing
-history with an empty snapshot. Browser quota limits, storage eviction, private-mode
-restrictions and clearing site data can still erase local data: export important chats.
+snapshot. The legacy copy is left untouched as a migration safety copy. Settings → Data
+Management offers exports and selective deletion. “Delete all data on this device” clears
+the IndexedDB app snapshot, localStorage app/memory/provider state, attachment and project
+file stores, RAG chunks/files, and—when the same-origin search service is available—the
+local search count, permissions, feedback, jobs, and result cache. It cannot retract
+exports or information already sent to a model/search provider. Storage failure is
+reported; a failed hydration prevents overwriting the existing history with an empty
+snapshot. Browser quota limits, storage eviction, private-mode restrictions and clearing
+site data can still erase local data: export important chats.
 Close old tabs if an IndexedDB upgrade is blocked. There is no cross-device sync or
 multi-tab conflict resolver, and asynchronous writes cannot guarantee survival of an
 immediate browser/process crash.
@@ -111,24 +117,31 @@ immediate browser/process crash.
 
 The direct provider path supports streaming chat, the retained local RAG/map-reduce path
 for legacy text-only data, and existing client-side document rendering/export. New raw
-chat uploads use the bounded file-agent protocol instead of automatic indexing. Server-only
-web search, computer actions, approval endpoints, and server-installed skills are not
-provided by a static host. The web button
-is disabled; unsupported server tools return an explicit error, not a fake success.
-Existing document/extraction libraries and local model assets must still be served from
-valid paths; this change does not bundle missing neural weights or guarantee provider
-CORS policies. No application keys are transmitted to a server to restore those tools.
+chat uploads use the bounded file-agent protocol instead of automatic indexing. Browser
+direct mode can expose a native `web_search` function only when Web is enabled, the
+same-origin OpenChat search service is available, and the local per-request decision gate
+permits it. The query goes to that keyless service and returned snippets go back into the
+provider conversation; browser-direct mode has no `web_fetch` or full-page reader. A
+static host without the local endpoint leaves Web unavailable. Computer actions, page-read
+approval endpoints, and server-installed skills are not provided by a static host;
+unsupported server tools return an explicit error, not a fake success. Existing
+document/extraction libraries and local model assets must still be served from valid paths;
+this change does not bundle missing neural weights or guarantee provider CORS policies.
+Model API keys are not transmitted to the local search service.
 
 ## Validation
 
 Run `npm run test:all`. Runtime integration tests use mocked HTTPS providers, JSDOM and
-fake IndexedDB. They cover first-run gating, masked key inputs, saving/reloading keys,
-manual selection across reload, composer-to-reply history reload, OpenRouter 429 → Groq,
-Groq 429 → Gemini, non-429 failover and exhaustion, native Gemini pagination, cached
-loading/background refresh, full dynamic catalogs, free/all filtering and persistence, retired-key migration,
-correct Authorization separation, Auto routing, large snapshots, invalid input, and legacy
-history migration. Existing RAG and server tests still run. No live key, paid API call,
-real browser CORS test, or provider credential validation was performed in the sandbox.
+fake IndexedDB. They cover first-run gating, masked key inputs, saving/reloading/removing
+keys, manual selection across reload, composer-to-reply history reload, OpenRouter 429 →
+Groq, Groq 429 → Gemini, non-429 failover and exhaustion, native Gemini pagination,
+cached loading/background refresh, full dynamic catalogs, free/all filtering and
+persistence, retired-key migration, correct Authorization separation, Auto routing, large
+snapshots, invalid input, and legacy history migration. Web tests exercise the local
+search-result/tool follow-up, prompt/schema request-level gating, and the Settings Web
+toggle. Data Management tests verify wired controls, chat clearing, and preservation of
+unrelated tasks. Existing RAG and server tests still run. No live key, paid API call, real
+browser CORS test, or provider credential validation was performed in the sandbox.
 
 Local smoke test: enter your keys, select a model manually, send a short message, reload,
 and check both history and selection. Toggle Show Free Models Only OFF/ON and verify
@@ -148,11 +161,13 @@ URL resolution does not override browser CORS policy.
 with a request-specific capability inventory and only the relevant project, memory,
 web, task, artifact, or document-format instructions. This inventory describes which
 features are merely app support versus which action/protocol is actually active.
-The direct browser provider sends no native function schemas: raw-file access uses the
-local file-agent's JSON dispatcher, and memory/task/document/PDF/PPTX fences are
-application-parsed text protocols. Browser web search/fetch is unavailable. Raw attachment
-bytes stay local, but requested excerpts, extracted facts, relevant project context, and
-selected memory can be included in the provider prompt.
+The direct browser provider sends an optional native `web_search` schema only for a
+Web-enabled request allowed by the local service-availability and per-request decision
+gates. It has no `web_fetch` schema. Raw-file access uses the local file-agent's JSON
+dispatcher, and memory/task/document/PDF/PPTX fences are application-parsed text
+protocols. Raw attachment bytes stay local, but requested excerpts, extracted facts,
+relevant project context, selected memory, and (after a search) returned snippets can be
+included in the provider prompt.
 
 The transport snapshots all messages (including retrieved evidence and prior user/assistant
 turns) before awaiting catalogs and sends that identical snapshot on each provider attempt.

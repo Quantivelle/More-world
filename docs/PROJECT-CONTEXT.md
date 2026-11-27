@@ -23,11 +23,11 @@ Related references:
 | `index.html` | App shell; loads `js/client-runtime.js`, `js/system-prompt-contracts.js`, then `app.js`. |
 | `app.js` | Main SPA: state, UI, per-turn `systemPrompt()` assembly, chat stream, local file-agent/RAG routing, app-parsed output handling, cards/previews, projects, tasks, memory, and export. |
 | `js/system-prompt-contracts.js` | Shared provider-independent system prompt, attachment/evidence limits, semantic PPTX contract, and turn-aware capability catalog. |
-| `js/client-runtime.js` | Browser-owned provider keys, catalogs, direct requests, model selection/fallback, and browser-side state bridge. Sends no native function schemas. |
+| `js/client-runtime.js` | Browser-owned provider keys, catalogs, direct requests, model selection/fallback, state bridge, and the gated `web_search` tool cycle. |
 | `js/file-agent.js` | JSON action/argument protocol plus local bounded file read/search/fact/report dispatcher. |
 | `js/rag-api.js`, `js/rag-*.js` | Evidence extraction, retrieval, indexing, streaming, chunking, and synthesis support for retained RAG paths. |
 | `js/extract.js`, `js/extract-*.js` | Local extraction registry for PDF, Office, text, and consent-gated OCR. Internal adapter IDs are not model-callable function tools. |
-| `server.js`, `websearch.js`, `webdecide.js`, `webstate.js` | Static/API server and retained server-only chat/web-search/approval path. |
+| `server.js`, `websearch.js`, `webdecide.js`, `webstate.js` | Static/API server, same-origin keyless search-context/state endpoints, and retained server chat/web-search/page-approval path. |
 | `docx.js`, `pdf.js`, `templates/` | Browser-side Word/PDF generation and template catalogs. |
 | `.github/skills/` | Conditional skill instructions loaded by `server.js`; these do not reach browser-direct provider requests automatically. |
 | `static-resolve.cjs` | Strict static path allowlist, traversal rejection, and realpath containment. JavaScript modules are served by its `JS_FILE_RE`. |
@@ -56,13 +56,15 @@ Related references:
 
 ### Browser-provider default
 
-`client-runtime.js` sends chat messages directly to configured providers. It sends no
-native functions, disables the Web control, and explicitly rejects server-only `/api/*`
-tools. The local file-agent JSON dispatcher and output fences are app protocols, not
-provider-native calls. User-selected file excerpts, extracted text/facts, project context,
-and relevant memory can be included in provider prompts. Raw chat-file bytes remain in
-browser storage; do not equate local storage with withholding extracted text from the
-provider.
+`client-runtime.js` sends chat messages directly to configured providers. It can attach
+`web_search` only when the Web setting, same-origin local search service, and request-level
+decision gate all allow it; queries and returned snippets pass through that keyless local
+service. Browser-direct mode has no `web_fetch`/full-page reader and rejects other
+unsupported server-only `/api/*` tools. The local file-agent JSON dispatcher and output
+fences are app protocols, not provider-native calls. User-selected file excerpts, extracted
+text/facts, project context, relevant memory, and web snippets can be included in provider
+prompts. Raw chat-file bytes remain in browser storage; do not equate local storage with
+withholding extracted text from the provider.
 
 Image payloads in `m.images` are a separate provider input path and only support visual
 analysis when the selected model accepts images. OCR of file attachments is local,
@@ -81,6 +83,12 @@ browser's shared system-prompt module.
 - Memory and tasks are stored locally; relevant memory can still be sent in provider
   prompts when the user enables it. Task reminders use the app-local task list, not an
   external calendar/OS alarm integration.
+- Settings → Data Management supports conversation export and selective/full cleanup of
+  browser state, file copies/indexes, project data, memory, provider keys, and reachable
+  local web-search state. Deletion cannot retract exports or data already sent to providers.
+- Browser Web requests send only the query to the same-origin keyless search service; the
+  returned snippets can be sent to the selected model. Browser-direct mode does not read
+  full web pages.
 - Project files are locally extracted and associated with project instructions; project
   context is included in requests for project chats.
 - The extraction registry has its own limits and is used by project/legacy extraction and
@@ -97,6 +105,8 @@ browser's shared system-prompt module.
 - `npm run test:prompts` checks shared capability and runtime contracts.
 - `npm run test:projects` includes real app system-prompt assembly assertions and project
   context integration against a mock model/server.
+- RAG/client tests cover the browser `web_search` cycle and per-request gate, the Web
+  setting, and Settings data-management handlers in addition to provider/state behavior.
 - `npm run test:pptx`, `npm run test:extract`, and the RAG/client Node tests cover their
   respective local protocols and parsers.
 - `npm run check` and `npm run test:all` are the repository-wide gates. Tests do not verify
