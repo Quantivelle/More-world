@@ -195,6 +195,28 @@ test('the app composes web instructions and provider schemas from the request-le
   }
 });
 
+test('empty chat prompts do not imply that a file was attached or read', { timeout: 15000 }, async t => {
+  const ctx = await boot({ app: true, storage: { 'openchat.keys': JSON.stringify(goodKeys) } });
+  t.after(() => ctx.dom.window.close());
+  const { w } = ctx;
+  const chat = { id: 'empty-chat', project: null, msgs: [{ id: 'hello', role: 'user', content: 'Hello' }] };
+  const prompt = w.OpenChat.systemPrompt(chat, { web: false, history: chat.msgs });
+  assert.doesNotMatch(prompt, /\bfiles?\b/i);
+
+  const missingFileChat = { id: 'missing-file-chat', project: null, msgs: [{ id: 'request', role: 'user', content: 'Please summarize the mentioned file.' }] };
+  const missingFilePrompt = w.OpenChat.systemPrompt(missingFileChat, { web: false, history: missingFileChat.msgs });
+  assert.match(missingFilePrompt, /The user refers to a file, but no attachment or file-derived text is available/);
+  assert.match(missingFilePrompt, /Do not pretend to have seen it/);
+
+  w.OpenChat.S.projects = [{ id: 'empty-project', name: 'Empty project', files: [], instructions: '' }];
+  const noProjectMaterial = w.OpenChat.__test.projectContextBlock({ id: 'project-chat', project: 'empty-project', projectNote: '' });
+  assert.equal(noProjectMaterial, '');
+  w.OpenChat.S.projects[0].instructions = 'Use concise language.';
+  const instructionsOnly = w.OpenChat.__test.projectContextBlock({ id: 'project-chat', project: 'empty-project', projectNote: '' });
+  assert.doesNotMatch(instructionsOnly, /files?|attachments?/i);
+  assert.match(instructionsOnly, /Use concise language/);
+});
+
 test('browser Web setting can be enabled and disabled through the local service', { timeout: 15000 }, async t => {
   const api = fakeApi(); const original = api.fetch; const configChanges = [];
   api.fetch = async (url, options = {}) => {
@@ -239,6 +261,12 @@ test('Settings Data Management controls are wired; clearing chats preserves unre
   for (const id of ['btnExport', 'btnClearChats', 'btnClearFiles', 'btnManageProjects', 'btnClearProjects', 'btnManageTasks', 'btnManageMemory', 'btnRemoveProviderKeys', 'btnClearWebData', 'btnClear']) {
     assert.ok(w.document.querySelector('#' + id), `missing Settings control #${id}`);
   }
+  const dataManagement = w.document.querySelector('.data-management');
+  assert.ok(dataManagement, 'Data Management has a dedicated layout');
+  assert.equal(dataManagement.querySelectorAll('.data-management-group').length, 3);
+  assert.ok(dataManagement.querySelector('.data-overview'));
+  assert.ok(dataManagement.querySelector('.data-danger-zone'));
+  for (const button of dataManagement.querySelectorAll('button')) assert.equal(button.type, 'button');
   w.document.querySelector('#btnClearChats').click();
   await until(() => w.OpenChat.S.chats.length === 0 && w.OpenChat.S.artifacts.length === 0);
   const persisted = await w.OpenChatClient.loadState();

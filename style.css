@@ -711,6 +711,32 @@ input[type=range]{width:100%;height:22px;margin:0;accent-color:var(--brand);curs
 .appearance-card .rowset{padding:10px 0}
 .appearance-card .rowset:last-child{border-bottom:0}
 .appearance-card .accent-picker,.appearance-card .surface-picker{margin-top:2px}
+
+/* ---------- Data Management: clear scopes, calm hierarchy, mobile-safe actions ---------- */
+.data-management{display:flex;flex-direction:column;gap:14px}
+.data-overview{display:flex;align-items:center;gap:11px;padding:12px;border:1px solid var(--line);border-radius:11px;background:var(--sunk)}
+.data-overview-icon{display:grid;place-items:center;flex:none;width:34px;height:34px;border-radius:9px;background:var(--brand-soft);color:var(--brand)}
+.data-overview-copy{min-width:0;flex:1}
+.data-overview-copy b{display:block;color:var(--ink);font-size:13px;font-weight:650}
+.data-overview-copy span{display:block;margin-top:3px;color:var(--muted);font-size:11.6px;line-height:1.45;overflow-wrap:anywhere}
+.data-privacy-note{margin:-5px 0 0;color:var(--muted);font-size:11.6px;line-height:1.45}
+.data-management-group{display:flex;flex-direction:column}
+.data-management-group h4{margin:0 0 2px;color:var(--faint);font-size:10.5px;font-weight:700;letter-spacing:.075em;text-transform:uppercase}
+.data-management-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px;padding:11px 0;border-bottom:1px solid var(--line)}
+.data-management-row:last-child{border-bottom:0}
+.data-management-copy{min-width:0}
+.data-management-copy b{display:block;color:var(--ink);font-size:13.2px;font-weight:620}
+.data-management-copy small{display:block;margin-top:3px;color:var(--muted);font-size:11.5px;line-height:1.4}
+.data-management-actions{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex:none}
+.data-management-actions .btn{min-height:36px;padding:8px 11px;font-size:12.2px;white-space:nowrap}
+.data-danger-zone{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px;padding:12px;border:1px solid var(--line-2);border-radius:12px;background:var(--paper)}
+.data-danger-zone .data-management-copy b{color:var(--err)}
+@media (max-width:520px){
+  .data-management-row,.data-danger-zone{grid-template-columns:1fr;gap:8px}
+  .data-management-actions{justify-content:flex-start}
+  .data-management-actions .btn{flex:1}
+}
+
 @media (max-width:520px){
   .sc-grid{grid-template-columns:1fr}
   .sc-keys{max-width:50%}
