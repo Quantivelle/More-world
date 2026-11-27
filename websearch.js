@@ -1055,6 +1055,21 @@ function setEnabled(on) {
   return config.enabled;
 }
 
+function clearData() {
+  for (const job of jobs.values()) {
+    if (job.state !== "done" && job.state !== "error" && job.state !== "cancelled") {
+      job.controller.abort();
+      job.state = "cancelled";
+      job.stage = "cancelled";
+      job.endedAt = nowMs();
+      job.event("info", "The local web-search data was cleared.");
+    }
+  }
+  jobs.clear();
+  cache.clear();
+  return true;
+}
+
 /* the switch and the few knobs of the feature */
 function setConfig(patch) {
   if (!patch || typeof patch !== "object") return getConfig();
@@ -1244,6 +1259,7 @@ if (sweeper.unref) sweeper.unref();
 module.exports = {
   isEnabled,
   setEnabled,
+  clearData,
   setConfig,
   getConfig,
   startSearch,
