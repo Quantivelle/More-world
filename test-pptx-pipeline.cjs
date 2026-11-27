@@ -561,7 +561,7 @@ return { downloadPptx, isBusy: () => pptxBusy };
   check("action row offers the deck download", /m\.pptx && m\.pptx\.filename/.test(src));
 
   console.log("\nprompt and skill contract");
-  check("the request router directs presentations to the semantic HTML app tool", /PPTX semantic-HTML tool/.test(extract("documentRequestNote")) && !/Python Sandbox tool/.test(extract("documentRequestNote")));
+  check("the request router directs presentation files to the app-parsed PPTX fence", /\.pptx\/PowerPoint\/presentation\/slides.*→ pptx/.test(extract("documentRequestNote")) && /text protocols parsed by the application/.test(extract("documentRequestNote")) && !/Python Sandbox tool/.test(extract("documentRequestNote")));
   const pptSkill = fs.readFileSync(path.join(__dirname, ".github/skills/pptx-generation/SKILL.md"), "utf8");
   const skillExampleText = (pptSkill.match(/```pptx\n([\s\S]*?)\n```/) || [])[1];
   let skillExample = {}, skillValid = true;

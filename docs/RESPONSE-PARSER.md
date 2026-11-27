@@ -1,8 +1,10 @@
 # Response Parser — how fenced tool blocks are found and extracted
 
-**Purpose:** reference for DOCX, PDF and PPTX tool-block parsing in
-`app.js`. Function names, rather than line numbers in the older DOC/PDF
-examples below, are the stable anchors. The application source is canonical.
+**Purpose:** reference for DOCX, PDF and PPTX output-block parsing in
+`app.js`. These fences are application text protocols, not provider-native
+function calls. Function names, rather than line numbers in older DOC/PDF
+examples, are the stable anchors. The application source is canonical; see
+`TOOL-INSTRUCTIONS.md` for availability and per-turn activation.
 
 ## 1. Architecture
 
@@ -28,10 +30,13 @@ ordinary JSON, which remains visible.
 `PPTX_FENCE_RE` recognizes a labelled deck as soon as its label arrives;
 `extractPptxOps()` also recognizes clearly deck-shaped generic JSON. An
 incomplete deck remains hidden while `unfinishedWork()` asks the model to
-continue. A completed deck is removed before counting other fences, so triple
-backticks inside a JSON string are not misread as Markdown fence markers.
-When the turn ends, an incomplete block is an error unless the user stopped
-it. The final card refresh removes the skeleton on success and failure.
+continue. The general response loop allows at most 60 continuation rounds and
+can stop earlier on repeated non-progress, provider errors, or user cancellation;
+this is a finite budget, not unlimited continuation. A completed deck is removed
+before counting other fences, so triple backticks inside a JSON string are not
+misread as Markdown fence markers. When the turn ends, an incomplete block is an
+error unless the user stopped it. The final card refresh removes the skeleton on
+success and failure.
 
 ---
 

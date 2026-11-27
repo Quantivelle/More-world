@@ -11,7 +11,7 @@
 - **Current chat transport:** `js/client-runtime.js` owns browser-side provider keys and sends requests directly to OpenRouter, Groq, or Google Gemini. The keys are in browser `localStorage` (not encrypted). The Node `/api/chat` proxy remains for the legacy/server path and tests; it is not the default browser transport.
 - **Persistence:** browser IndexedDB for the main app snapshot and retrieval data, plus separate IndexedDB databases for raw chat attachments and project file bytes. Legacy state, the model-catalog cache, separate memory data, and provider keys use `localStorage`.
 - **Generated output:** DOCX, PDF, and PPTX files are built in the browser. Template/source assets and a few vendored parsers are served locally; selected libraries/model weights load from pinned CDNs or Hugging Face on demand.
-- **Current size debt:** `app.js` is an 11,218-line IIFE, and several other legacy logic files exceed the new 200-line rule. See `AGENTS.md` and `PROGRESS.md`; avoid expanding the monolith and split new responsibilities.
+- **Current size debt:** `app.js` is an approximately 11k-line IIFE, and several other legacy logic files exceed the new 200-line rule. See `AGENTS.md` and `PROGRESS.md`; avoid expanding the monolith and split new responsibilities.
 
 ## Run and verify
 
@@ -22,12 +22,12 @@ npm start
 
 Open the HTTP URL printed by the server (normally `http://localhost:5173`). `server.js` defaults to `HOST=127.0.0.1` and `PORT=5173`; both can be overridden with environment variables. A trusted static HTTP(S) host can serve the browser app too. `file://` and `about:blank` are not supported for the full module, worker, and storage paths.
 
-There is no general `build`, `lint`, or TypeScript/type-check command. `npm run check` performs JS syntax and several regression suites. `npm run test:all` runs `check`, project integration tests, and the RAG/client tests. Template tooling has separate build/verify commands.
+There is no general `build`, `lint`, or TypeScript/type-check command. `npm run check` performs JS syntax and several regression suites. `npm run test:all` runs `check`, project integration/prompt-assembly tests, prompt-contract tests, and the RAG/client tests. Template tooling has separate build/verify commands.
 
 ## Runtime and data flow
 
-1. **Boot:** `index.html` defines the app shell and loads `js/client-runtime.js` before `app.js`. The runtime creates `window.OpenChatClient`; `app.js` hydrates and normalizes state, binds events, paints the interface, then lazily imports optional extraction modules.
-2. **Chat:** `app.js` owns the conversation UI, prompt/context assembly, stream presentation, stop/edit/regenerate behavior, tool parsing, and artifact cards. Its transport wrapper delegates `/api/chat` and `/api/models` to `OpenChatClient`, which makes HTTPS requests directly to configured providers. Catalogs are fetched from those provider APIs and model IDs are namespaced by provider. Compatible fallbacks can handle initial request/HTTP/connection failures; ordinary streams do not fail over after partial output begins. Bounded agent/extraction streams validate before committing and can retry the same request. Provider CORS, quotas, prices, and key validity remain provider/browser concerns.
+1. **Boot:** `index.html` loads `js/client-runtime.js`, `js/system-prompt-contracts.js`, then `app.js`. The runtime creates `window.OpenChatClient`; the shared prompt module publishes the provider-independent core/file limits/PPTX contract; `app.js` hydrates state, binds events, paints the interface, and lazily imports optional extraction modules.
+2. **Chat and prompt:** `app.js` builds a request-specific `systemPrompt()` with only the capabilities, output protocols, and context active for that turn. It distinguishes app-parsed fences and local JSON dispatch from provider-native function schemas. In the shipped browser path, the transport wrapper delegates `/api/chat` and `/api/models` to `OpenChatClient`, which makes HTTPS requests directly to configured providers; it sends no native function schemas and browser web search is disabled. The retained server path may append conditional workspace skills and web functions. Catalogs are fetched from provider APIs and model IDs are namespaced by provider. Compatible fallbacks can handle initial request/HTTP/connection failures; ordinary streams do not fail over after partial output begins. Bounded agent/extraction streams validate before committing and can retry the same request. Provider CORS, quotas, prices, and key validity remain provider/browser concerns.
 3. **State:** the client runtime reads/writes the `openchat-rag` IndexedDB v2 `state` store and serializes writes. Existing `openchat.v1` localStorage state is a migration source. Incognito chats are intentionally not persisted. Provider keys (`openchat.keys`) and the model-catalog cache are separate localStorage entries.
 4. **New chat uploads:** ordinary chat attachments are saved as raw Blob/File references in `openchat-attachment-files`; upload does not pre-read, extract, classify, or embed their contents. When attachments are in the active conversation history, the first model request includes metadata and the JSON protocol from `js/file-agent.js`. The model may request bounded `read_file_chunk`, lazy `search_files`, evidence-backed `store_fact`, `generate_report`, or `answer` operations. File-agent turns are bounded and stoppable. Older text-only snapshots retain the legacy RAG flow.
 5. **Local retrieval/extraction:** `js/rag-*` contains chunking, BM25/semantic retrieval, IndexedDB storage, workers, streaming, and bounded synthesis. `js/extract.js` dispatches to PDF, Office, text, or image/OCR adapters. Extraction is lazy and mainly supports project files and older/explicit extraction paths; PDF/Office/image formats cannot be randomly read as compressed byte ranges. Semantic embedding weights are not committed and may need a first-use download.
@@ -42,6 +42,7 @@ There is no general `build`, `lint`, or TypeScript/type-check command. `npm run 
 | Page shell | `index.html`, inline SVG symbol sprite, `manifest.webmanifest` |
 | Styling | `style.css`, one global stylesheet and CSS custom-property theme system |
 | Main SPA | `app.js`, classic script/IIFE; no framework |
+| Prompt contracts | `js/system-prompt-contracts.js`, classic script; shared system prompt, attachment limits, semantic PPTX contract, and turn-aware capability inventory |
 | Browser provider runtime | `js/client-runtime.js`, classic script; OpenRouter/Groq/Gemini catalogs, keys, streaming, model choice/fallback, state bridge |
 | App server | `server.js`, Node core HTTP; static serving and legacy API routes |
 | Static security | `static-resolve.cjs`, exact path allowlists, traversal/null-byte checks, realpath containment |
@@ -71,8 +72,9 @@ There is no general `build`, `lint`, or TypeScript/type-check command. `npm run 
 │   ├── TOOL-INSTRUCTIONS.md
 │   ├── browser-rag.md
 │   └── client-providers.md
-├── js/                         # 22 top-level JavaScript modules + package.json
+├── js/                         # browser modules + package.json
 │   ├── client-runtime.js
+│   ├── system-prompt-contracts.js
 │   ├── extract.js, extract-image.js, extract-office.js, extract-pdf.js
 │   ├── extract-queue.js, extract-reader.js, extract-sniff.js
 │   ├── extract-text.js, extract-text-worker.js
@@ -86,10 +88,11 @@ There is no general `build`, `lint`, or TypeScript/type-check command. `npm run 
 │   ├── file-agent.test.mjs
 │   ├── mock-model.cjs
 │   ├── model-fallback.test.mjs
+│   ├── system-prompt-contracts.test.mjs
 │   ├── rag-client.test.mjs, rag-hybrid.test.mjs, rag-router.test.mjs
 │   ├── rag-scaling.test.mjs, rag-send.test.mjs, rag-sequential.test.mjs
 │   ├── rag-synthesis.test.mjs, rag.test.mjs
-│   └── (12 files total)
+│   └── (13 files total)
 ├── tools/
 │   ├── build-templates.js, generate_pdf_templates.js
 │   ├── verify-templates.js, verify-ppt-app.mjs

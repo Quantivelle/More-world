@@ -39,6 +39,7 @@ async function boot({ db = new IDBFactory(), storage = {}, api = fakeApi(), app 
   w.__streamModule = streamModule;
   w.eval(runtime.replace("import(new URL('./rag-stream.js', RUNTIME_URL).href)", 'Promise.resolve(window.__streamModule)'));
   if (app) {
+    w.eval(fs.readFileSync('js/system-prompt-contracts.js', 'utf8'));
     w.__load = async path => {
       if (path in modules) return modules[path];
       if (path === './js/rag-stream.js') return streamModule;
@@ -306,7 +307,9 @@ test('composer preserves system prompt, full conversation and shared IndexedDB e
   assert.equal(fallback.messages.filter(m => m.role === 'user').length, 3);
   assert.ok(fallback.messages.filter(m => m.role === 'assistant').length >= 2);
   assert.match(fallback.messages[0].content, /You are OpenChat/);
-  assert.match(fallback.messages[0].content, /TOOL SCOPE/);
+  assert.match(fallback.messages[0].content, /OPENCHAT FEATURE CATALOG/);
+  assert.match(fallback.messages[0].content, /sends no native function schemas/);
+  assert.match(fallback.messages[0].content, /Live web search\/fetch is unavailable/);
   assert.ok(fallback.messages.some(m => m.role === 'system' && m.content.includes('180 C.')));
   const ref = await request('index', file);
   const { rowsFor } = await import('../js/rag-store.js');

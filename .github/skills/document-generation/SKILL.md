@@ -1,6 +1,6 @@
 ---
 name: document-generation
-description: "Automatically decides whether the user's intent requires a real keepable, printable, downloadable, or shareable document. Use semantic intent rather than keyword matching. Creates the document in one reply with a short plan, preview, and summary."
+description: "Conditional Word/DOCX output contract for requests the app has identified as a Word file or recognized invoice/receipt deliverable. Defines the app-parsed document fence, preview, and summary; it is not a provider-native function tool."
 user-invocable: true
 disable-model-invocation: false
 ---
@@ -9,7 +9,15 @@ disable-model-invocation: false
 
 ## Goal
 
-Turn a direct or indirect request for a keepable, printable, downloadable, or shareable document into one complete response.
+This is a conditional output contract, not a general writing capability. `server.js` loads it
+only when its request parser detects a Word/DOCX or recognized invoice/receipt output
+format. The browser-direct path uses the equivalent turn-specific Word instructions in
+`app.js`. If the current prompt does not activate a Word/document output contract, answer
+normally; do not emit a `document` fence or promise a file card. The fence is parsed by the
+application, not sent as a provider-native function call.
+
+When active, turn the user's requested Word file into one complete response with a short
+plan, exactly one app-parsed document block, and a concise summary.
 
 ## Intent Decision
 
@@ -59,10 +67,10 @@ Write the visible text outside the document like polished professional communica
 
 ## Document Rules
 
-- Decide the document length from the request, purpose, subject, and audience. A user who asks for 25+ pages or a comprehensive report receives enough complete content for that scope.
-- Do not cap, stop, compress, or default to roughly 10-15 pages. When the subject genuinely requires depth, use a substantial structure with enough complete sections and paragraphs.
-- There is no app-defined page-count limit. Generate as many complete, coherent sections and paragraphs as the user's purpose requires. The application will automatically continue output when a provider stops it at a token boundary; never intentionally shorten, summarize, or duplicate text merely to avoid a page count.
-- Continue until the document is complete; provider token limits are handled automatically with unlimited continuation rounds rather than a page limit.
+- Decide the document length from the request, purpose, subject, and audience. The renderer has no fixed page-count cap, but generation remains bounded by provider/context limits and the app's finite continuation budget.
+- Do not impose an arbitrary page target or default to roughly 10–15 pages. Use a substantial structure with as much complete content as the request reasonably requires within those limits.
+- The app can continue truncated output for up to 60 continuation rounds, but provider errors, repeated non-progress, context limits, or user cancellation can stop it earlier. Never imply an incomplete response or file contains the full requested scope; if the app reports truncation, say so plainly.
+- Avoid unnecessary shortening or repetition, but do not promise unlimited output or unlimited continuation.
 - Build a professional information architecture before writing: cover or title context, purpose and scope, executive overview or introduction, logically ordered major sections, subsections, evidence and analysis, practical conclusions, recommendations or implications, and a final conclusion.
 - Use headings consistently and at different levels through section content. Avoid one-level walls of text and avoid repeated generic headings such as "Introduction 1" or "Conclusion".
 - For substantial documents, use balanced depth: several focused paragraphs per major section, clear transitions, examples, comparisons, implications, and measured conclusions.

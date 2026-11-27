@@ -1,8 +1,15 @@
 > **Transport update:** The shipped browser entry now uses browser-owned provider keys and direct provider requests. See [client-providers.md](client-providers.md). Node proxy/native-fallback configuration below describes the retained legacy server path, not the default browser transport.
+>
+> **Current upload-path note:** the early sections below document the retained text-only RAG/index/synthesis pipeline and its historical automatic-extraction flow. New raw chat attachments are not indexed or extracted on upload; they use the model-directed JSON file agent described in the final “Agentic file tools (current raw-upload path)” section. That final section is authoritative for new chat attachments. Project files and older text-only snapshots may still use the extraction/RAG path.
 
 # Device-aware browser-local attachment RAG
 
-## Status and setup
+## Legacy text-only RAG status and setup
+
+The device gate and model setup below apply to the retained keyword/semantic retrieval
+pipeline for existing text/chunk data; they are not activated by uploading a new raw chat
+attachment. The historical upload/index wording in this section refers only to callers of
+that older pipeline. See the current file-agent contract at the end of this document.
 
 ## Automatic device gate
 
@@ -39,9 +46,10 @@ into the prompt as a fallback. The visible mode label follows the effective work
 ## Semantic model setup (eligible devices only)
 
 **Model weights are not included.** This development environment only permits a small
-set of network hosts and cannot download Hugging Face assets here. On your local machine,
-on an eligible device, the first attachment upload or send checks browser cache and the local `models/` path,
-then downloads any missing model assets from Hugging Face. A non-blocking status reads
+set of network hosts and cannot download Hugging Face assets here. For this retained
+pipeline, a legacy caller requesting semantic indexing on an eligible device checks the
+browser cache and local `models/` path, then downloads missing model assets from Hugging
+Face. A non-blocking status reads
 “Preparing embedding model…” followed by “Loading embedding model (~25MB on first download)…”.
 Percentages refer to individual assets, not the entire model. Actual download size can vary.
 The model is saved using Transformers.js's browser Cache API when available; browser
@@ -84,7 +92,7 @@ the next request can retry.
 
 ## Behavior
 
-* Attachments begin indexing after extraction, then are verified before sending.
+* For this retained path, existing extracted-text inputs are indexed and verified before sending; new raw chat attachments do not enter this pipeline automatically.
 * 500-character chunks, 50-character overlap, sentence-aware boundaries.
 * SHA-256 + mode/model/chunker version cache keys avoid reprocessing unchanged content.
 * IndexedDB stores chunks and, in semantic mode, Float32Array vectors atomically, independent of localStorage.
@@ -113,46 +121,39 @@ remain unmeasured because model assets are unavailable. Do not interpret the chu
 number as embedding performance. Run these checks on target low-end devices before
 release. jsdom is now a declared dev dependency so project and send-path integration tests run after npm ci.
 
-This patch scopes retrieval to ordinary chat attachments. Existing project-level
-reference-file injection and long-chat history budgeting are not migrated. It does
-not yet guarantee arbitrary ultra-long conversation support. Cached files are retained
-until the site's IndexedDB is cleared; no cache eviction UI is included yet.
+The older automatic-indexing design documented in the sections above is not the active
+new-upload path. New chat attachments use the model-directed file agent below; they do
+not automatically enter the legacy chunk/embedding pipeline. Project references and
+older text-only chat snapshots retain separate extraction/RAG paths. The file agent is
+bounded and does not promise exhaustive reading or perfect reports.
 
-## Local handoff / smoke test
+## Current raw-chat attachment smoke test
 
-The working branch is `arena/f5e72e56-more-world`. After the branch is pushed:
+Run `npm ci` and `npm start` from the current checkout, open the local HTTP URL, and
+configure a provider key in the app. No branch-specific handoff is needed.
 
-```sh
-git fetch origin
-git switch --track origin/arena/f5e72e56-more-world
-npm ci
-npm start
-```
+1. Create a small plain-text file with two or three distinct, verifiable facts and attach
+   it to a new chat. Upload itself should store a local File/Blob reference; it should not
+   display an automatic indexing or embedding-complete step.
+2. Ask a question whose answer appears in the file. Compare the answer with the source,
+   check the filename citation, and inspect the Agent Log for the file-agent actions the
+   model actually requested. The protocol starts with metadata, not file contents; a
+   model that cannot follow the JSON protocol may stop with a visible error.
+3. Ask about a fact absent from the file. Verify the model does not treat a partial/no-match
+   search as proof of absence; prompting is not a guarantee against hallucination.
+4. Try a broad summary only with a small test file. The agent can store evidence and call
+   `generate_report`, but the loop is capped at 256 steps and cannot guarantee full-source
+   coverage. Check any partial-read/extraction notices and verify important statements.
+5. In Network, confirm model requests go directly to the selected provider as described in
+   [client-providers.md](client-providers.md). Do not expect a Keyword/Semantic Search label
+   or automatic embedding download for a fresh raw chat attachment.
+6. If something fails, capture the visible error and relevant browser Network/Console
+   messages. Tests use mocked providers; no live-provider compliance or answer quality is
+   claimed here.
 
-If you already have that branch checked out, use `git pull --ff-only` instead of
-`git switch --track`. Do not overwrite uncommitted local changes. Then:
-
-1. Run `npm ci`, then `npm start` (or `node server.js`). Open the local URL printed
-   by the server and configure the existing OpenRouter connection if needed.
-2. Upload 2–3 short files with distinct topics, such as Space, Cooking, and Sales.
-   Include a precise fact in Cooking, e.g. “Bake the cake at 180°C for 30 minutes.”
-3. On a low-end/unknown-capability device, there should be **no model download**.
-   In DevTools Network, verify there are no Hugging Face, Transformers.js, or WASM
-   requests caused by RAG. The label should say **Keyword Search**.
-   On an eligible device, watch for the first-use model-loading status and the
-   **Semantic Search** label. Hugging Face must be reachable unless assets are local.
-4. Ask “According to the Cooking file, what temperature should I bake the cake at?”
-   Check the answer against your source and look for “Retrieved X chunks (Keyword Search) from 3 files” (or Semantic Search)
-   beneath your message. X is between zero and five; exactly one is not guaranteed.
-5. Ask about an unrelated fact absent from every file. Check that the model acknowledges
-   missing evidence. Prompting does not guarantee this for every LLM.
-6. Ask “Read every single word and summarize the files” to exercise exhaustive map-reduce (this makes extra model calls). Short all-file summary prompts also trigger synthesis without an extra classifier call.
-7. Reload and ask another question; unchanged files should reuse IndexedDB embeddings.
-   For offline weights, also run the manual-install test above.
-8. If something fails, capture the exact visible error and browser Network/Console errors.
-
-Automated tests cannot replace these real-model checks in this sandbox. No real embedding
-or end-to-end hallucination success is claimed until a local smoke test is completed.
+The old keyword/semantic smoke procedure and benchmarks below describe the retained
+text-only RAG path, not new raw chat uploads. They should be used only with an existing
+legacy extracted-text/chunk fixture or where that specific path is still reachable.
 
 ### Hybrid benchmark
 
@@ -238,25 +239,25 @@ There are **zero routing API calls**. The heuristic is intentionally simple:
 4. Otherwise → standard top-five RAG.
 
 The length-only fallback requires more than 20 words, but explicit synthesis intent
-works even on short prompts.
-There is no hidden semantic intent classifier or fallback-classification toast. Routing
-uses current history's extracted attachments; background upload indexing is unchanged.
+works even on short prompts. There is no hidden semantic intent classifier or
+fallback-classification toast. These rules describe the retained text-only RAG route;
+new raw chat attachments use the file-agent protocol and are not automatically indexed
+or routed through this classifier.
 
-The tests verify local routing with network access forbidden, the word-count boundary,
-explicit every-word routing, per-file BM25 filtering and coverage counts, all-chunk bypass,
-and cancellation. The three-batch queue test blocks the fake wait after batch 2 returns
-429 and proves batch 3 cannot start until that wait is released and batch 2 succeeds.
-This is a deterministic simulated wait, not a live 15-second API-limit test. Real semantic
-ranking, LLM extraction completeness and live provider limits still require local testing.
+Automated tests for the retained route verify local routing with network access forbidden,
+the word-count boundary, explicit every-word routing, per-file BM25 filtering, all-chunk
+bypass, and cancellation. The three-batch queue test blocks a simulated wait after batch 2
+returns 429 and proves batch 3 cannot start until batch 2 succeeds. This is not a live
+15-second API-limit test. Real semantic ranking and LLM extraction completeness remain
+unverified.
 
-### Local verification for this change
+### Historical validation note
 
-Run `npm ci`, then `npm start` from this working copy (these changes are not pushed).
-Upload several files, try a short question, then a >20-word request mentioning documents.
-Check filtered coverage counts. Ask “Read every single word” to verify all-chunk coverage.
-Use a controlled rate-limited test endpoint to verify the countdown and Stop behavior;
-no live paid API calls were made during automated testing. Each synthesis job is sequential;
-this does not impose a global account-wide lock on unrelated chats or other clients.
+Older smoke instructions for uploading several files tested the former indexing and
+map/reduce flow, not the current raw-upload path. Use the current file-agent smoke test
+above for new attachments. Automated tests use mocks and do not establish live-provider
+answer quality. Each retained synthesis job is sequential, not an account-wide lock across
+unrelated chats or clients.
 
 
 ## Native OpenRouter model fallback

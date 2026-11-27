@@ -177,16 +177,22 @@ const serverSource = fs.readFileSync(path.join(__dirname, "server.js"), "utf8");
 check("server loads the canonical .github/skills folder", /loadWorkspaceSkills/.test(serverSource) && /\.github/.test(serverSource) && /skills/.test(serverSource));
 check("server adds workspace skills to the system context", /WORKSPACE SKILL/.test(serverSource) && /sys\.content \+=/.test(serverSource));
 const skillSource = fs.readFileSync(path.join(__dirname, ".github", "skills", "document-generation", "SKILL.md"), "utf8");
-check("skill forbids keyword-only document decisions", /Do not trigger solely because a document-related noun/.test(skillSource) && /semantic intent/i.test(skillSource));
+check("skill makes document decisions from user intent, not keyword-only matching", /Decide whether to use the document tool from the user's purpose/.test(skillSource) && /Do not trigger solely because a document-related noun/.test(skillSource));
 check("skill requires professional prose before and after the document",
   /Professional Chat Writing/.test(skillSource) &&
   /Before the Preview/.test(skillSource) &&
   /After the Preview/.test(skillSource) &&
   /normal chat paragraph/.test(skillSource));
-check("skill removes app-defined page limits and requires professional structure",
-  /no app-defined page-count limit/i.test(skillSource) &&
-  /professional information architecture/i.test(skillSource) &&
-  /25\+ pages/.test(skillSource));
+check("skill states finite continuation limits and requires professional structure",
+  /renderer has no fixed page-count cap/i.test(skillSource) &&
+  /up to 60 continuation rounds/i.test(skillSource) &&
+  /provider errors, repeated non-progress, context limits, or user cancellation/.test(skillSource) &&
+  /professional information architecture/i.test(skillSource));
+const pdfSkillSource = fs.readFileSync(path.join(__dirname, ".github", "skills", "pdf-generation", "SKILL.md"), "utf8");
+check("PDF skill distinguishes renderer page capacity from finite generation limits",
+  /renderer has no fixed page-count cap/i.test(pdfSkillSource) &&
+  /at most 60 continuation rounds/i.test(pdfSkillSource) &&
+  !/unlimited continuation rounds/i.test(pdfSkillSource));
 check("request output uses a context-aware initial budget with continuations",
   /max_tokens.*131072/.test(serverSource) &&
   /let maxOut = Math.min\(8192/.test(src));

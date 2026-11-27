@@ -109,9 +109,11 @@ immediate browser/process crash.
 
 ## Scope / limitations
 
-The direct provider path supports streaming chat, local RAG and map/reduce, and existing
-client-side document rendering/export. Server-only web search, computer actions, approval
-endpoints, and server-installed skills are not provided by a static host. The web button
+The direct provider path supports streaming chat, the retained local RAG/map-reduce path
+for legacy text-only data, and existing client-side document rendering/export. New raw
+chat uploads use the bounded file-agent protocol instead of automatic indexing. Server-only
+web search, computer actions, approval endpoints, and server-installed skills are not
+provided by a static host. The web button
 is disabled; unsupported server tools return an explicit error, not a fake success.
 Existing document/extraction libraries and local model assets must still be served from
 valid paths; this change does not bundle missing neural weights or guarantee provider
@@ -142,10 +144,18 @@ module referrer. `file://` and `about:blank` show a server instruction and rejec
 upload extraction before importing modules. Run `npm start` and use its HTTP URL;
 URL resolution does not override browser CORS policy.
 
-A common `SYSTEM_PROMPT` core plus request-specific capability, project, memory
-and document instructions is assembled once per turn. The transport snapshots
-all messages (including retrieved evidence and prior user/assistant turns) before
-awaiting catalogs and sends that identical snapshot on each provider attempt.
+`js/system-prompt-contracts.js` loads before `app.js`. The app combines its common core
+with a request-specific capability inventory and only the relevant project, memory,
+web, task, artifact, or document-format instructions. This inventory describes which
+features are merely app support versus which action/protocol is actually active.
+The direct browser provider sends no native function schemas: raw-file access uses the
+local file-agent's JSON dispatcher, and memory/task/document/PDF/PPTX fences are
+application-parsed text protocols. Browser web search/fetch is unavailable. Raw attachment
+bytes stay local, but requested excerpts, extracted facts, relevant project context, and
+selected memory can be included in the provider prompt.
+
+The transport snapshots all messages (including retrieved evidence and prior user/assistant
+turns) before awaiting catalogs and sends that identical snapshot on each provider attempt.
 No history is cleared on failover. Failed assistant messages are omitted and
 regeneration deliberately stops history at the selected turn. Specialized
 extraction/title requests retain their task-specific prompts, equally across

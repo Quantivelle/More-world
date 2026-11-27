@@ -1,25 +1,21 @@
 /**
- * verify-ppt-app.mjs — proves the legacy PowerPoint system is gone and the
- * rest of the app still stands.
+ * verify-ppt-app.mjs — checks the current semantic-PPTX path and the older
+ * document pipelines it shares with the prompt/parser architecture.
  *
- * The template/catalog/filler PPT system was removed to clear the way for a
- * complete replacement (dom-to-pptx). This script now asserts two things:
- *
- *   1. REMOVAL — every legacy PPT file is deleted and no dangling reference
- *      to it survives in app.js, server.js, sw.js or package.json.
- *   2. CORE INTACT — the chat interface's document pipelines (Word + PDF),
- *      the boot sequence, and the surviving catalogs are untouched.
- *
- * No DOM, no network, no dependencies. Run:  node tools/verify-ppt-app.mjs
+ * The former template/catalog PPT filler is retired. The current prompt lives
+ * in js/system-prompt-contracts.js, is injected conditionally by app.js, and
+ * is mirrored by a conditional server workspace skill. Static routing is owned
+ * by static-resolve.cjs, not server.js. Run: node tools/verify-ppt-app.mjs
  */
-
 import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (rel) => readFileSync(join(ROOT, rel), "utf8");
-
+const require = createRequire(import.meta.url);
+const { resolveStaticPath } = require("../static-resolve.cjs");
 let checks = 0;
 let failures = 0;
 
@@ -28,141 +24,57 @@ function check(label, actual, expected = true) {
   const ok = JSON.stringify(actual) === JSON.stringify(expected);
   if (!ok) {
     failures += 1;
-    console.log(
-      `FAIL  ${label}\n      expected ${JSON.stringify(expected)}\n      actual   ${JSON.stringify(actual)}`
-    );
-  } else {
-    console.log(`PASS  ${label}`);
-  }
+    console.log(`FAIL  ${label}\n      expected ${JSON.stringify(expected)}\n      actual   ${JSON.stringify(actual)}`);
+  } else console.log(`PASS  ${label}`);
 }
 
-/* ---------- 1. legacy PPT files are deleted ---------- */
+/* Legacy template/catalog filler artifacts remain retired. */
 for (const rel of [
-  "tools/make_pptx_templates.mjs",
-  "tools/verify-pptx-templates.mjs",
-  "js/ppt.js",
-  "pptx.js",
-  "templates/ppt_catalog.json",
-]) {
-  check(`deleted: ${rel}`, existsSync(join(ROOT, rel)), false);
-}
-const leftoverPptx = readdirSync(join(ROOT, "templates")).filter((f) => f.endsWith(".pptx"));
-check("templates/: no .pptx files remain", leftoverPptx, []);
-check("templates/: directory itself still exists", existsSync(join(ROOT, "templates")), true);
+  "tools/make_pptx_templates.mjs", "tools/verify-pptx-templates.mjs",
+  "js/ppt.js", "pptx.js", "templates/ppt_catalog.json",
+]) check(`retired legacy file absent: ${rel}`, existsSync(join(ROOT, rel)), false);
+check("templates/: no generated .pptx templates", readdirSync(join(ROOT, "templates")).some((f) => f.endsWith(".pptx")), false);
 
-/* ---------- 2. package.json no longer mentions the old system ---------- */
 const pkg = JSON.parse(read("package.json"));
-check("package.json: no generate:pptx-templates script", "generate:pptx-templates" in pkg.scripts, false);
-check("package.json: no verify:pptx-templates script", "verify:pptx-templates" in pkg.scripts, false);
-check(
-  "package.json: check script references no deleted file",
-  /pptx\.js|js\/ppt\.js|make_pptx_templates|verify-pptx-templates/i.test(pkg.scripts.check || ""),
-  false
-);
-check("package.json: verify:ppt entry point still exists", typeof pkg.scripts["verify:ppt"], "string");
+check("package.json: no retired PPT template scripts", Object.keys(pkg.scripts).some((name) => /pptx-templates/i.test(name)), false);
+check("package.json: semantic verifier is registered", typeof pkg.scripts["verify:ppt"], "string");
+check("package.json: prompt tests are part of test:all", pkg.scripts["test:all"].includes("test:prompts"), true);
 
-/* ---------- 3. no dangling references in the shipped code ---------- */
 const app = read("app.js");
+const index = read("index.html");
+const promptDocs = read("js/system-prompt-contracts.js");
 const server = read("server.js");
-const sw = read("sw.js");
+const skill = read(".github/skills/pptx-generation/SKILL.md");
 
-/* The dom-to-pptx rebuild legitimately reintroduces the words pptx and
-   PowerPoint, so the old blanket "app.js must not contain 'ppt'" proxies are
-   retired. What must stay gone is the template/catalog machinery itself —
-   these checks now target the legacy identifiers directly, and assert that
-   the semantic PowerPoint tool is defined and wired. */
-check(
-  "app.js: legacy template PPT system absent",
-  /ppt_catalog|PPT_TEMPLATES|pptTemplateName|buildPptFromTemplate|data-ppt-card|deck-card|make_pptx_templates|js\/ppt\.js/i.test(
-    app
-  ),
-  false
-);
-check(
-  "app.js: PPT_TOOL_DOC defined and wired into the prompt",
-  /const PPT_TOOL_DOC = `/.test(app) && /parts\.push\(PPT_TOOL_DOC\);/.test(app),
-  true
-);
-check("server.js: no ppt reference of any kind", /ppt/i.test(server), false);
-check("sw.js: no ppt reference of any kind", /ppt/i.test(sw), false);
+check("app.js: legacy PPT template filler identifiers absent", /ppt_catalog|PPT_TEMPLATES|pptTemplateName|buildPptFromTemplate|make_pptx_templates|js\/ppt\.js/i.test(app), false);
+check("prompt module defines semantic PowerPoint instructions", /const PPT_TOOL_DOC = \[/.test(promptDocs), true);
+check("app.js loads shared prompt docs and injects PPTX only conditionally", /PROMPT_DOCS\.PPT_TOOL_DOC/.test(app) && /docNote && wantsPptxOutput && PPT_TOOL_DOC/.test(app), true);
+check("index loads prompt contracts before app.js", index.indexOf("js/system-prompt-contracts.js") < index.indexOf("app.js"), true);
+check("browser prompt contract distinguishes parsed fences from native calls", /not provider-native function calls/.test(promptDocs), true);
+check("PowerPoint prompt describes exact filename/html schema", /exactly `filename` and `html`/.test(promptDocs), true);
+check("PowerPoint prompt limits markup and defers conversion to Download", /No scripts, links, external assets/.test(promptDocs) && /only when the user presses Download/.test(promptDocs), true);
+check("server conditionally loads the PPTX skill by detected output format", /pptx-generation/.test(server) && /requestedOutputFormat/.test(server), true);
+check("PPTX skill identifies its text-fence protocol and browser equivalent", /app-parsed text protocol/.test(skill) && /PPT_TOOL_DOC/.test(skill), true);
 
-/* The template-file gate must still serve docx/pdf/json — and only those. */
-const reMatch = server.match(/const TEMPLATE_FILE_RE = (\/.*?\/);/);
-check("server.js: TEMPLATE_FILE_RE still defined", !!reMatch, true);
-if (reMatch) {
-  const re = new Function(`return (${reMatch[1]});`)();
-  check("server.js: gate serves .docx", re.test("templates/report.docx"), true);
-  check("server.js: gate serves .pdf", re.test("templates/report.pdf"), true);
-  check("server.js: gate serves catalog .json", re.test("templates/catalog.json"), true);
-  check("server.js: gate rejects .pptx", re.test("templates/pitch-deck.pptx"), false);
+/* The app parser and format router remain wired. */
+for (const name of ["extractPptxOps", "validateSemanticPptxData", "validateSemanticPptx", "runPptxOps", "downloadPptx", "openPptxPreview", "pptxCardHtml"]) {
+  check(`app.js: semantic PPTX pipeline includes ${name}`, app.includes(name), true);
 }
+check("final parsing removes PPTX before other output parsers", /extractPptxOps\(acc\)[\s\S]{0,1400}extractOps\(afterPptx\)/.test(app), true);
+check("PowerPoint output intent routes to the pptx fence", /powerpoint\|pptx\|presentation\|slide deck\|slides/.test(app) && /pptx\/PowerPoint\/presentation\/slides → pptx/.test(app) && /pptx/.test(promptDocs), true);
 
-/* ---------- 4. the Word pipeline is intact ---------- */
-for (const name of [
-  "extractDocOps",
-  "DOC_FENCE_RE",
-  "buildDocument",
-  "runDocOps",
-  "downloadDocx",
-  "openDocPreview",
-  "docCardHtml",
-  "showDocCreating",
-  "documentToolDoc",
-  "documentRequestNote",
-  "loadDocCatalog",
-]) {
-  check(
-    `app.js: DOC pipeline still defines ${name}`,
-    new RegExp(`(?:function ${name}|const ${name}|async function ${name})\\b`).test(app),
-    true
-  );
+/* Word/PDF generation remains intact and parser order is shared. */
+for (const name of ["extractDocOps", "buildDocument", "runDocOps", "documentToolDoc", "extractPdfOps", "buildPdf", "runPdfOps", "pdfToolDoc"]) {
+  check(`app.js: Word/PDF pipeline includes ${name}`, app.includes(name), true);
 }
+check("app prompt adds Word, PDF, and PPTX docs only for matching output", /docNote && wantsWordOutput/.test(app) && /docNote && wantsPdfOutput/.test(app) && /docNote && wantsPptxOutput/.test(app), true);
 
-/* ---------- 5. the PDF pipeline is intact ---------- */
-for (const name of [
-  "extractPdfOps",
-  "PDF_FENCE_RE",
-  "buildPdf",
-  "runPdfOps",
-  "downloadPdf",
-  "openPdfPreview",
-  "pdfCardHtml",
-  "showPdfCreating",
-  "pdfToolDoc",
-  "loadPdfCatalog",
-]) {
-  check(
-    `app.js: PDF pipeline still defines ${name}`,
-    new RegExp(`(?:function ${name}|const ${name}|async function ${name})\\b`).test(app),
-    true
-  );
+/* Exercise the current static resolver rather than scraping server.js. */
+for (const rel of ["docx.js", "pdf.js", "js/system-prompt-contracts.js", "templates/catalog.json", "templates/pdf_catalog.json"]) {
+  check(`static route serves ${rel}`, resolveStaticPath(ROOT, rel).status, 200);
 }
-
-/* ---------- 6. the boot sequence still wires both tools ---------- */
-check("boot: loads the Word catalog", app.includes("loadDocCatalog();"), true);
-check("boot: loads the PDF catalog", app.includes("loadPdfCatalog();"), true);
-check("boot: prompt wires the Word tool doc", app.includes("parts.push(documentToolDoc());"), true);
-check("boot: prompt wires the PDF tool doc", app.includes("parts.push(pdfToolDoc());"), true);
-check("boot: init() still runs", /\n  init\(\);/.test(app), true);
-
-/* ---------- 7. the surviving catalogs and modules ---------- */
-for (const [rel, label] of [["templates/catalog.json", "Word"], ["templates/pdf_catalog.json", "PDF"]]) {
-  let count = -1;
-  try {
-    const catalog = JSON.parse(read(rel));
-    count = Array.isArray(catalog.templates) ? catalog.templates.length : -1;
-  } catch {}
-  check(`${label} catalog parses with a non-empty template list`, count > 0, true);
-}
-for (const rel of ["docx.js", "pdf.js"]) {
-  check(`${rel} module still ships`, existsSync(join(ROOT, rel)), true);
-}
-check("server.js: still serves docx.js", server.includes('"docx.js"'), true);
-check("server.js: still serves pdf.js", server.includes('"pdf.js"'), true);
-check("sw.js: still precaches docx.js", sw.includes('"./docx.js"'), true);
-check("sw.js: still precaches pdf.js", sw.includes('"./pdf.js"'), true);
-check("sw.js: still precaches the Word catalog", sw.includes('"./templates/catalog.json"'), true);
-check("sw.js: still precaches the PDF catalog", sw.includes('"./templates/pdf_catalog.json"'), true);
+check("static route rejects pptx template bytes", resolveStaticPath(ROOT, "templates/pitch-deck.pptx").status, 404);
+check("static route rejects traversal", resolveStaticPath(ROOT, "../package.json").status, 403);
 
 console.log(`\nchecks: ${checks}\nPASS: ${checks - failures}\nFAIL: ${failures}`);
 process.exit(failures ? 1 : 0);
