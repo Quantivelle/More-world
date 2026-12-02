@@ -109,7 +109,10 @@ svg.sprite{position:absolute;width:0;height:0;overflow:hidden}
 .topbar.is-scrolled{border-bottom-color:var(--line)}
 .topbar>*{min-width:0}
 #modelLabel{display:inline-block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:38vw}
-.stage{grid-area:stage; display:grid; grid-template-rows:minmax(0,1fr) auto; min-height:0; min-width:0; position:relative}
+.stage{grid-area:stage; display:grid; grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr) auto; min-height:0; min-width:0; position:relative}
+/* Empty-state welcome and conversation share the main row; the composer stays below. */
+.stage>.thread,.stage>.welcome{grid-column:1;grid-row:1}
+.stage>.composer-wrap{grid-column:1;grid-row:2;min-width:0}
 
 /* ---------- drawer ---------- */
 .drawer{
@@ -989,6 +992,9 @@ input[type=range]{width:100%;height:22px;margin:0;accent-color:var(--brand);curs
     transition:grid-template-columns .24s var(--ease)}
   .app.collapsed{grid-template-columns:0 minmax(0,1fr)}
   .app.collapsed.has-artifact{grid-template-columns:0 minmax(0,1fr) minmax(330px,40%)}
+  /* Balance the open sidebar where space allows while retaining at least
+     440px for chat. Artifact mode uses its own split layout instead. */
+  .app:not(.collapsed):not(.has-artifact) .stage{padding-right:clamp(0px,calc(100vw - 750px),310px)}
   .app.collapsed .drawer{transform:translate3d(-100%,0,0);visibility:hidden;border:0;overflow:hidden;padding-left:0;padding-right:0}
   .topbar{grid-area:top}
   .drawer{position:relative;grid-area:drawer;inset:auto;transform:none;visibility:visible;
@@ -999,6 +1005,12 @@ input[type=range]{width:100%;height:22px;margin:0;accent-color:var(--brand);curs
   .thread-inner{padding:0 24px}
   .sheet-wrap{align-items:center}
   .sheet{border-radius:18px;max-height:80dvh}
+}
+/* A desktop drawer plus a split artifact leaves too little space for the
+   composer at this width. Use the existing full-screen artifact treatment. */
+@media (min-width:860px) and (max-width:999px){
+  .app.has-artifact:not(.collapsed){grid-template-columns:310px minmax(0,1fr);grid-template-areas:"top top" "drawer stage"}
+  .app.has-artifact:not(.collapsed) .artifact-pane{position:fixed;inset:0;width:auto;z-index:45}
 }
 @media (max-width:859px){
   .artifact-pane{inset:0}

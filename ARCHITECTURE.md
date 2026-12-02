@@ -10,7 +10,7 @@
 
 | Layer | Current implementation | Important boundary |
 |---|---|---|
-| App shell | `index.html`, `style.css`, `app.js` | Plain HTML/CSS/JS. Three deferred classic scripts load in order: `js/client-runtime.js`, `js/system-prompt-contracts.js`, then `app.js`. |
+| App shell | `index.html`, `style.css`, `app.js` | Plain HTML/CSS/JS. The responsive chat grid shares its main row between the welcome and thread, centers content around the available sidebar/artifact space, and keeps the composer in its own row. Three deferred classic scripts load in order: `js/client-runtime.js`, `js/system-prompt-contracts.js`, then `app.js`. |
 | Browser provider runtime | `js/client-runtime.js` | Browser-direct provider calls for OpenRouter, Groq, and Gemini. Keys are in `localStorage` (`openchat.keys`), not encrypted. |
 | Browser app state | `app.js` and its local helpers | Large legacy IIFE owns broad UI, conversation state, settings and feature wiring. Keep changes narrow; new logic should be modular. |
 | Local server | `server.js` (Node.js 18+, built-in HTTP/filesystem APIs) | Serves allowlisted static files and legacy/local endpoints. It is not a database and does not mean provider keys are always server-side. |
@@ -153,7 +153,7 @@ Vendored distributions are third-party code: do not casually edit or regenerate 
 - `docs/RESPONSE-PARSER.md`: fenced output parsing and compatibility.
 - `docs/DOWNLOAD-CARD-UI.md`: generated output card lifecycle and UI wiring.
 
-Root tests: `test-doc-pipeline.cjs`, `test-pptx-pipeline.cjs`, `test-extract.cjs`, `test-vendored-routes.cjs`, `test-projects.cjs`. `test/` contains provider/runtime, file-agent, RAG, prompt-contract, and fallback tests. See `package.json` for commands. There is no `build`, lint, TypeScript, or general bundling script.
+Optional real-browser alignment checks are in `test/layout.browser.test.mjs` (requires a running app, `playwright-core`, and the `OPENCHAT_LAYOUT_URL` and `OPENCHAT_CHROMIUM_PATH` environment variables). Root tests: `test-doc-pipeline.cjs`, `test-pptx-pipeline.cjs`, `test-extract.cjs`, `test-vendored-routes.cjs`, `test-projects.cjs`. `test/` contains provider/runtime, file-agent, RAG, prompt-contract, and fallback tests. See `package.json` for commands. There is no `build`, lint, TypeScript, or general bundling script.
 
 ## 8. Planned educational expansion — not shipped
 
