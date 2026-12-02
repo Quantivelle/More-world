@@ -110,7 +110,7 @@ There is no current `StorageManager.js`, `BYOKManager.js`, `QuizEngine.js`, `Not
 | Server web-search config/state | Server-side local configuration/state files, ignored by Git (including `websearch.config.json`, `webstate.json`). Not browser account sync. |
 | Local model weights | Optional ignored `models/` directory; provisioned separately. |
 
-These data stores are origin- and browser-profile-local, subject to browser quotas/eviction. Export important data before destructive migrations. The app has Data Management controls; document and test any changes to deletion/export coverage.
+These data stores are origin- and browser-profile-local, subject to browser quotas/eviction. Settings → Data Management provides session counts, a Markdown conversation export, scoped deletion/review actions and a full local reset. The Markdown export includes visible chat text, project instructions and file metadata, but is not a restorable backup and does not include file bytes, keys, tasks or memory. Chat deletion also clears shared retrieval indexes. The local search service has separate state and may be unavailable. See `docs/browser-rag.md` for the deletion boundaries. Document and test any changes to deletion/export coverage.
 
 ## 5. Server and network endpoints
 

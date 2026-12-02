@@ -313,12 +313,87 @@ test('Settings Data Management controls are wired; clearing chats preserves unre
   assert.equal(persisted.artifacts.length, 0);
   assert.equal(persisted.tasks[0].text, 'Keep this reminder');
   assert.match(w.document.querySelector('#storedDataSummary').textContent, /0 chats/);
+  assert.equal(w.document.querySelector('#dataChatCount').textContent, '0');
+  assert.equal(w.document.querySelector('#dataTaskCount').textContent, '1');
   w.document.querySelector('#btnSettings').click();
   w.document.querySelector('#btnRemoveProviderKeys').click();
   assert.equal(w.localStorage.getItem('openchat.keys'), null);
   assert.equal(w.OpenChatClient.ready(), false);
   assert.match(w.document.querySelector('#providerKeySummary').textContent, /No keys stored/);
   await pause(100); // let the provider-keys-changed refresh settle before closing JSDOM
+});
+
+test('Data Management export is scoped and destructive actions can be cancelled', { timeout: 15000 }, async t => {
+  const ctx = await boot({ app: true, storage: { 'openchat.keys': JSON.stringify(goodKeys) } });
+  t.after(() => ctx.dom.window.close());
+  const { w } = ctx;
+  w.OpenChat.S.chats = [{ id: 'chat-1', title: 'Conversation', project: null, msgs: [{ id: 'm1', role: 'user', content: 'Export this message' }] }];
+  w.OpenChat.S.projects = [{ id: 'project-1', name: 'Study', instructions: 'Keep these instructions', files: [{ id: 'file-1', name: 'reference.txt', size: 10 }] }];
+  w.OpenChat.S.tasks = [{ id: 'task-1', text: 'Private task', dueAt: 0, done: false }];
+  let blob, filename;
+  w.URL.createObjectURL = value => { blob = value; return 'blob:test'; };
+  w.HTMLAnchorElement.prototype.click = function () { filename = this.download; };
+  w.document.querySelector('#btnSettings').click();
+  assert.equal(w.document.querySelector('#dataChatCount').textContent, '1');
+  assert.equal(w.document.querySelector('#dataProjectCount').textContent, '1');
+  assert.match(w.document.querySelector('.data-management').textContent, /not include uploaded files, keys, tasks, memory or a restorable backup/i);
+  w.document.querySelector('#btnExport').click();
+  const content = await blob.text();
+  assert.equal(filename, 'openchat-export.md');
+  assert.match(content, /Export this message/);
+  assert.match(content, /Keep these instructions/);
+  assert.match(content, /reference.txt/);
+  assert.doesNotMatch(content, /Private task/);
+  assert.equal(content.includes(goodKeys.openrouter), false);
+  let confirmations = 0;
+  w.confirm = () => { confirmations++; return false; };
+  for (const id of ['btnClearChats', 'btnClearFiles', 'btnClearProjects', 'btnRemoveProviderKeys', 'btnClearWebData', 'btnClear']) w.document.querySelector('#' + id).click();
+  await pause(20);
+  assert.equal(confirmations, 6);
+  assert.equal(w.OpenChat.S.chats.length, 1);
+  assert.equal(w.OpenChat.S.projects.length, 1);
+  assert.equal(w.OpenChat.S.tasks.length, 1);
+  assert.equal(w.OpenChatClient.ready(), true);
+});
+
+test('Data Management review actions open their existing workspace views', async t => {
+  const ctx = await boot({ app: true, storage: { 'openchat.keys': JSON.stringify(goodKeys) } });
+  t.after(() => ctx.dom.window.close());
+  const { w } = ctx;
+  w.document.querySelector('#btnSettings').click();
+  w.document.querySelector('#btnManageTasks').click();
+  assert.equal(w.document.querySelector('#sheetTitle').textContent, 'Tasks');
+  w.document.querySelector('#btnSettings').click();
+  w.document.querySelector('#btnManageMemory').click();
+  assert.match(w.document.querySelector('#sheetTitle').textContent, /Memory/);
+  w.document.querySelector('#btnSettings').click();
+  w.document.querySelector('#btnManageProjects').click();
+  assert.equal(w.OpenChat.S.section, 'projects');
+  assert.equal(w.document.querySelector('#sheetWrap').hidden, true);
+});
+
+test('Data Management clears projects without deleting their chats and reports search service failure', { timeout: 15000 }, async t => {
+  const api = fakeApi();
+  const original = api.fetch;
+  api.fetch = async (url, options) => String(url) === '/api/websearch/state' && options?.method === 'DELETE'
+    ? new Response('', { status: 503 }) : original(url, options);
+  const ctx = await boot({ api, app: true, storage: { 'openchat.keys': JSON.stringify(goodKeys) } });
+  t.after(() => ctx.dom.window.close());
+  const { w } = ctx;
+  w.confirm = () => true; w.alert = message => { throw new Error(message); };
+  w.OpenChat.S.chats = [{ id: 'chat-1', title: 'Project chat', project: 'project-1', projectNote: 'context', msgs: [] }];
+  w.OpenChat.S.projects = [{ id: 'project-1', name: 'Project', instructions: 'Notes', files: [] }];
+  w.OpenChat.S.webSearches = 7;
+  w.document.querySelector('#btnSettings').click();
+  w.document.querySelector('#btnClearProjects').click();
+  await until(() => w.OpenChat.S.projects.length === 0);
+  assert.equal(w.OpenChat.S.chats[0].project, null);
+  assert.equal(w.OpenChat.S.chats[0].projectNote, '');
+  assert.equal(w.document.querySelector('#dataProjectCount').textContent, '0');
+  w.document.querySelector('#btnClearWebData').click();
+  await until(() => w.document.body.textContent.includes('Could not reach the local OpenChat search service'));
+  assert.equal(w.OpenChat.S.webSearches, 7);
+  assert.match(w.document.querySelector('#webDataSummary').textContent, /7 searches/);
 });
 
 test('Data Management removes all uploaded-file copies and indexes while preserving chat text and projects', { timeout: 15000 }, async t => {

@@ -4978,12 +4978,16 @@ Never explain. Output only the JSON.`;
   function updateStoredDataSummary() {
     const summary = $("#storedDataSummary");
     if (summary) summary.textContent = storedDataSummary();
+    for (const [id, value] of [["dataChatCount", S.chats.length], ["dataProjectCount", S.projects.length], ["dataTaskCount", S.tasks.length], ["dataMemoryCount", memCount()]]) {
+      const counter = $("#" + id);
+      if (counter) counter.textContent = value;
+    }
   }
   function updateProviderKeySummary() {
     if (!client) return;
     const hasKeys = Object.keys(client.keys() || {}).length > 0;
     const keySummary = $("#providerKeySummary");
-    if (keySummary) keySummary.textContent = hasKeys ? "Stored separately in this browser; never included in chat exports" : "No keys stored; keys are never included in chat exports";
+    if (keySummary) keySummary.textContent = hasKeys ? "Stored unencrypted in this browser; not included in exports." : "No keys stored; keys are not included in exports.";
     const status = $("#providerStateSummary");
     if (status) status.textContent = "Browser providers: " + (client.ready() ? "keys saved locally" : "add keys above") + " · version 1";
   }
@@ -5037,7 +5041,7 @@ Never explain. Output only the JSON.`;
     cancelApproval();
   }
   async function clearChatHistory() {
-    if (!confirm("Delete every chat, chat attachment and generated artifact? Projects and their files, tasks, memory, and provider keys will remain.")) return;
+    if (!confirm("Delete every chat, chat attachment and generated artifact, and clear local retrieval indexes? Projects and their files, tasks, memory, and provider keys will remain.")) return;
     stopAllStreams();
     try { await Promise.all([clearAttachmentStore(), clearRagStores()]); }
     catch (error) { alert("Chat history was not removed because local storage could not be cleared. Close other OpenChat tabs and try again. " + (error.message || "")); return; }
@@ -5108,14 +5112,14 @@ Never explain. Output only the JSON.`;
       const count = $("#webSearchCount");
       if (count) count.textContent = "0 on this device";
       const summary = $("#webDataSummary");
-      if (summary) summary.textContent = "0 searches; saved site permissions and local search cache";
+      if (summary) summary.textContent = "0 searches · permissions, feedback and cache held by the local search service.";
       toast("Web-search data cleared");
     } catch {
       toast("Could not reach the local OpenChat search service");
     }
   }
   async function clearAllAppData() {
-    if (!confirm("Permanently delete all OpenChat data on this device: chats, projects and files, tasks, artifacts, memory, retrieval indexes, provider API keys, and web-search history/permissions? This cannot remove exports or data already sent to a model/search provider.")) return;
+    if (!confirm("Permanently delete OpenChat browser data on this device: chats, projects and files, tasks, artifacts, memory, retrieval indexes, and provider API keys? Web-search data is cleared when the local service is available. This cannot remove exports or data already sent to a model/search provider.")) return;
     const localKeys = [CFG.storeKey, MEM_STORE, "openchat.keys", "openchat.modelCatalog.v1", "openchat-rag-offline"];
     const localSnapshot = new Map();
     try { for (const key of localKeys) localSnapshot.set(key, localStorage.getItem(key)); }
@@ -5261,66 +5265,80 @@ Never explain. Output only the JSON.`;
            <div class="lbl"><b>About</b><small>Runtime, privacy and licenses</small></div>
            <button class="btn ghost" id="btnAbout">Details</button>
          </div>
-       ${appearanceCard("Data Management", "", `
-         <div class="data-management">
-           <div class="data-overview" role="status">
-             <span class="data-overview-icon" aria-hidden="true">${icon("i-file", "ic sm")}</span>
-             <div class="data-overview-copy">
-               <b>Stored on this device</b>
-               <span id="storedDataSummary">${esc(storedDataSummary())}</span>
+       <section class="data-management" aria-labelledby="dataManagementHeading">
+         <div class="data-management__intro">
+           <div class="data-management__eyebrow">YOUR WORKSPACE <span aria-hidden="true">✦</span> YOUR CONTROL</div>
+           <h3 id="dataManagementHeading">Data management</h3>
+           <p>Review what’s here, take a copy of your conversations, or choose exactly what to remove.</p>
+         </div>
+         <div class="data-overview">
+           <div class="data-overview__head"><span class="data-overview-icon" aria-hidden="true">${icon("i-archive", "ic sm")}</span><div><b>Workspace at a glance</b><span>Current session counts</span></div></div>
+           <div class="data-overview__stats" aria-label="Workspace counts">
+             <div><strong id="dataChatCount">${S.chats.length}</strong><span>Chats</span></div>
+             <div><strong id="dataProjectCount">${S.projects.length}</strong><span>Projects</span></div>
+             <div><strong id="dataTaskCount">${S.tasks.length}</strong><span>Tasks</span></div>
+             <div><strong id="dataMemoryCount">${memCount()}</strong><span>Memories</span></div>
+           </div>
+           <p id="storedDataSummary" class="data-overview__detail" role="status">${esc(storedDataSummary())}</p>
+         </div>
+         <section class="data-management-group" aria-labelledby="dataExportHeading">
+           <div class="data-management__section-head"><div><span>01 / TAKE A COPY</span><h4 id="dataExportHeading">Export conversations</h4></div><span class="data-management__section-icon" aria-hidden="true">${icon("i-download", "ic sm")}</span></div>
+           <p class="data-management__section-description">Download a Markdown copy of chat text, project instructions and file names. It does not include uploaded files, keys, tasks, memory or a restorable backup.</p>
+           <button class="data-management__export" type="button" id="btnExport">${icon("i-download", "ic sm")} Export as Markdown</button>
+         </section>
+         <section class="data-management-group" aria-labelledby="dataWorkspaceHeading">
+           <div class="data-management__section-head"><div><span>02 / YOUR CONTENT</span><h4 id="dataWorkspaceHeading">Manage workspace data</h4></div></div>
+           <p class="data-management__section-description">Choose a category to review or remove. Deletion actions ask for confirmation.</p>
+           <div class="data-management__list">
+             <div class="data-management-row">
+               <span class="data-management__row-icon" aria-hidden="true">${icon("i-chats", "ic sm")}</span>
+               <div class="data-management-copy"><b>Chats &amp; artifacts</b><small>Deletes all chats, attachments, artifacts and retrieval indexes. Projects, project files, tasks and memory stay.</small></div>
+               <div class="data-management-actions"><button type="button" id="btnClearChats">Delete chats</button></div>
+             </div>
+             <div class="data-management-row">
+               <span class="data-management__row-icon" aria-hidden="true">${icon("i-file", "ic sm")}</span>
+               <div class="data-management-copy"><b>Uploaded files &amp; indexes</b><small>Removes file copies and indexes from chats and projects. Chat text and previous replies stay.</small></div>
+               <div class="data-management-actions"><button type="button" id="btnClearFiles">Remove files</button></div>
+             </div>
+             <div class="data-management-row">
+               <span class="data-management__row-icon" aria-hidden="true">${icon("i-projects", "ic sm")}</span>
+               <div class="data-management-copy"><b>Projects</b><small>Deleting projects removes instructions and files; project chats become regular chats.</small></div>
+               <div class="data-management-actions"><button type="button" id="btnManageProjects">Manage projects</button><button type="button" id="btnClearProjects">Delete projects</button></div>
+             </div>
+             <div class="data-management-row">
+               <span class="data-management__row-icon" aria-hidden="true">${icon("i-tasks", "ic sm")}</span>
+               <div class="data-management-copy"><b>Tasks &amp; reminders</b><small>${S.tasks.length} saved · review or delete individual tasks.</small></div>
+               <div class="data-management-actions"><button type="button" id="btnManageTasks">Manage tasks</button></div>
+             </div>
+             <div class="data-management-row">
+               <span class="data-management__row-icon" aria-hidden="true">${icon("i-user", "ic sm")}</span>
+               <div class="data-management-copy"><b>Personal memory</b><small>${memCount()} saved locally · review or delete individual entries.</small></div>
+               <div class="data-management-actions"><button type="button" id="btnManageMemory">Manage memory</button></div>
              </div>
            </div>
-           <p class="data-privacy-note">Export a backup before deleting. Removing local data cannot remove downloaded exports or information already sent to a model or search provider.</p>
-           <section class="data-management-group" aria-labelledby="dataExportHeading">
-             <h4 id="dataExportHeading">Back up</h4>
-             <div class="data-management-row">
-               <div class="data-management-copy"><b>Export conversations</b><small>Download chat and project conversation text as a Markdown file.</small></div>
-               <div class="data-management-actions"><button class="btn ghost" type="button" id="btnExport">Export all</button></div>
-             </div>
-           </section>
-           <section class="data-management-group" aria-labelledby="dataWorkspaceHeading">
-             <h4 id="dataWorkspaceHeading">Workspace data</h4>
-             <div class="data-management-row">
-               <div class="data-management-copy"><b>Chats and artifacts</b><small>Delete conversations, chat attachments, and generated artifacts. Projects and tasks stay.</small></div>
-               <div class="data-management-actions"><button class="btn danger" type="button" id="btnClearChats">Delete chats</button></div>
-             </div>
-             <div class="data-management-row">
-               <div class="data-management-copy"><b>Uploaded files and indexes</b><small>Remove file copies, extracted text, and retrieval indexes from chats and projects. Chat text stays.</small></div>
-               <div class="data-management-actions"><button class="btn danger" type="button" id="btnClearFiles">Remove files</button></div>
-             </div>
-             <div class="data-management-row">
-               <div class="data-management-copy"><b>Projects</b><small>Review project files and instructions, or delete all projects. Project chats can be kept.</small></div>
-               <div class="data-management-actions">
-                 <button class="btn ghost" type="button" id="btnManageProjects">Manage</button>
-                 <button class="btn danger" type="button" id="btnClearProjects">Delete all</button>
-               </div>
-             </div>
-             <div class="data-management-row">
-               <div class="data-management-copy"><b>Tasks and reminders</b><small>${S.tasks.length} saved · review or delete individual tasks.</small></div>
-               <div class="data-management-actions"><button class="btn ghost" type="button" id="btnManageTasks">Manage</button></div>
-             </div>
-             <div class="data-management-row">
-               <div class="data-management-copy"><b>Personal memory</b><small>${memCount()} saved locally · review or delete individual entries.</small></div>
-               <div class="data-management-actions"><button class="btn ghost" type="button" id="btnManageMemory">Manage</button></div>
-             </div>
-           </section>
-           <section class="data-management-group" aria-labelledby="dataPrivacyHeading">
-             <h4 id="dataPrivacyHeading">Provider and search data</h4>
+         </section>
+         <section class="data-management-group" aria-labelledby="dataPrivacyHeading">
+           <div class="data-management__section-head"><div><span>03 / CONNECTIONS</span><h4 id="dataPrivacyHeading">Provider &amp; search data</h4></div></div>
+           <div class="data-management__list">
              ${client ? `<div class="data-management-row">
-               <div class="data-management-copy"><b>Provider API keys</b><small id="providerKeySummary">${Object.keys(client.keys() || {}).length ? "Stored separately in this browser; never included in chat exports." : "No keys stored; keys are never included in chat exports."}</small></div>
-               <div class="data-management-actions"><button class="btn danger" type="button" id="btnRemoveProviderKeys">Remove keys</button></div>
+               <span class="data-management__row-icon" aria-hidden="true">${icon("i-chip", "ic sm")}</span>
+               <div class="data-management-copy"><b>Provider API keys</b><small id="providerKeySummary">${Object.keys(client.keys() || {}).length ? "Stored unencrypted in this browser; not included in exports." : "No keys stored; keys are not included in exports."}</small></div>
+               <div class="data-management-actions"><button type="button" id="btnRemoveProviderKeys">Remove keys</button></div>
              </div>` : ""}
              <div class="data-management-row">
-               <div class="data-management-copy"><b>Web-search history</b><small id="webDataSummary">${S.webSearches || 0} searches · saved site permissions and local search cache.</small></div>
-               <div class="data-management-actions"><button class="btn danger" type="button" id="btnClearWebData">Clear search data</button></div>
+               <span class="data-management__row-icon" aria-hidden="true">${icon("i-globe", "ic sm")}</span>
+               <div class="data-management-copy"><b>Web-search data</b><small id="webDataSummary">${S.webSearches || 0} searches · permissions, feedback and cache held by the local search service.</small></div>
+               <div class="data-management-actions"><button type="button" id="btnClearWebData">Clear search data</button></div>
              </div>
-           </section>
-           <section class="data-danger-zone" aria-labelledby="dataDeleteAllHeading">
-             <div class="data-management-copy"><b id="dataDeleteAllHeading">Delete all local data</b><small>Permanently remove OpenChat data stored on this device, including chats, artifacts, projects, uploaded files and indexes, tasks, memory, provider keys, and web-search history and permissions.</small></div>
-             <div class="data-management-actions"><button class="btn danger" type="button" id="btnClear">Delete all</button></div>
-           </section>
-         </div>
-       `)}
+           </div>
+         </section>
+         <section class="data-danger-zone" aria-labelledby="dataDeleteAllHeading">
+           <div class="data-danger-zone__head"><span aria-hidden="true">${icon("i-trash", "ic sm")}</span><div><span class="data-danger-zone__eyebrow">RESET THIS DEVICE</span><h4 id="dataDeleteAllHeading">Delete all local data</h4></div></div>
+           <p>Removes chats, projects, files, tasks, memory, keys and other OpenChat data. Search data is cleared when the local service is available.</p>
+           <p>Downloaded exports and information already sent to providers cannot be removed here.</p>
+           <button type="button" id="btnClear">Delete all local data</button>
+         </section>
+       </section>
       <div class="rowset collapsible" id="scHead" role="button" tabindex="0" aria-expanded="false" aria-controls="shortcutList" data-collapse="#shortcutList">
         <div class="lbl"><b>Keyboard shortcuts</b><small>Tap to view the boxed reference</small></div>
         <svg class="ic sm sc-caret"><use href="#i-caret"/></svg>
@@ -6741,7 +6759,7 @@ Before generating the payload, design the document for its audience and purpose:
       if (chats.length) blocks.push(...chats.map(renderChat));
     }
     download("openchat-export.md", blocks.join("\n\n---\n\n"), "text/markdown");
-    toast("Everything exported");
+    toast("Conversations exported as Markdown");
   }
   function download(name, data, type) {
     const b = data instanceof Blob ? data : new Blob([data], { type: type || "text/plain" });
