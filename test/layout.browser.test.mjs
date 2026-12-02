@@ -96,3 +96,51 @@ test('chat layout stays usable and centered across viewport sizes and pane state
     }
   } finally { await browser.close(); }
 });
+
+test('workspace navigation, archive and memory remain usable at narrow and short sizes', {
+  skip: !url || !executablePath ? 'Set OPENCHAT_LAYOUT_URL and OPENCHAT_CHROMIUM_PATH to run browser layout checks' : false,
+  timeout: 90000,
+}, async () => {
+  const { chromium } = await import('playwright-core');
+  const browser = await chromium.launch({ executablePath, headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu'] });
+  try {
+    for (const [width, height] of [[320, 480], [320, 800], [360, 800], [768, 800], [1024, 800]]) {
+      const page = await browser.newPage({ viewport: { width, height }, reducedMotion: 'reduce' });
+      try {
+        await page.route('https://**/*', route => route.abort());
+        await page.goto(url, { waitUntil: 'domcontentloaded' });
+        await page.waitForFunction(() => !!window.OpenChat);
+        await page.locator('#providerKeys [data-close]').last().click();
+        await page.evaluate(() => {
+          const S = window.OpenChat.S;
+          S.chats = [{ id: 'layout-active', title: 'A chat with a very long title to test the available space', msgs: [], project: null, updated: 2 }, { id: 'layout-archived', title: 'Archived chat', msgs: [], project: null, archived: true, updated: 1 }];
+          window.OpenChat.__test.renderAll();
+        });
+        if (width < 860) await page.locator('#btnDrawer').click();
+        const checkBounds = async (selector, label) => {
+          const r = await page.locator(selector).boundingBox();
+          assert.ok(r && r.x >= -1 && r.x + r.width <= width + 1 && r.y >= -1 && r.y + r.height <= height + 1, `${width}×${height}: ${label} outside viewport ${JSON.stringify(r)}`);
+        };
+        await checkBounds('#btnArchive', 'archive button');
+        await checkBounds('#btnMemory', 'memory button');
+        await page.locator('.chat-row__options').click();
+        assert.equal(await page.locator('#chatMenu').isVisible(), true);
+        await page.keyboard.press('Escape');
+        assert.equal(await page.locator('.chat-row__options').evaluate(el => el === document.activeElement), true);
+        await page.locator('#btnArchive').click();
+        await checkBounds('#archiveReturn', 'archive return');
+        assert.equal(await page.locator('#archiveIntro').isVisible(), true);
+        await page.locator('#archiveReturn').click();
+        await page.locator('#btnMemory').click();
+        assert.equal(await page.locator('#mAuto').getAttribute('role'), 'switch');
+        await page.locator('#mAuto').focus(); await page.keyboard.press('Space');
+        assert.equal(await page.locator('#mAuto').getAttribute('aria-checked'), 'false');
+        await page.locator('#mFiles [data-f="prefs"]').click();
+        assert.equal(await page.locator('#mfBack').isVisible(), true);
+        await page.locator('#mfBack').click();
+        const overflow = await page.evaluate(() => ({ doc: document.documentElement.scrollWidth, viewport: innerWidth, sheet: document.querySelector('#sheetBody').scrollWidth, sheetWidth: document.querySelector('#sheetBody').clientWidth }));
+        assert.ok(overflow.doc <= width + 1 && overflow.sheet <= overflow.sheetWidth + 1, `${width}×${height}: horizontal overflow ${JSON.stringify(overflow)}`);
+      } finally { await page.close(); }
+    }
+  } finally { await browser.close(); }
+});

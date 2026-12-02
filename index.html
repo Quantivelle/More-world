@@ -91,24 +91,30 @@
   </header>
 
   <aside class="drawer" id="drawer" aria-label="Navigation">
+    <div class="drawer-brand"><span class="drawer-brand__mark" aria-hidden="true"><svg class="ic sm"><use href="#i-spark"/></svg></span><div><b>OpenChat</b><small>Your workspace</small></div></div>
     <div class="drawer-head">
-      <button class="new-chat" id="btnNew" aria-label="New chat" title="New chat"><svg class="ic sm"><use href="#i-plus"/></svg><span>New chat</span></button>
-      <button class="icon-btn" id="btnIncognito" aria-label="Incognito chat" aria-pressed="false"><svg class="ic"><use href="#i-eye-off"/></svg></button>
+      <button class="new-chat" id="btnNew" type="button"><svg class="ic sm" aria-hidden="true"><use href="#i-plus"/></svg><span>New chat</span></button>
+      <button class="icon-btn drawer-incognito" id="btnIncognito" type="button" aria-label="Incognito chat" aria-pressed="false" title="Incognito chat"><svg class="ic" aria-hidden="true"><use href="#i-eye-off"/></svg></button>
     </div>
     <div class="drawer-search">
-      <svg class="ic sm"><use href="#i-search"/></svg>
+      <svg class="ic sm" aria-hidden="true"><use href="#i-search"/></svg>
       <input id="searchInput" type="search" placeholder="Search chats" autocomplete="off" aria-label="Search chats">
     </div>
-    <nav class="tabs" id="sectionTabs">
-      <button class="tab is-on" data-section="chats" aria-label="Chats"><svg class="ic"><use href="#i-chats"/></svg></button>
-      <button class="tab" data-section="projects" aria-label="Projects"><svg class="ic"><use href="#i-projects"/></svg></button>
-      <button class="tab" data-section="tasks" aria-label="Tasks"><svg class="ic"><use href="#i-tasks"/></svg></button>
-      <button class="tab" data-section="artifacts" aria-label="Artifacts"><svg class="ic"><use href="#i-artifacts"/></svg></button>
+    <nav class="tabs" id="sectionTabs" aria-label="Workspace sections">
+      <button type="button" class="tab is-on" data-section="chats" aria-pressed="true"><svg class="ic sm" aria-hidden="true"><use href="#i-chats"/></svg><span>Chats</span></button>
+      <button type="button" class="tab" data-section="projects" aria-pressed="false"><svg class="ic sm" aria-hidden="true"><use href="#i-projects"/></svg><span>Projects</span></button>
+      <button type="button" class="tab" data-section="tasks" aria-pressed="false"><svg class="ic sm" aria-hidden="true"><use href="#i-tasks"/></svg><span>Tasks</span></button>
+      <button type="button" class="tab" data-section="artifacts" aria-pressed="false"><svg class="ic sm" aria-hidden="true"><use href="#i-artifacts"/></svg><span>Artifacts</span></button>
     </nav>
+    <div class="drawer-context" id="drawerContext"><span id="drawerContextTitle">Your chats</span><span id="drawerContextCount"></span></div>
+    <div class="archive-intro" id="archiveIntro" hidden>
+      <b>Archived chats</b><span>Hidden from your chat list, not deleted. Project chats remain in their projects.</span>
+      <button type="button" id="archiveReturn">← Back to chats</button>
+    </div>
     <div class="list" id="list" role="list"></div>
     <div class="drawer-foot">
-      <button class="ghost" id="btnMemory"><svg class="ic sm"><use href="#i-user"/></svg><span>Memory</span></button>
-      <button class="ghost" id="btnArchive"><svg class="ic sm"><use href="#i-archive"/></svg><span>Archive</span></button>
+      <button type="button" class="ghost" id="btnMemory"><svg class="ic sm" aria-hidden="true"><use href="#i-user"/></svg><span>Memory</span></button>
+      <button type="button" class="ghost" id="btnArchive" aria-pressed="false"><svg class="ic sm" aria-hidden="true"><use href="#i-archive"/></svg><span>Archive</span></button>
     </div>
   </aside>
   <div class="scrim" id="scrim" hidden></div>
