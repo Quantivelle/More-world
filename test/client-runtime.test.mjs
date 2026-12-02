@@ -286,6 +286,109 @@ test('browser Web setting can be enabled and disabled through the local service'
   await w.OpenChat.__test.save();
 });
 
+test('Settings reflects a web-search service failure after enabling', { timeout: 15000 }, async t => {
+  const api = fakeApi(); const original = api.fetch; let fail = false;
+  api.fetch = async (url, options = {}) => {
+    if (String(url) === '/api/websearch/config') {
+      if (fail && options.method === 'POST' && JSON.parse(options.body).enabled) return new Response('', { status: 503 });
+      return Response.json({ enabled: false });
+    }
+    if (String(url) === '/api/websearch/state') return Response.json({ searches: 0 });
+    return original(url, options);
+  };
+  const ctx = await boot({ app: true, api, storage: { 'openchat.keys': JSON.stringify(goodKeys) } });
+  t.after(() => ctx.dom.window.close());
+  const { w } = ctx;
+  assert.equal(w.OpenChat.S.webAvailable, true);
+  w.document.querySelector('#btnSettings').click();
+  if (w.OpenChat.S.settings.web) {
+    w.document.querySelector('#swWeb').click();
+    await until(() => w.document.querySelector('#swWeb').getAttribute('aria-checked') === 'false');
+  }
+  fail = true;
+  w.document.querySelector('#swWeb').click();
+  await until(() => !w.OpenChat.S.webAvailable && /Unavailable/.test(w.document.querySelector('#webDescription').textContent));
+  assert.equal(w.document.querySelector('#swWeb').getAttribute('aria-checked'), 'false');
+  assert.match(w.document.querySelector('#webDescription').textContent, /Unavailable/);
+});
+
+test('Settings sections and accessible preferences work and persist', { timeout: 15000 }, async t => {
+  const db = new IDBFactory();
+  const ctx = await boot({ db, app: true, storage: { 'openchat.keys': JSON.stringify(goodKeys) } });
+  t.after(() => ctx.dom.window.close());
+  const { w } = ctx;
+  const section = name => w.document.querySelector(`[data-settings-section="${name}"]`);
+  w.document.querySelector('#btnSettings').click();
+  assert.equal(w.document.querySelector('#settingsAssistant').hidden, false);
+  assert.equal(w.document.querySelector('#settingsData').hidden, true);
+  section('appearance').click();
+  assert.equal(section('appearance').getAttribute('aria-pressed'), 'true');
+  assert.equal(section('assistant').getAttribute('aria-pressed'), 'false');
+  assert.equal(w.document.querySelector('#settingsAppearance').hidden, false);
+  assert.equal(w.document.querySelector('#settingsAssistant').hidden, true);
+  const theme = w.document.querySelector('#segTheme [data-v="dark"]'); theme.click();
+  assert.equal(theme.getAttribute('aria-pressed'), 'true');
+  assert.equal(w.OpenChat.S.settings.theme, 'dark');
+  const accent = w.document.querySelector('#accentPicker button:not(.on)');
+  accent.click(); assert.equal(w.OpenChat.S.settings.accent, accent.dataset.v);
+  assert.equal(accent.getAttribute('aria-pressed'), 'true');
+  const surface = w.document.querySelector('#surfacePicker button:not(.on)');
+  surface.click(); assert.equal(w.OpenChat.S.settings.surface, surface.dataset.v);
+  assert.equal(surface.getAttribute('aria-pressed'), 'true');
+  const size = w.document.querySelector('#fsRange'); size.value = '18';
+  size.dispatchEvent(new w.Event('input', { bubbles: true }));
+  assert.equal(w.document.querySelector('#fsVal').textContent, '18px');
+  const code = w.document.querySelector('#csRange'); code.value = '15';
+  code.dispatchEvent(new w.Event('input', { bubbles: true }));
+  for (const [id, key] of [['swWrap', 'wrap'], ['swAnim', 'anim'], ['swSound', 'sounds']]) {
+    const control = w.document.querySelector('#' + id);
+    assert.equal(control.tagName, 'BUTTON'); assert.equal(control.getAttribute('role'), 'switch');
+    assert.ok(w.document.getElementById(control.getAttribute('aria-labelledby')));
+    const old = w.OpenChat.S.settings[key]; control.click();
+    assert.equal(w.OpenChat.S.settings[key], !old);
+    assert.equal(control.getAttribute('aria-checked'), String(!old));
+  }
+  section('assistant').click();
+  const thinking = w.document.querySelector('#swThink');
+  assert.equal(thinking.tagName, 'BUTTON');
+  const oldThink = w.OpenChat.S.settings.think; thinking.click();
+  assert.equal(thinking.getAttribute('aria-checked'), String(!oldThink));
+  section('help').click();
+  const disclosure = w.document.querySelector('#scHead'); disclosure.click();
+  assert.equal(disclosure.getAttribute('aria-expanded'), 'true');
+  assert.equal(w.document.querySelector('#shortcutList').hidden, false);
+  disclosure.click(); assert.equal(w.document.querySelector('#shortcutList').hidden, true);
+  section('data').click(); assert.equal(w.document.querySelector('#settingsData').hidden, false);
+  assert.equal(w.document.querySelector('#settingsHelp').hidden, true);
+  await w.OpenChat.__test.save();
+  const saved = await w.OpenChatClient.loadState();
+  assert.equal(saved.settings.theme, 'dark'); assert.equal(saved.settings.textSize, 18);
+  assert.equal(saved.settings.codeSize, 15); assert.equal(saved.settings.accent, accent.dataset.v);
+  assert.equal(saved.settings.surface, surface.dataset.v);
+  const reload = await boot({ db, app: true, storage: { 'openchat.keys': JSON.stringify(goodKeys) } });
+  t.after(() => reload.dom.window.close());
+  assert.equal(reload.w.OpenChat.S.settings.textSize, 18);
+  assert.equal(reload.w.OpenChat.S.settings.surface, surface.dataset.v);
+});
+
+test('Settings provider, model, and about controls open existing flows', async t => {
+  const ctx = await boot({ app: true, storage: { 'openchat.keys': JSON.stringify(goodKeys) } });
+  t.after(() => ctx.dom.window.close());
+  const { w } = ctx;
+  w.document.querySelector('#btnSettings').click();
+  w.document.querySelector('#manageProviderKeys').click();
+  assert.equal(w.document.querySelector('#sheetWrap').hidden, true);
+  assert.ok(w.document.querySelector('#providerKeys'));
+  w.document.querySelector('#providerKeys [data-close]').click();
+  w.document.querySelector('#btnSettings').click();
+  w.document.querySelector('#btnSheetModel').click();
+  assert.match(w.document.querySelector('#sheetTitle').textContent, /model/i);
+  w.document.querySelector('#btnSettings').click();
+  w.document.querySelector('[data-settings-section="help"]').click();
+  w.document.querySelector('#btnAbout').click();
+  assert.equal(w.document.querySelector('#sheetTitle').textContent, 'About OpenChat');
+});
+
 test('Settings Data Management controls are wired; clearing chats preserves unrelated local data', { timeout: 15000 }, async t => {
   const db = new IDBFactory();
   const ctx = await boot({ db, app: true, storage: { 'openchat.keys': JSON.stringify(goodKeys) } });
@@ -297,6 +400,7 @@ test('Settings Data Management controls are wired; clearing chats preserves unre
   w.OpenChat.S.artifacts = [{ id: 'artifact-1', chatId: 'chat-1', name: 'Chart' }];
   w.OpenChat.S.activeChatId = 'chat-1';
   w.document.querySelector('#btnSettings').click();
+  w.document.querySelector('[data-settings-section="data"]').click();
   for (const id of ['btnExport', 'btnClearChats', 'btnClearFiles', 'btnManageProjects', 'btnClearProjects', 'btnManageTasks', 'btnManageMemory', 'btnRemoveProviderKeys', 'btnClearWebData', 'btnClear']) {
     assert.ok(w.document.querySelector('#' + id), `missing Settings control #${id}`);
   }
@@ -316,6 +420,7 @@ test('Settings Data Management controls are wired; clearing chats preserves unre
   assert.equal(w.document.querySelector('#dataChatCount').textContent, '0');
   assert.equal(w.document.querySelector('#dataTaskCount').textContent, '1');
   w.document.querySelector('#btnSettings').click();
+  w.document.querySelector('[data-settings-section="data"]').click();
   w.document.querySelector('#btnRemoveProviderKeys').click();
   assert.equal(w.localStorage.getItem('openchat.keys'), null);
   assert.equal(w.OpenChatClient.ready(), false);
@@ -334,6 +439,7 @@ test('Data Management export is scoped and destructive actions can be cancelled'
   w.URL.createObjectURL = value => { blob = value; return 'blob:test'; };
   w.HTMLAnchorElement.prototype.click = function () { filename = this.download; };
   w.document.querySelector('#btnSettings').click();
+  w.document.querySelector('[data-settings-section="data"]').click();
   assert.equal(w.document.querySelector('#dataChatCount').textContent, '1');
   assert.equal(w.document.querySelector('#dataProjectCount').textContent, '1');
   assert.match(w.document.querySelector('.data-management').textContent, /not include uploaded files, keys, tasks, memory or a restorable backup/i);
@@ -361,12 +467,15 @@ test('Data Management review actions open their existing workspace views', async
   t.after(() => ctx.dom.window.close());
   const { w } = ctx;
   w.document.querySelector('#btnSettings').click();
+  w.document.querySelector('[data-settings-section="data"]').click();
   w.document.querySelector('#btnManageTasks').click();
   assert.equal(w.document.querySelector('#sheetTitle').textContent, 'Tasks');
   w.document.querySelector('#btnSettings').click();
+  w.document.querySelector('[data-settings-section="data"]').click();
   w.document.querySelector('#btnManageMemory').click();
   assert.match(w.document.querySelector('#sheetTitle').textContent, /Memory/);
   w.document.querySelector('#btnSettings').click();
+  w.document.querySelector('[data-settings-section="data"]').click();
   w.document.querySelector('#btnManageProjects').click();
   assert.equal(w.OpenChat.S.section, 'projects');
   assert.equal(w.document.querySelector('#sheetWrap').hidden, true);
@@ -385,6 +494,7 @@ test('Data Management clears projects without deleting their chats and reports s
   w.OpenChat.S.projects = [{ id: 'project-1', name: 'Project', instructions: 'Notes', files: [] }];
   w.OpenChat.S.webSearches = 7;
   w.document.querySelector('#btnSettings').click();
+  w.document.querySelector('[data-settings-section="data"]').click();
   w.document.querySelector('#btnClearProjects').click();
   await until(() => w.OpenChat.S.projects.length === 0);
   assert.equal(w.OpenChat.S.chats[0].project, null);
@@ -435,6 +545,7 @@ test('Data Management removes all uploaded-file copies and indexes while preserv
   w.OpenChat.S.tasks = [{ id: 'task-1', text: 'Keep this task', dueAt: 0, done: false }];
   w.OpenChat.S.activeChatId = 'chat-1';
   w.document.querySelector('#btnSettings').click();
+  w.document.querySelector('[data-settings-section="data"]').click();
   w.document.querySelector('#btnClearFiles').click();
   await until(() => w.OpenChat.S.projects[0].files.length === 0 && !w.OpenChat.S.chats[0].msgs[0].files);
   assert.equal(w.OpenChat.S.chats[0].msgs[0].content, 'Keep this text.');

@@ -4989,7 +4989,7 @@ Never explain. Output only the JSON.`;
     const keySummary = $("#providerKeySummary");
     if (keySummary) keySummary.textContent = hasKeys ? "Stored unencrypted in this browser; not included in exports." : "No keys stored; keys are not included in exports.";
     const status = $("#providerStateSummary");
-    if (status) status.textContent = "Browser providers: " + (client.ready() ? "keys saved locally" : "add keys above") + " · version 1";
+    if (status) status.textContent = "Browser providers: " + (client.ready() ? "keys saved locally" : "add keys below") + " · version 1";
   }
   function clearObjectStore(db, name) {
     if (!db || !db.objectStoreNames.contains(name)) return Promise.resolve();
@@ -5190,81 +5190,85 @@ Never explain. Output only the JSON.`;
         </div>
       </section>`;
     const appearanceHtml = () => `
-      <div class="appearance-list" id="appearanceList" hidden>
+      <div class="appearance-list" id="appearanceList">
         ${appearanceCard("Colour & theme", "Accent tints buttons; canvas recolours the main background and areas.", `
-          <div class="field"><label>Theme</label>
-            <div class="seg" id="segTheme">
-              ${["auto", "light", "dark"].map((t) => `<button data-v="${t}" class="${st.theme === t ? "on" : ""}">${t[0].toUpperCase() + t.slice(1)}</button>`).join("")}
+          <div class="field"><span class="settings-field-label" id="themeLabel">Theme</span>
+            <div class="seg" id="segTheme" role="group" aria-labelledby="themeLabel">
+              ${["auto", "light", "dark"].map((t) => `<button type="button" data-v="${t}" aria-pressed="${st.theme === t}" class="${st.theme === t ? "on" : ""}">${t[0].toUpperCase() + t.slice(1)}</button>`).join("")}
             </div>
             <p class="field-note">Auto follows your device. Fixed canvases keep their own light or dark balance.</p>
           </div>
-          <div class="field"><label>Accent</label>
-            ${accentPickerHtml(st.accent)}
-            <p class="field-note">Accent colours buttons, links, active rows and highlights.</p>
+          <div class="field"><span class="settings-field-label">Accent</span>
+            <details class="settings-picker"><summary>Choose an accent <span aria-hidden="true">↓</span></summary>
+              <p class="field-note">Accent colours buttons, links, active rows and highlights.</p>${accentPickerHtml(st.accent)}
+            </details>
           </div>
-          <div class="field"><label>Main background &amp; areas</label>
-            ${surfacePickerHtml(st.surface)}
-            <p class="field-note">Canvas changes the chat stage, sidebar, top bar, composer, sheets and panels. Accent stays independent.</p>
+          <div class="field"><span class="settings-field-label">Main background &amp; areas</span>
+            <details class="settings-picker"><summary>Choose a canvas <span aria-hidden="true">↓</span></summary>
+              <p class="field-note">Canvas changes the chat stage, sidebar, top bar, composer, sheets and panels. Accent stays independent.</p>${surfacePickerHtml(st.surface)}
+            </details>
           </div>
         `)}
         ${appearanceCard("Text", "Reading and code sizes apply immediately.", `
-          <div class="field"><label>Message text size — <span id="fsVal">${st.textSize}px</span></label>
+          <div class="field"><label for="fsRange">Message text size — <span id="fsVal">${st.textSize}px</span></label>
             <input type="range" id="fsRange" min="14" max="20" step="1" value="${st.textSize}">
           </div>
-          <div class="field"><label>Code text size — <span id="csVal">${st.codeSize}px</span></label>
+          <div class="field"><label for="csRange">Code text size — <span id="csVal">${st.codeSize}px</span></label>
             <input type="range" id="csRange" min="11" max="17" step="0.5" value="${st.codeSize}">
           </div>
           <div class="rowset">
-            <div class="lbl"><b>Wrap long lines</b><small>Soft-wrap code blocks</small></div>
-            <div class="switch" role="switch" id="swWrap" aria-checked="${st.wrap}"></div>
+            <div class="lbl"><b id="wrapLabel">Wrap long lines</b><small>Soft-wrap code blocks</small></div>
+            <button type="button" class="switch" role="switch" id="swWrap" aria-labelledby="wrapLabel" aria-checked="${st.wrap}"></button>
           </div>
         `)}
         ${appearanceCard("Motion & feedback", "Optional motion and sound cues.", `
           <div class="rowset">
-            <div class="lbl"><b>Animations</b><small>Motion and transitions</small></div>
-            <div class="switch" role="switch" id="swAnim" aria-checked="${st.anim}"></div>
+            <div class="lbl"><b id="animLabel">Animations</b><small>Motion and transitions</small></div>
+            <button type="button" class="switch" role="switch" id="swAnim" aria-labelledby="animLabel" aria-checked="${st.anim}"></button>
           </div>
           <div class="rowset">
-            <div class="lbl"><b>Sound cues</b><small>Subtle feedback tones</small></div>
-            <div class="switch" role="switch" id="swSound" aria-checked="${st.sounds}"></div>
+            <div class="lbl"><b id="soundLabel">Sound cues</b><small>Subtle feedback tones</small></div>
+            <button type="button" class="switch" role="switch" id="swSound" aria-labelledby="soundLabel" aria-checked="${st.sounds}"></button>
           </div>
         `)}
       </div>`;
     openSheet(
       "Settings",
-      `${client ? '<section><h3>Provider API keys</h3><p>Keys are stored only in this browser. Usage may incur provider charges.</p><button class="btn" id="manageProviderKeys">Manage masked keys</button></section>' : ""}<div class="rowset collapsible" id="appearanceHead" role="button" tabindex="0" aria-expanded="false">
-         <div class="lbl"><b>Appearance</b><small>Tap to view colours, canvas and text settings</small></div>
-         <svg class="ic sm sc-caret"><use href="#i-caret"/></svg>
-       </div>
-       ${appearanceHtml()}
-       <div class="settings-group-label">Assistant &amp; data</div>
-         <div class="rowset">
-           <div class="lbl"><b>Web search</b><small>${esc(
-             client
-               ? S.webAvailable ? "Searches current information through the local OpenChat service; no page-reading tool is offered here" : "Unavailable — start OpenChat with npm start to enable local web search"
-               : "Claude will automatically search the web when it determines it needs current information"
-           )}</small></div>
-           <div class="switch" role="switch" id="swWeb" aria-checked="${st.web && (!client || S.webAvailable)}"></div>
-         </div>
-         ${client ? "" : `<div class="rowset">
-           <div class="lbl"><b>Auto-accept websites</b><small>Let the assistant open any website without asking your permission each time</small></div>
-           <div class="switch" role="switch" id="swWebAuto" aria-checked="${st.webAuto}"></div>
-         </div>`}
-         <div class="rowset">
-           <div class="lbl"><b>Web searches</b><small id="webSearchCount">${S.webSearches || 0} on this device</small></div>
-         </div>
-       <div class="rowset">
-         <div class="lbl"><b>Extended thinking</b><small>Reason before answering</small></div>
-         <div class="switch" role="switch" id="swThink" aria-checked="${st.think}"></div>
-       </div>
-        <div class="rowset">
-          <div class="lbl"><b>Model</b><small>${S.settings.model ? esc(S.settings.model) : "Automatic (task-aware provider router)"}</small></div>
-          <button class="btn ghost" id="btnSheetModel">Change</button>
-        </div>
-         <div class="rowset">
-           <div class="lbl"><b>About</b><small>Runtime, privacy and licenses</small></div>
-           <button class="btn ghost" id="btnAbout">Details</button>
-         </div>
+      `<div class="settings-shell">
+        <header class="settings-hero">
+          <span class="settings-hero__eyebrow">YOUR SPACE <span aria-hidden="true">✦</span> YOUR PREFERENCES</span>
+          <h3>Make OpenChat your own.</h3>
+          <p>Choose how you connect, create and keep your data.</p>
+        </header>
+        <nav class="settings-nav" aria-label="Settings sections">
+          <button type="button" data-settings-section="assistant" aria-controls="settingsAssistant" aria-pressed="true">${icon("i-spark", "ic sm")} <span>AI &amp; tools</span></button>
+          <button type="button" data-settings-section="appearance" aria-controls="settingsAppearance" aria-pressed="false">${icon("i-sliders", "ic sm")} <span>Appearance</span></button>
+          <button type="button" data-settings-section="data" aria-controls="settingsData" aria-pressed="false">${icon("i-archive", "ic sm")} <span>Data</span></button>
+          <button type="button" data-settings-section="help" aria-controls="settingsHelp" aria-pressed="false">${icon("i-file", "ic sm")} <span>Help</span></button>
+        </nav>
+        <section class="settings-panel" id="settingsAssistant" aria-labelledby="settingsAssistantTitle">
+          <div class="settings-panel__heading"><span>01 / CONNECT &amp; CREATE</span><h3 id="settingsAssistantTitle">AI &amp; tools</h3><p>Set up your providers and choose how the assistant works.</p></div>
+          ${client ? `<div class="settings-card settings-provider">
+            <div class="settings-card__heading"><span class="settings-icon" aria-hidden="true">${icon("i-chip", "ic sm")}</span><div><h4>Provider API keys</h4><p id="providerStateSummary">Browser providers: ${client.ready() ? "keys saved locally" : "add keys below"} · version 1</p></div></div>
+            <p>Keys are stored unencrypted in this browser and sent directly to their providers. Usage may incur charges.</p>
+            <button class="settings-action settings-action--primary" type="button" id="manageProviderKeys">Manage masked keys <span aria-hidden="true">↗</span></button>
+          </div>` : `<p class="settings-status" id="providerStateSummary">Server: ${S.keyOk ? "key loaded" : "no key"} · version 1</p>`}
+          <div class="settings-card">
+            <div class="settings-card__title"><h4>Assistant preferences</h4><p>Choose a model and configure the tools available to it.</p></div>
+            <div class="settings-row"><div class="settings-row__copy"><b>Model</b><small>${S.settings.model ? esc(S.settings.model) : "Automatic (task-aware provider router)"}</small></div><button class="settings-action" type="button" id="btnSheetModel">Change model</button></div>
+            <div class="settings-row"><div class="settings-row__copy"><b id="webLabel">Web search</b><small id="webDescription">${esc(
+              client ? S.webAvailable ? "Search current information through the local OpenChat service; no page-reading tool is offered here." : "Unavailable — start OpenChat with npm start to enable local web search." : "The assistant may automatically search the web for current information."
+            )}</small></div><button type="button" class="switch" role="switch" id="swWeb" aria-labelledby="webLabel" aria-describedby="webDescription" aria-checked="${st.web && (!client || S.webAvailable)}"></button></div>
+            ${client ? "" : `<div class="settings-row"><div class="settings-row__copy"><b id="webAutoLabel">Auto-accept websites</b><small>Let the assistant open websites without asking each time.</small></div><button type="button" class="switch" role="switch" id="swWebAuto" aria-labelledby="webAutoLabel" aria-checked="${st.webAuto}"></button></div>`}
+            <div class="settings-row"><div class="settings-row__copy"><b id="thinkLabel">Extended thinking</b><small>Request reasoning before answering where supported.</small></div><button type="button" class="switch" role="switch" id="swThink" aria-labelledby="thinkLabel" aria-checked="${st.think}"></button></div>
+            <div class="settings-row"><div class="settings-row__copy"><b>Web searches</b><small id="webSearchCount">${S.webSearches || 0} on this device</small></div></div>
+          </div>
+        </section>
+        <section class="settings-panel" id="settingsAppearance" aria-labelledby="settingsAppearanceTitle" hidden>
+          <div class="settings-panel__heading"><span>02 / LOOK &amp; FEEL</span><h3 id="settingsAppearanceTitle">Appearance</h3><p>Personalise the canvas, reading experience and feedback.</p></div>
+          ${appearanceHtml()}
+        </section>
+        <section class="settings-panel" id="settingsData" aria-label="Data management" hidden>
        <section class="data-management" aria-labelledby="dataManagementHeading">
          <div class="data-management__intro">
            <div class="data-management__eyebrow">YOUR WORKSPACE <span aria-hidden="true">✦</span> YOUR CONTROL</div>
@@ -5339,20 +5343,22 @@ Never explain. Output only the JSON.`;
            <button type="button" id="btnClear">Delete all local data</button>
          </section>
        </section>
-      <div class="rowset collapsible" id="scHead" role="button" tabindex="0" aria-expanded="false" aria-controls="shortcutList" data-collapse="#shortcutList">
-        <div class="lbl"><b>Keyboard shortcuts</b><small>Tap to view the boxed reference</small></div>
-        <svg class="ic sm sc-caret"><use href="#i-caret"/></svg>
-      </div>
-      <div class="sc-list" id="shortcutList" hidden>
-        ${shortcutCardsHtml()}
-      </div>
-      <p id="providerStateSummary" style="color:var(--faint);font-size:12px;padding:4px 2px 0">${client ? "Browser providers: " + (client.ready() ? "keys saved locally" : "add keys above") : "Server: " + (S.keyOk ? "key loaded" : "no key") } · version 1</p>`,
+        </section>
+        <section class="settings-panel" id="settingsHelp" aria-labelledby="settingsHelpTitle" hidden>
+          <div class="settings-panel__heading"><span>04 / GET TO KNOW OPENCHAT</span><h3 id="settingsHelpTitle">Help &amp; about</h3><p>A quick reference for navigating your workspace.</p></div>
+          <div class="settings-card">
+            <div class="settings-row"><div class="settings-row__copy"><b>About OpenChat</b><small>Runtime, privacy and licenses</small></div><button class="settings-action" type="button" id="btnAbout">View details</button></div>
+            <button type="button" class="settings-disclosure" id="scHead" aria-expanded="false" aria-controls="shortcutList"><span><b>Keyboard shortcuts</b><small>Explore the quick reference</small></span><svg class="ic sm sc-caret" aria-hidden="true"><use href="#i-caret"/></svg></button>
+            <div class="sc-list" id="shortcutList" hidden>${shortcutCardsHtml()}</div>
+          </div>
+        </section>
+      </div>`,
       () => {
         on($("#segTheme"), "click", (e) => {
           const b = e.target.closest("button[data-v]");
           if (!b) return;
           st.theme = b.dataset.v;
-          $$("#segTheme button").forEach((x) => x.classList.toggle("on", x === b));
+          $$("#segTheme button").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", String(x === b)); });
           applySettings();
           save();
         });
@@ -5387,8 +5393,8 @@ Never explain. Output only the JSON.`;
             applySettings();
             save();
           });
-        bindRange("#fsRange", "textSize", "#fsVal");
-        bindRange("#csRange", "codeSize", "#csVal");
+        bindRange("#fsRange", "textSize", "#fsVal", value => value + "px");
+        bindRange("#csRange", "codeSize", "#csVal", value => value + "px");
         const bindSwitch = (id, key, after) =>
           on($(id), "click", () => {
             st[key] = !st[key];
@@ -5413,6 +5419,10 @@ Never explain. Output only the JSON.`;
           await setWebFeature(desired);
           const webSwitch = $("#swWeb");
           if (webSwitch) webSwitch.setAttribute("aria-checked", st.web && (!client || S.webAvailable));
+          const description = $("#webDescription");
+          if (description && client) description.textContent = S.webAvailable
+            ? "Search current information through the local OpenChat service; no page-reading tool is offered here."
+            : "Unavailable — start OpenChat with npm start to enable local web search.";
         });
         if (!client) bindSwitch("#swWebAuto", "webAuto");
         bindSwitch("#swThink", "think");
@@ -5427,26 +5437,23 @@ Never explain. Output only the JSON.`;
         on($("#btnManageMemory"), "click", () => sheetMemory());
         on($("#btnRemoveProviderKeys"), "click", removeProviderKeys);
         on($("#btnClearWebData"), "click", clearWebSearchData);
-        // Appearance and shortcuts start hidden; both expand on click / Enter / Space.
-        const bindCollapsible = (headId, listId) => {
-          const head = $(headId);
-          const list = $(listId);
-          const toggle = () => {
-            const open = list.hidden;
-            list.hidden = !open;
-            head.setAttribute("aria-expanded", String(open));
-            head.classList.toggle("open", open);
-          };
-          on(head, "click", toggle);
-          on(head, "keydown", (e) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              toggle();
-            }
+        const settingsRoot = $(".settings-shell");
+        on(settingsRoot.querySelector(".settings-nav"), "click", (event) => {
+          const button = event.target.closest("button[data-settings-section]");
+          if (!button) return;
+          settingsRoot.querySelectorAll("button[data-settings-section]").forEach((item) => {
+            const active = item === button;
+            item.setAttribute("aria-pressed", String(active));
+            const panel = document.getElementById(item.getAttribute("aria-controls"));
+            if (panel) panel.hidden = !active;
           });
-        };
-        bindCollapsible("#appearanceHead", "#appearanceList");
-        bindCollapsible("#scHead", "#shortcutList");
+          $("#sheetBody").scrollTop = 0;
+        });
+        on($("#scHead"), "click", () => {
+          const list = $("#shortcutList");
+          list.hidden = !list.hidden;
+          $("#scHead").setAttribute("aria-expanded", String(!list.hidden));
+        });
         on($("#btnClear"), "click", clearAllAppData);
       }
     );
