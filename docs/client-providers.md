@@ -5,8 +5,7 @@
 Serve the repository on a trusted static HTTP(S) origin, then open `index.html`.
 `npm ci && npm start` serves the app and its same-origin keyless web-search service for
 development, **without setting any model API keys**. An ordinary static host can serve
-the app for direct-provider chat, but browser web search requires the local OpenChat
-`/api/websearch/*` service to be reachable at the same origin. The shipped HTML loads
+the app for direct-provider chat and limited browser-direct Wikimedia search. The shipped HTML loads
 `js/client-runtime.js` before `app.js`; model requests go directly to the browser-selected
 provider. The legacy Node chat proxy remains for older clients/tests, but the new browser
 path does not use its model credentials, chat proxy, or native fallback configuration.
@@ -100,9 +99,11 @@ Provider context windows and attachment extraction limits still apply; no model 
 
 ## Web search
 
-Web search is off until explicitly enabled with the composer globe or Settings → AI & tools. Existing old settings are reset to off on this upgrade because the previous version exposed no working search control. When on, each user message with text sends its first 500 characters to the same-origin `/api/websearch/context` service and on to the configured keyless search provider. Attachment contents, prior chat and model API keys are not included in the search query. Search snippets and source URLs are added as untrusted data to the AI request and the available links appear beneath the answer; the provider may still misinterpret snippets or omit/misstate citations. Disable search before sending anything you do not want shared. Search history/cache/counters may be retained by the local service; Settings → Data can clear them.
+Web search is off until explicitly enabled with the composer globe or Settings → AI & tools. Existing old settings are reset to off on upgrade because the previous version exposed no working search control. When on, each user message with text sends its first 500 characters as a query. Attachment contents, prior chat and model API keys are not included in the search query. Search snippets and source URLs are added as untrusted data to the AI request and the available links appear beneath the answer; the provider may still misinterpret snippets or omit/misstate citations. Disable search before sending anything you do not want shared.
 
-This requires the Node OpenChat server on the same origin. A static-only host shows the service as unavailable; enabling the control retries the service. If search fails, no model answer is requested and an actionable error is shown; turn search off to answer without it. Stop cancels the browser request and prevents the model request, but a server-side search already started may finish in the background. Search provider availability, accuracy and rate limits are outside OpenChat's control; it is not a page-reading or model-tool loop. Fallback providers get the same snippets, and may each receive conversation and memory context. Automatic reminders do not initiate web searches.
+When the same-origin Node search service is present, it sends the query to its configured keyless search provider. Search history/cache/counters may be retained by that local service; Settings → Data can clear them. Static hosts such as GitHub Pages instead search English Wikipedia and English Wikinews directly from the browser, without credentials. This is **not a general web search**, may not cover recent events, and sends queries to Wikimedia; snippets then go to the AI provider. Static search does not add to the local service's search count or cache. Both Wikimedia and the AI provider may retain requests. When the search destination changes between the server and static fallback, search is switched off until the user enables it again.
+
+If search fails or produces no results, no model answer is requested and an actionable error is shown; turn search off to answer without it. Stop cancels browser requests and prevents the model request, but a server-side search already started may finish in the background. Search provider availability, accuracy and rate limits are outside OpenChat's control; it is not a page-reading or model-tool loop. Fallback providers get the same snippets, and may each receive conversation and memory context. Automatic reminders do not initiate web searches.
 
 ## History durability
 
