@@ -90,6 +90,14 @@ The size estimate is not a model-specific tokenizer, and no speed/quality guaran
 claimed. The selected model/provider is displayed while connecting. A subsequent fallback
 may use a different provider. Optional title/task calls use the same direct transport.
 
+## Shared conversation and memory across providers
+
+The browser owns the current chat history and builds a complete message snapshot for each turn. Switching models or using Auto does not create a new conversation: later requests include prior user/assistant turns and available extracted attachment text. A failed request can be retried with the same snapshot by a compatible fallback provider. Gemini may combine consecutive roles to match its API without discarding their content. A model receives context only through the request; providers do not share a remote account memory or persistent state with each other.
+
+Enabled saved memories are local and provider-independent. Up to eight selected entries are included in the system context when global and per-chat memory use are enabled. Turning memory off stops including those entries but does not remove the current chat history. Separate chats do not automatically receive each other's transcripts. When regenerating an earlier answer, memory selection uses the history through that turn, not later messages. Switching providers discloses the included conversation, attachments and selected memories to each provider used, subject to its retention and pricing policies. Memory entries and non-incognito chat state survive reload in the same browser profile/origin, subject to storage failure or eviction; they are not synced across devices.
+
+Provider context windows and attachment extraction limits still apply; no model can be guaranteed to retain an unlimited conversation. No hidden summarization or automatic continuation is performed. Fallback does not continue a partially streamed response: retry after an interrupted stream.
+
 ## History durability
 
 `openchat-rag` IndexedDB is now schema version 2, with a `state` object store alongside

@@ -31,6 +31,13 @@ This is an inventory of features present in code/docs, not a claim that every pr
 - **Static/service assets:** PWA manifest/icon, vendored parser/runtime distributions, template sets and license notices. `sw.js` is legacy cleanup logic; it is not active offline support.
 - **Tests and developer tooling:** pipeline, extraction, template, static-route, project, prompt-contract, provider/runtime and attachment tests; template generation/verification scripts.
 
+## 2026-12-02 — Shared conversation across providers
+
+- Retained the existing provider-independent local chat and memory stores. The model picker now explains that chat history and selected saved memories go to each provider used. Manual selection, Auto and compatible fallback carry the current conversation and extracted attachment text without creating another chat; normal memory switches and chat isolation remain in force.
+- Fixed regeneration of older turns to select saved memory using the history through that turn, not later messages. Captured model-selection settings before asynchronous catalog loading so a later picker change does not reroute an in-flight request.
+- Verification: `node --test test/client-runtime.test.mjs` passed (33 tests), including manual OpenRouter → Groq → Gemini switching, Auto, fallback, reload, attachment context, separate-chat isolation, global/per-chat memory-off controls, earlier-turn regeneration and in-flight selection with mocked APIs/fake IndexedDB. `npm run test:all` passed (including 39 client/attachment/fallback tests). `git diff --check` passed.
+- Limits: selected saved memories are capped at eight, are not automatically learned, and are not synced across devices. Full context is subject to provider context windows and extraction limits; no hidden summarization or mid-stream failover is introduced. Provider requests share included conversation and memory with those external services. Tests do not establish live provider/CORS behavior.
+
 ## 2026-12-02 — Simplify file chat and remove retrieval engines
 
 - Removed the browser file-agent, RAG, BM25, embedding and map/reduce modules and vendored Transformers binaries. Kept the shared `openchat-rag` database and old records intact; legacy staged text has read-only compatibility where complete and available.

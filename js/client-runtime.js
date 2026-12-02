@@ -13,7 +13,7 @@
   function isFreeModel(model) {
     return model.provider === 'openrouter' ? String(model.remoteId || '').endsWith(':free') : Boolean(PROVIDERS[model.provider]);
   }
-  const eligibleModels = () => configured().freeModelsOnly === false ? models : models.filter(isFreeModel);
+  const eligibleModels = (settings = configured()) => settings.freeModelsOnly === false ? models : models.filter(isFreeModel);
   const nativeFetch = window.fetch.bind(window);
   const CACHE_KEY = 'openchat.modelCatalog.v1';
   let refreshing = null, refreshed = false;
@@ -142,8 +142,8 @@
     if (failures.length) emit('Could not load models from ' + failures.join(', ') + '. Check keys, network and browser CORS support.');
     return models;
   }
-  function choose(query = '', size = 0) {
-    const candidates = eligibleModels();
+  function choose(query = '', size = 0, settings = configured()) {
+    const candidates = eligibleModels(settings);
     if (!candidates.length) return null;
     if (size > 50000) {
       const gemini = candidates.find(m => m.provider === 'gemini' && m.remoteId === 'gemini-2.5-flash' && m.ctx >= size);
@@ -166,8 +166,10 @@
     // Freeze the full caller-built turn (system prompt, evidence and history)
     // before any await. Every provider receives an identical message snapshot.
     const sharedMessages = JSON.stringify(payload.messages || []);
+    // Capture selection along with the turn: changing the picker while the
+    // catalog loads must affect the next request, not reroute this one.
+    const settings = { ...configured() };
     await catalog();
-    const settings = configured();
     const savedId = settings.modelId ?? settings.model;
     const isAuto = settings.autoModel ?? settings.isAuto ?? !savedId;
     const requested = !isAuto && savedId ? savedId : payload.models?.[0] || payload.model;
@@ -179,14 +181,14 @@
       primary = { id, provider: parts.length > 1 ? parts[0] : 'openrouter', remoteId: parts.length > 1 ? parts.slice(1).join('::') : id, ctx: 8192 };
     }
     if (primary && settings.freeModelsOnly !== false && !isFreeModel(primary)) return Response.json({ message: 'Selected model is not in the free-tier list. Choose a free model or turn off Show Free Models Only.' }, { status: 400 });
-    if (!primary) primary = choose(JSON.stringify(payload.messages), Math.ceil(JSON.stringify(payload.messages).length / 3));
+    if (!primary) primary = choose(JSON.stringify(payload.messages), Math.ceil(JSON.stringify(payload.messages).length / 3), settings);
     if (!primary || !PROVIDERS[primary.provider]) return Response.json({ message: 'No usable models. Update your keys and reload the model list.' }, { status: 503 });
     const needed = new TextEncoder().encode(JSON.stringify(payload.messages)).length + Math.min(payload.max_tokens || 2048, 2048);
     const hasImages = payload.messages.some(m => Array.isArray(m.content) && m.content.some(p => p.type === 'image_url'));
     const chain = [primary];
     for (const provider of ['openrouter', 'groq', 'gemini']) {
       if (provider === primary.provider) continue;
-      const compatible = eligibleModels().filter(m => m.provider === provider && m.ctx >= needed && (!hasImages || m.vision));
+      const compatible = eligibleModels(settings).filter(m => m.provider === provider && m.ctx >= needed && (!hasImages || m.vision));
       const preferred = provider === 'groq' ? 'llama-3.1-8b-instant' : provider === 'gemini' ? 'gemini-2.5-flash' : '';
       const candidate = compatible.find(m => m.remoteId === preferred) || compatible[0];
       if (candidate) chain.push(candidate);
