@@ -17,6 +17,12 @@
 | `NoteTaker`, `QuizEngine`, `AIChatInterface`, `BYOKManager` | These modules do not exist in the current tracked source. |
 | Automated checks | Scripts exist for syntax/regressions and Node tests; they do not prove real-provider, real-device, or deployment behavior. |
 
+## Done / bugs / next task
+
+- **Done:** Returned the application, tests and feature documentation to the PR #143 state. The later opt-in web-search and static-host fallback implementations were removed; provider selection, chat/memory continuity, direct file extraction and existing browser data stores remain. `npm run test:all` passed after the rollback (39 client/attachment/fallback tests plus root suites); `git diff --check` passed.
+- **Bugs and limitations:** Browser web search is currently disabled; GitHub Pages cannot run the retained Node search API. A reliable static-host search remains unresolved. Live provider requests and browser CORS were not verified by the mocked tests. `npm ci` reported two dependency vulnerabilities (one moderate, one high); no unrelated dependency upgrades were made. Existing extractor and context-size limits can reject some files.
+- **Next task:** Revisit web search in a future task when requested. Define an appropriate search source and its coverage, CORS, privacy, pricing and failure behavior before re-enabling it. Preserve explicit consent, provider continuity and existing data; do not restore agentic loops by default.
+
 ## Implemented feature inventory (source-level audit)
 
 This is an inventory of features present in code/docs, not a claim that every production scenario has been validated.
@@ -31,17 +37,11 @@ This is an inventory of features present in code/docs, not a claim that every pr
 - **Static/service assets:** PWA manifest/icon, vendored parser/runtime distributions, template sets and license notices. `sw.js` is legacy cleanup logic; it is not active offline support.
 - **Tests and developer tooling:** pipeline, extraction, template, static-route, project, prompt-contract, provider/runtime and attachment tests; template generation/verification scripts.
 
-## 2026-12-02 — Static-host search fallback
+## 2026-12-02 — Return to PR #143 state
 
-- Added browser-direct search for static hosts such as GitHub Pages. It queries English Wikipedia and Wikinews, not the general web, and requests a separate confirmation explaining the destinations and 500-character query limit. Search is switched off when the destination changes between the local server and Wikimedia. The same-origin Node search remains the preferred path when available.
-- Snippets remain untrusted, source links are displayed, and unavailable or empty searches block the model request. A partial source failure is disclosed. Browser requests omit credentials and referrers, and Stop aborts both searches and prevents the model call; Wikimedia and model providers may retain requests. Static searches are not added to the local-service search counter/cache.
-- Verification: after restoring the changes on the new branch, `npm run test:all` passed (51 client/attachment/fallback/search tests plus root suites), including mocked static and server paths, consent and destination migration, source links, failures, timeouts, attachments and cancellation. `git diff --check` passed. Wikimedia API responses for example queries were retrieved via the page-fetch tool in the earlier workspace, but live browser CORS and provider requests were not tested. Wikipedia and Wikinews coverage, freshness, accuracy, rate limits and availability are outside OpenChat's control.
-
-## 2026-12-02 — Restore opt-in web search
-
-- Restored the composer globe and Settings switch. Search requires explicit opt-in (old disabled-feature settings migrate to off); each text message sends its first 500 characters to the same-origin service, which requests keyless search-provider snippets without opening result pages. Returned snippets are treated as untrusted and passed to the model; source links appear under the answer and survive reload. This is one search plus one answer, not a model-directed tool loop.
-- Search failures stop the answer rather than silently claiming a search; users can retry or switch search off. Stop prevents the model request, although an already-started server-side search may finish in the background. At that time static hosting without the Node API reported the feature unavailable; this was superseded by the static-host fallback above. API keys and attached file contents are not sent in the search query. Search services and the AI provider receive their respective data and may retain it.
-- Verification: `npm run test:all` passed again after restoring the changes on the current branch (44 client, attachment, fallback and search-route tests plus the root suites); `git diff --check` passed. `npm ci` reported 2 dependency vulnerabilities (1 moderate, 1 high). Earlier, in the original workspace, `node --test test/client-runtime.test.mjs test/websearch-route.test.mjs` passed; `OPENCHAT_LAYOUT_URL=http://127.0.0.1:5178/ OPENCHAT_CHROMIUM_PATH=/tmp/chromium LD_LIBRARY_PATH=/tmp/browserlibs/lib node --test test/websearch.browser.test.mjs test/layout.browser.test.mjs test/simple-upload.browser.test.mjs` passed there, including search UI at 320px and 1024px and real PDF extraction. Search/providers were mocked. Live external search and real provider/CORS behavior could not be verified in this restricted network environment. External results can be inaccurate or adversarial, and citation quality depends on the model.
+- Restored the code, tests, and feature documentation to the state of merge commit `9e23c159eaeda3b13380c9ae8028029e0a56674c` (PR #143), reversing the subsequent opt-in and static-host web-search changes from PRs #144 and #145. Browser web search remains paused until a future fix; the existing legacy server routes remain as they were in PR #143.
+- Preserved provider selection, shared chat/memory context, attachment handling, existing browser data stores, and other earlier behavior. This change does not delete stored conversations or data already sent to external providers.
+- Verification: `npm run test:all` and `git diff --check` passed. The restored tracked files match PR #143 except for the updated progress and architecture notes. Automated tests use mocks and do not prove live provider behavior.
 
 ## 2026-12-02 — Shared conversation across providers
 
@@ -120,7 +120,7 @@ Do not start any of these merely because they appear in a plan; wait for explici
 - Keys in localStorage are not encrypted. Browser-local data is origin/profile-specific and may be evicted. External providers control their own quotas, retention, availability, CORS and potential billing.
 - Current IndexedDB stores are compatibility-sensitive. A database/store rename or schema reset can orphan existing user data; migrations need explicit review and tests.
 - Extractors can reject files at their format/size/page/character limits; OCR may require an optional download. See `docs/FILE-EXTRACTION.md`.
-- Static hosting without the Node server cannot provide its same-origin web-search or legacy routes (the browser now provides the limited Wikimedia fallback described above). Real browser CORS/provider testing is not established by mocks.
+- Static hosting without the Node server cannot provide its same-origin web-search or legacy routes. Real browser CORS/provider testing is not established by mocks.
 - Legacy source such as `app.js` is very large; keep future changes narrow and modular, with no broad refactor bundled into a feature.
 - The prompt's reported low-resolution CSS layout shift and key-validation UX issue were not reproduced during this source audit. They remain unverified reports, not confirmed defects.
 - Optional OCR/network features can require first-use downloads and hardware capabilities; low-end-device performance needs real-device measurement.
@@ -145,7 +145,7 @@ There is no general build, lint, TypeScript, or frontend bundler command. **Thes
 
 ## Next action
 
-Await the user's instruction selecting whether to (a) continue documenting, (b) plan the educational product architecture, or (c) begin one specific approved feature. Do not silently turn the current OpenChat application into a different product.
+Await the user’s instruction before revisiting web search or beginning another feature. The educational-platform proposals above remain unapproved; do not silently turn the current OpenChat application into a different product.
 
 ## Future task log template
 
