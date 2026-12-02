@@ -98,6 +98,12 @@ Enabled saved memories are local and provider-independent. Up to eight selected 
 
 Provider context windows and attachment extraction limits still apply; no model can be guaranteed to retain an unlimited conversation. No hidden summarization or automatic continuation is performed. Fallback does not continue a partially streamed response: retry after an interrupted stream.
 
+## Web search
+
+Web search is off until explicitly enabled with the composer globe or Settings → AI & tools. Existing old settings are reset to off on this upgrade because the previous version exposed no working search control. When on, each user message with text sends its first 500 characters to the same-origin `/api/websearch/context` service and on to the configured keyless search provider. Attachment contents, prior chat and model API keys are not included in the search query. Search snippets and source URLs are added as untrusted data to the AI request and the available links appear beneath the answer; the provider may still misinterpret snippets or omit/misstate citations. Disable search before sending anything you do not want shared. Search history/cache/counters may be retained by the local service; Settings → Data can clear them.
+
+This requires the Node OpenChat server on the same origin. A static-only host shows the service as unavailable; enabling the control retries the service. If search fails, no model answer is requested and an actionable error is shown; turn search off to answer without it. Stop cancels the browser request and prevents the model request, but a server-side search already started may finish in the background. Search provider availability, accuracy and rate limits are outside OpenChat's control; it is not a page-reading or model-tool loop. Fallback providers get the same snippets, and may each receive conversation and memory context. Automatic reminders do not initiate web searches.
+
 ## History durability
 
 `openchat-rag` IndexedDB is now schema version 2, with a `state` object store alongside
@@ -123,7 +129,7 @@ immediate browser/process crash.
 
 ## Scope / limitations
 
-Chat sends extracted attachment text directly in the user message. There is no file-agent or RAG pipeline. The browser transport no longer issues web tool calls; web search is temporarily unavailable. Automatic AI title and memory reflection calls are paused. The simple prompt does not advertise document or task tool contracts. Existing local project and memory data remains; selected project context and memory may be sent with requests. Provider accounts control cost, retention and CORS. Provider fallback is still limited to compatible models and does not retry after partial streamed output.
+Chat sends extracted attachment text directly in the user message. There is no file-agent or RAG pipeline. The browser transport does not issue model-directed web tool calls. Explicitly enabled web search performs one search before an answer as described below. Automatic AI title and memory reflection calls are paused. The simple prompt does not advertise document or task tool contracts. Existing local project and memory data remains; selected project context and memory may be sent with requests. Provider accounts control cost, retention and CORS. Provider fallback is still limited to compatible models and does not retry after partial streamed output.
 
 Extraction has format and device limits. If it reports truncation or no usable text, sending is blocked. A conservative byte-based context estimate reserves output space; it is not an exact tokenizer and can reject inputs that might fit. See `docs/FILE-EXTRACTION.md`. Old stored chat snapshots and retrieval data are not deleted automatically. File and chat cleanup still clears old index stores when explicitly requested.
 

@@ -318,7 +318,8 @@ const server = http.createServer(async (req, res) => {
     try {
       // Browser-direct provider calls use the keyless local search service for
       // snippets only. Deep page reads remain behind the legacy approval gate.
-      const result = await webSearch.contextFor(query, { count: 6, waitMs: 15000, scope: chatId });
+      const result = await webSearch.contextFor(query, { count: 6, waitMs: 30000, scope: chatId, snippetsOnly: true });
+      if (!result || !result.results || !result.text) return json(res, 502, { error: "web_search_failed", message: "Search did not return usable results. Please try again." });
       const searches = webstate.addSearch();
       const toolId = "browser_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 8);
       webstate.setToolState(toolId, "web_search", query, "searched");
@@ -327,6 +328,7 @@ const server = http.createServer(async (req, res) => {
         text: String((result && result.text) || "No results found."),
         provider: String((result && result.provider) || ""),
         results: Number((result && result.results) || 0),
+        sources: result.sources || [],
         searches,
       });
     } catch (e) {

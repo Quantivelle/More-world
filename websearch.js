@@ -1122,7 +1122,7 @@ function startSearch(query, count, canRead, scope) {
    one and wait for the search part to finish. The scope is the chat id,
    so page text fetched under one chat's permissions is never reused in
    another chat. */
-async function contextFor(query, { count, waitMs = 15000, pageWaitMs = 90000, canRead, scope } = {}) {
+async function contextFor(query, { count, waitMs = 15000, pageWaitMs = 90000, canRead, scope, snippetsOnly = false } = {}) {
   if (!config.enabled) return null;
   const q = String(query || "").trim();
   if (!q) return null;
@@ -1142,17 +1142,18 @@ async function contextFor(query, { count, waitMs = 15000, pageWaitMs = 90000, ca
     if (nowMs() > deadline) break;
     await sleep(120);
   }
-  if (job.state === "error" && !job.text) return null;
+  if (job.state !== "done" && job.state !== "reading") return null;
   /* the snippets alone are thin - wait for the page reads, which include
      the user's permission answers, so the model gets the real text and no
      permission sheet opens after the answer has moved on */
   const pageDeadline = nowMs() + pageWaitMs;
-  while (job.state === "reading") {
+  while (!snippetsOnly && job.state === "reading") {
     if (nowMs() > pageDeadline) break;
     await sleep(150);
   }
-  const text = buildContext(job);
-  return { text, jobId: job.id, provider: job.provider, results: job.results.length };
+  const text = snippetsOnly ? String(job.text || "").slice(0, config.maxContextChars) : buildContext(job);
+  return { text, jobId: job.id, provider: job.provider, results: job.results.length,
+    sources: job.results.slice(0, 6).map(({ title, url }) => ({ title: String(title || "").slice(0, 200), url: String(url || "").slice(0, 2048) })) };
 }
 
 /* the block that is handed to the model - the same shape the Go agent

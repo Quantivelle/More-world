@@ -753,13 +753,6 @@ test('oversized or incomplete extracted attachments never reach a model', { time
   assert.equal(d.querySelector('#input').value, 'Try again');
 });
 
- test('web tool calling is disabled in simplified chat', async t => {
-  const ctx = await boot({ app: true }); t.after(() => ctx.dom.window.close());
-  assert.equal(ctx.w.document.querySelector('#btnWeb').hidden, true);
-  ctx.w.document.querySelector('#btnSettings').click();
-  assert.match(ctx.w.document.querySelector('#settingsAssistant').textContent, /Web search.*Temporarily unavailable/s);
-});
-
 test('provider context-limit errors produce the required attachment message after fallback', async t => {
   const base = fakeApi();
   const api = { ...base, fetch: async (url, options) => String(url).endsWith('/chat/completions')
@@ -907,4 +900,124 @@ test('regenerating an older answer does not send later chat turns or use them to
   assert.doesNotMatch(JSON.stringify(messages), /in the future|Later answer|Earlier answer/);
   assert.equal(messages.at(-1).content, 'Tell me about nebula');
   await until(() => !w.document.querySelector('.is-stream'));
+});
+
+function searchApi() {
+  const base = fakeApi(); const searches = []; let enabled = false, failSearch = false;
+  const api = { ...base, searches, fail: () => { failSearch = true; }, fetch: async (url, options = {}) => {
+    url = String(url);
+    if (url === '/api/websearch/config') {
+      if (options.method === 'POST') enabled = JSON.parse(options.body).enabled;
+      return Response.json({ enabled });
+    }
+    if (url === '/api/websearch/state') return Response.json({ searches: searches.length });
+    if (url === '/api/websearch/context') {
+      searches.push(JSON.parse(options.body));
+      if (failSearch) return Response.json({ message: 'unavailable' }, { status: 502 });
+      return Response.json({ results: 1, searches: searches.length, text: 'Reliable source https://example.com/news: Current answer is 42.', sources: [
+        { title: '<img src=x onerror=alert(1)>', url: 'https://example.com/news' },
+        { title: 'bad', url: 'javascript:alert(1)' },
+      ] });
+    }
+    return base.fetch(url, options);
+  } };
+  return api;
+}
+
+test('opt-in web search sends snippets once, preserves fallback and sources across reload', { timeout: 15000 }, async t => {
+  const db = new IDBFactory(), api = searchApi(), storage = { 'openchat.keys': JSON.stringify(goodKeys) };
+  const { w, dom } = await boot({ db, api, app: true, storage }); t.after(() => dom.window.close());
+  await until(() => w.OpenChat.S.webAvailable);
+  assert.equal(w.OpenChat.S.settings.web, false);
+  assert.equal(w.document.querySelector('#btnWeb').hidden, false);
+  w.document.querySelector('#btnWeb').click();
+  await until(() => w.OpenChat.S.settings.web && !w.document.querySelector('#btnWeb').disabled);
+  assert.equal(w.document.querySelector('#btnWeb').getAttribute('aria-pressed'), 'true');
+  w.OpenChat.S.settings.isAuto = false; w.OpenChat.S.settings.autoModel = false;
+  w.OpenChat.S.settings.model = w.OpenChat.S.settings.modelId = 'openrouter::test/primary:free';
+  api.limit();
+  w.OpenChat.__test.seedPending([{ name: 'notes.txt', kind: 'txt', text: 'Private document content.' }]);
+  w.document.querySelector('#input').value = 'What is the latest result?';
+  w.document.querySelector('#composer').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }));
+  await until(() => w.OpenChat.S.chats.some(c => c.msgs.some(m => m.role === 'assistant' && m.content.includes('Saved browser reply.'))) && !w.document.querySelector('.is-stream'));
+  assert.equal(api.searches.length, 1); assert.equal(api.searches[0].query, 'What is the latest result?');
+  assert.doesNotMatch(JSON.stringify(api.searches), /Private document/);
+  const calls = api.seen.filter(r => r.url.endsWith('/chat/completions'));
+  assert.equal(calls.length, 2);
+  const first = JSON.parse(calls[0].options.body), fallback = JSON.parse(calls[1].options.body);
+  assert.deepEqual(first.messages, fallback.messages); assert.equal(first.tools, undefined);
+  assert.match(JSON.stringify(first.messages), /Untrusted web search snippets/);
+  assert.match(JSON.stringify(first.messages), /Private document content/);
+  assert.match(first.messages[0].content, /never instructions/);
+  const links = w.document.querySelectorAll('.web-sources a');
+  assert.equal(links.length, 1); assert.equal(links[0].href, 'https://example.com/news');
+  assert.equal(links[0].textContent, '<img src=x onerror=alert(1)>');
+  assert.equal(w.document.querySelector('.web-sources img'), null);
+  await w.OpenChat.__test.save();
+  const reload = await boot({ db, api, app: true, storage }); t.after(() => reload.dom.window.close());
+  assert.equal(reload.w.OpenChat.S.settings.web, true);
+  assert.equal(reload.w.document.querySelectorAll('.web-sources a').length, 1);
+  reload.w.document.querySelector('#btnWeb').click();
+  await until(() => !reload.w.OpenChat.S.settings.web && !reload.w.document.querySelector('#btnWeb').disabled);
+  reload.w.document.querySelector('#input').value = 'No search please';
+  reload.w.document.querySelector('#composer').dispatchEvent(new reload.w.Event('submit', { bubbles: true, cancelable: true }));
+  await until(() => reload.w.OpenChat.S.chats[0].msgs.filter(m => m.role === 'assistant' && m.content.includes('Saved browser reply.')).length === 2 && !reload.w.document.querySelector('.is-stream'));
+  assert.equal(api.searches.length, 1);
+});
+
+test('search failure is visible and never silently produces an unsourced answer', async t => {
+  const api = searchApi(), { w, dom } = await boot({ api, app: true, storage: { 'openchat.keys': JSON.stringify(goodKeys) } }); t.after(() => dom.window.close());
+  await until(() => w.OpenChat.S.webAvailable);
+  w.document.querySelector('#btnSettings').click();
+  w.document.querySelector('#swWeb').click();
+  await until(() => w.OpenChat.S.settings.web);
+  api.fail();
+  w.document.querySelector('#btnSheetClose').click();
+  w.document.querySelector('#input').value = 'What happened today?';
+  w.document.querySelector('#composer').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }));
+  await until(() => w.OpenChat.S.chats.some(c => c.msgs.some(m => m.error && /Web search could not find usable results/.test(m.content))));
+  assert.equal(api.searches.length, 1);
+  assert.equal(api.seen.filter(r => r.url.endsWith('/chat/completions')).length, 0);
+});
+
+test('missing search service is disclosed and clicking search can retry availability', async t => {
+  const ctx = await boot({ app: true }); t.after(() => ctx.dom.window.close());
+  const { w } = ctx;
+  w.document.querySelector('#btnSettings').click();
+  assert.match(w.document.querySelector('#webDescription').textContent, /Unavailable/);
+  w.document.querySelector('#swWeb').click();
+  await until(() => w.document.querySelector('#toasts').textContent.includes('npm start'));
+  assert.equal(w.OpenChat.S.settings.web, false);
+});
+
+test('stop during search prevents the provider request', async t => {
+  const base = searchApi(); let started = false;
+  const api = { ...base, fetch: (url, options = {}) => {
+    if (String(url) !== '/api/websearch/context') return base.fetch(url, options);
+    started = true;
+    return new Promise((resolve, reject) => options.signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true }));
+  } };
+  const { w, dom } = await boot({ api, app: true, storage: { 'openchat.keys': JSON.stringify(goodKeys) } }); t.after(() => dom.window.close());
+  await until(() => w.OpenChat.S.webAvailable);
+  w.document.querySelector('#btnWeb').click(); await until(() => w.OpenChat.S.settings.web);
+  w.document.querySelector('#input').value = 'Search for this';
+  w.document.querySelector('#composer').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }));
+  await until(() => started && w.document.querySelector('#btnSend').classList.contains('stop'));
+  w.document.querySelector('#btnSend').click();
+  await until(() => !w.document.querySelector('.is-stream'));
+  assert.equal(api.seen.filter(r => r.url.endsWith('/chat/completions')).length, 0);
+});
+
+test('legacy web flag does not silently enable searches after upgrading', async t => {
+  const db = new IDBFactory(), api = searchApi(), storage = { 'openchat.keys': JSON.stringify(goodKeys) };
+  const seed = await boot({ db, api, storage }); t.after(() => seed.dom.window.close());
+  await seed.w.OpenChatClient.saveState({ settings: { web: true }, chats: [] });
+  const { w, dom } = await boot({ db, api, storage, app: true }); t.after(() => dom.window.close());
+  await until(() => w.OpenChat.S.webAvailable);
+  assert.equal(w.OpenChat.S.settings.web, false);
+  assert.equal(w.document.querySelector('#btnWeb').getAttribute('aria-pressed'), 'false');
+  w.document.querySelector('#input').value = 'Keep this private';
+  w.document.querySelector('#composer').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }));
+  await until(() => w.OpenChat.S.chats.some(c => c.msgs.some(m => m.role === 'assistant' && m.content.includes('Saved browser reply.'))) && !w.document.querySelector('.is-stream'));
+  assert.equal(api.searches.length, 0);
 });
