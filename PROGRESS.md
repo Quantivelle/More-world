@@ -2,7 +2,7 @@
 
 **Updated:** 2026-12-02
 
-**Current product in this repository:** browser-first OpenChat for multi-provider chat, file workflows, local retrieval, and document output. The proposed Class 9 online-class platform is a future direction, not the current product.
+**Current product in this repository:** browser-first OpenChat for multi-provider chat and local file extraction. The proposed Class 9 online-class platform is a future direction, not the current product.
 
 ## Status at a glance
 
@@ -12,7 +12,7 @@
 | Browser BYOK providers | Implemented through `js/client-runtime.js`; keys use localStorage and are **not encrypted**. |
 | Persistence | Existing IndexedDB/localStorage paths are implemented; no general `StorageManager.js` module exists. |
 | Local server | `server.js` serves static assets and retains local/legacy API routes. The repository is not currently serverless. |
-| Chat, projects, files, retrieval, document workflows | Substantial existing implementation; details and limits below and in the feature docs. |
+| Chat, projects, files | Existing implementation; file-agent and retrieval pipelines removed. |
 | Notes/quiz/Class 9 lesson content | No dedicated implementation found in this checkout. |
 | `NoteTaker`, `QuizEngine`, `AIChatInterface`, `BYOKManager` | These modules do not exist in the current tracked source. |
 | Automated checks | Scripts exist for syntax/regressions and Node tests; they do not prove real-provider, real-device, or deployment behavior. |
@@ -24,12 +24,20 @@ This is an inventory of features present in code/docs, not a claim that every pr
 - **Chat shell and state:** multi-chat UI, conversation history, streaming/stop/edit/regenerate flows, model selection, settings, accessibility/presentation controls, responsive drawer/sheets, command palette, and incognito mode.
 - **Provider runtime:** browser-owned BYOK requests for OpenRouter, Groq, and Gemini, model catalog/cache and provider fallback behavior. The `app.js` server compatibility path remains separate. Browser keys are localStorage values; they are not encrypted.
 - **Projects:** project workspaces with instructions, local reference files and project-specific chats/context. Project context and storage behavior are described in `docs/PROJECTS.md`.
-- **Files:** raw chat attachments with model-directed bounded file tools; separate project-file extraction; text/PDF/Office/image extraction; consent/capability-dependent OCR; Agent Log and partial-result/error reporting.
-- **Retrieval:** older text-only RAG paths, worker-backed BM25 keyword retrieval, optional device-gated semantic embeddings, IndexedDB chunks/vectors, and bounded synthesis/scaling helpers. New raw uploads follow a different agent-mediated path; do not describe all uploads as automatically indexed.
+- **Files:** locally extracted text/PDF/Office chat attachments are sent directly in context; project-file extraction and consent/capability-dependent OCR remain.
+- **Retrieval:** browser file-agent, RAG, embeddings and map/reduce code removed. Old index records remain until explicit cleanup to preserve compatibility with the shared chat-state database.
 - **Output:** browser-side DOCX/PDF and editable PPTX-related workflows, template catalogs, validation, previews/download cards, and HTML artifact pane paths.
 - **Productivity/tooling:** local memory, task/reminder UI, project tools, voice/microphone integration, server-side optional web-search/tool flows, and local data management controls exist in parts of the app. Verify the exact feature path before claiming behavior or expanding it.
 - **Static/service assets:** PWA manifest/icon, vendored parser/runtime distributions, template sets and license notices. `sw.js` is legacy cleanup logic; it is not active offline support.
-- **Tests and developer tooling:** pipeline, extraction, template, static-route, project, prompt-contract, provider/runtime, and RAG tests; template generation/verification scripts.
+- **Tests and developer tooling:** pipeline, extraction, template, static-route, project, prompt-contract, provider/runtime and attachment tests; template generation/verification scripts.
+
+## 2026-12-02 — Simplify file chat and remove retrieval engines
+
+- Removed the browser file-agent, RAG, BM25, embedding and map/reduce modules and vendored Transformers binaries. Kept the shared `openchat-rag` database and old records intact; legacy staged text has read-only compatibility where complete and available.
+- Chat attachments now use existing local extractors and send labelled full extracted text directly. Context checks use a conservative UTF-8 byte estimate; incomplete and unreadable extraction is blocked. Default extraction caps still apply, including a 120,000-character cap and conservative rejection at the PDF page limit. Image input remains provider-dependent.
+- Simplified the browser prompt and removed automatic continuation requests and browser web tool calling. The separate server compatibility chat was also reduced to one streamed request using native OpenRouter fallback, without skill injection or tool/continuation loops. Automatic AI titles and memory reflection are paused; manual memory generation remains. The simple prompt no longer advertises structured document/task/artifact contracts. Stored chats, project/memory data, key storage, model selection and compatible provider fallback remain.
+- Verification: `npm run test:all` passed; `OPENCHAT_LAYOUT_URL=http://127.0.0.1:5174/ OPENCHAT_CHROMIUM_PATH=/tmp/chromium LD_LIBRARY_PATH=/tmp/browserlibs/lib node --test test/simple-upload.browser.test.mjs test/layout.browser.test.mjs` passed, including real extraction of a generated PDF, mocked provider response, history reload and responsive layout checks. Provider fallback and legacy staged-state checks use mocks/fake IndexedDB. No live provider or cross-browser/device verification was performed.
+- Known limits: token counting is conservative rather than exact; context and parser safety limits can reject a file that might fit. Existing old index records remain until explicit deletion. Legacy Node endpoints are separate from the browser path.
 
 ## 2026-12-02 — Sidebar, Memory and Archive redesign
 
@@ -92,11 +100,11 @@ Do not start any of these merely because they appear in a plan; wait for explici
 - There are no dedicated notes, quiz, lesson, class, `StorageManager`, `BYOKManager`, or `AIChatInterface` modules in the current tree.
 - Keys in localStorage are not encrypted. Browser-local data is origin/profile-specific and may be evicted. External providers control their own quotas, retention, availability, CORS and potential billing.
 - Current IndexedDB stores are compatibility-sensitive. A database/store rename or schema reset can orphan existing user data; migrations need explicit review and tests.
-- New raw file attachments are not synonymous with exhaustive extraction or automatic RAG indexing. Format/size/page/character limits and optional model/OCR downloads apply; see `docs/FILE-EXTRACTION.md` and `docs/browser-rag.md`.
+- Extractors can reject files at their format/size/page/character limits; OCR may require an optional download. See `docs/FILE-EXTRACTION.md`.
 - Static hosting without the Node server cannot provide its same-origin web-search or legacy routes. Real browser CORS/provider testing is not established by mocks.
 - Legacy source such as `app.js` is very large; keep future changes narrow and modular, with no broad refactor bundled into a feature.
 - The prompt's reported low-resolution CSS layout shift and key-validation UX issue were not reproduced during this source audit. They remain unverified reports, not confirmed defects.
-- Optional semantic model/OCR/network features can require first-use downloads and hardware capabilities; low-end-device performance needs real-device measurement.
+- Optional OCR/network features can require first-use downloads and hardware capabilities; low-end-device performance needs real-device measurement.
 
 ## Available verification commands
 
@@ -106,9 +114,8 @@ Defined by `package.json` at audit time:
 npm start                 # run local server
 npm run check             # syntax checks plus document/PPTX/extraction/static-route suites
 npm run test:projects     # project integration checks
-npm run test:prompts      # prompt-contract tests
-npm run test:rag          # file-agent, client, RAG, provider/runtime tests
-npm run test:all          # check + projects + prompts + RAG suite
+npm run test:client       # provider, state and attachment tests
+npm run test:all          # check + projects + client suite
 npm run verify:ppt        # semantic PPTX contract checks
 npm run test:pptx         # PPTX pipeline
 npm run test:extract      # extraction pipeline
