@@ -31,6 +31,13 @@ This is an inventory of features present in code/docs, not a claim that every pr
 - **Static/service assets:** PWA manifest/icon, vendored parser/runtime distributions, template sets and license notices. `sw.js` is legacy cleanup logic; it is not active offline support.
 - **Tests and developer tooling:** pipeline, extraction, template, static-route, project, prompt-contract, provider/runtime, and RAG tests; template generation/verification scripts.
 
+## 2026-12-02 — Provider setup card redesign
+
+- Replaced the basic provider-key dialog with a responsive setup card, provider links, format-only progress, key visibility controls, clearer validation, privacy/cost guidance, and keyboard focus handling.
+- Preserved browser-local unencrypted key storage, provider routing, the requirement for all three keys, and the option to browse without sending. Format status does not verify a credential.
+- Verification: `node --test test/client-runtime.test.mjs` passed (24 tests); `npm run check` passed. `npm ci` installed test dependencies (reported 2 dependency vulnerabilities). The first test attempt failed before installation because `jsdom` was missing.
+- Limits: no live provider credentials, real-browser visual review, or device-width checks were performed.
+
 ## Current task completed: documentation audit and expansion
 
 - Read the existing root guides, repository file inventory, README, `package.json` scripts, HTML script boot order, app/client runtime entry points, server route declarations, selected RAG/extraction module exports, storage references, tests, docs, and ignore rules.

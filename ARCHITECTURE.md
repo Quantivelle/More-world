@@ -84,7 +84,7 @@ There is no current `StorageManager.js`, `BYOKManager.js`, `QuizEngine.js`, `Not
 ### Boot and chat
 
 1. The browser loads the three deferred scripts in the `index.html` order above.
-2. The runtime initializes the provider client; the app IIFE reads existing state, binds UI, draws chat/settings/workspace views, and lazily imports optional extraction modules.
+2. The runtime initializes the provider client; the app IIFE reads existing state, binds UI, draws chat/settings/workspace views, and lazily imports optional extraction modules. Provider setup is rendered by `js/client-runtime.js` and styled in `style.css`; it shows format-only key progress and privacy guidance while retaining the existing three-key requirement.
 3. A user action is assembled into a turn using conversation history, settings, project context, applicable prompt contract, and file evidence/tool protocol where relevant.
 4. Default provider chat requests are made directly from the browser to the selected provider over HTTPS. Keys are retrieved from localStorage and sent to that provider. The user's provider account controls quotas, billing, retention, and CORS availability.
 5. A distinct legacy/server path remains in `server.js`; its presence must not be conflated with browser-direct BYOK. See `docs/client-providers.md`, `docs/PROJECT-CONTEXT.md`, and `docs/TOOL-INSTRUCTIONS.md`.

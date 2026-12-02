@@ -96,6 +96,45 @@ test('onboarding gates sending; keys, manual model, and chat survive reload in I
   assert.equal(api.seen.some(r => r.url === '/api/chat'), false); // browser chat bypasses the local model proxy
   assert.ok(api.seen.some(r => r.url.startsWith('/api/websearch/'))); // local search-service capability probe
 });
+test('provider setup explains format, validates keys and keeps drafts masked when reopened', async t => {
+  const ctx = await boot(); t.after(() => ctx.dom.window.close());
+  const { w } = ctx;
+  const opener = w.document.createElement('button'); w.document.body.appendChild(opener); opener.focus();
+  w.OpenChatClient.showKeys();
+  const panel = w.document.querySelector('#providerKeys');
+  const input = panel.querySelector('[data-provider="openrouter"]');
+  assert.equal(panel.getAttribute('aria-modal'), 'true');
+  assert.equal(w.document.activeElement, input);
+  const firstControl = panel.querySelector('[data-close]');
+  const lastControl = panel.querySelector('.provider-keys__later');
+  firstControl.focus();
+  firstControl.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
+  assert.equal(w.document.activeElement, lastControl);
+  lastControl.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+  assert.equal(w.document.activeElement, firstControl);
+  assert.match(panel.textContent, /All three keys are needed/);
+  assert.match(panel.querySelector('#providerKeysProgress').textContent, /0 of 3/);
+  panel.querySelector('form').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }));
+  assert.match(panel.querySelector('#providerKeysError').textContent, /OpenRouter/);
+  assert.equal(w.localStorage.getItem('openchat.keys'), null);
+  input.value = goodKeys.openrouter; input.dispatchEvent(new w.Event('input', { bubbles: true }));
+  assert.match(panel.querySelector('#providerKeysProgress').textContent, /1 of 3/);
+  assert.match(panel.querySelector('#provider-key-openrouter-status').textContent, /Format looks ready/);
+  const toggle = panel.querySelector('[data-toggle="openrouter"]'); toggle.click();
+  assert.equal(input.type, 'text'); assert.equal(toggle.getAttribute('aria-pressed'), 'true');
+  panel.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  assert.equal(panel.hidden, true); assert.equal(input.type, 'password');
+  assert.equal(w.document.activeElement, opener);
+  w.OpenChatClient.showKeys();
+  assert.equal(panel.hidden, false); assert.equal(input.value, goodKeys.openrouter);
+  assert.equal(toggle.getAttribute('aria-pressed'), 'false');
+  for (const field of panel.querySelectorAll('input')) field.value = goodKeys[field.dataset.provider];
+  panel.querySelector('form').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }));
+  assert.equal(w.document.querySelector('#providerKeys'), null);
+  assert.equal(w.OpenChatClient.ready(), true);
+  assert.equal(w.document.activeElement, opener);
+});
+
 test('OpenRouter 429 switches to Groq; Auto uses fast Groq and high-context Gemini', async t => {
   const api = fakeApi(); const ctx = await boot({ api }); t.after(() => ctx.dom.window.close());
   const client = ctx.w.OpenChatClient;
