@@ -1,139 +1,160 @@
-# OpenChat — current architecture
+# OpenChat — complete repository architecture guide
 
-**Last audited:** 2026-11-27
+**Audited:** 2026-12-02
 
-**Purpose:** source-of-truth map for the current working tree. The repository is a framework-free, browser-first chat application with a small Node.js static/API server and substantial local document/retrieval tooling.
+**Product in this checkout:** browser-first OpenChat, with a Node.js local/static server and retained APIs. The Class 9 learning-platform concept is not implemented here.
 
-## At a glance
+> This is a categorized map of the tracked project, not a line-by-line API reference. For implementation details, follow the linked feature documentation and source. File names and actual code are authoritative.
 
-- **Frontend:** plain HTML, CSS, and browser JavaScript. No React, component framework, bundler, or compile-time build step.
-- **Server:** Node.js 18+ built-in HTTP/filesystem APIs. The server serves a strict static-file allowlist and retains legacy API routes; it has no required runtime npm dependency. Optional Respan tracing initializes only when configured and the SDK is available.
-- **Current chat transport:** `js/client-runtime.js` owns browser-side provider keys and sends requests directly to OpenRouter, Groq, or Google Gemini. The keys are in browser `localStorage` (not encrypted). The Node `/api/chat` proxy remains for the legacy/server path and tests; it is not the default browser transport.
-- **Persistence:** browser IndexedDB for the main app snapshot and retrieval data, plus separate IndexedDB databases for raw chat attachments and project file bytes. Legacy state, the model-catalog cache, separate memory data, and provider keys use `localStorage`.
-- **Generated output:** DOCX, PDF, and PPTX files are built in the browser. Template/source assets and a few vendored parsers are served locally; selected libraries/model weights load from pinned CDNs or Hugging Face on demand.
-- **Current size debt:** `app.js` is an approximately 11k-line IIFE, and several other legacy logic files exceed the new 200-line rule. See `AGENTS.md` and `PROGRESS.md`; avoid expanding the monolith and split new responsibilities.
+## 1. Runtime overview
 
-## Run and verify
+| Layer | Current implementation | Important boundary |
+|---|---|---|
+| App shell | `index.html`, `style.css`, `app.js` | Plain HTML/CSS/JS. Three deferred classic scripts load in order: `js/client-runtime.js`, `js/system-prompt-contracts.js`, then `app.js`. |
+| Browser provider runtime | `js/client-runtime.js` | Browser-direct provider calls for OpenRouter, Groq, and Gemini. Keys are in `localStorage` (`openchat.keys`), not encrypted. |
+| Browser app state | `app.js` and its local helpers | Large legacy IIFE owns broad UI, conversation state, settings and feature wiring. Keep changes narrow; new logic should be modular. |
+| Local server | `server.js` (Node.js 18+, built-in HTTP/filesystem APIs) | Serves allowlisted static files and legacy/local endpoints. It is not a database and does not mean provider keys are always server-side. |
+| Retrieval/files | `js/extract-*.js`, `js/rag-*.js`, `js/file-agent.js` | Browser-local extraction, IndexedDB-backed file/retrieval paths, workers, optional semantic model. Limits and consent matter. |
+| Output | `docx.js`, `pdf.js`, `app.js`, `tools/`, `templates/` | DOCX/PDF/PPTX-related generation and browser downloads/previews. |
+| Tests | root `test-*.cjs`, `test/*.mjs` | Node scripts, Node test runner, mocks/JSDOM/fake IndexedDB as applicable. They do not prove real provider behavior or browser rendering. |
+
+### Run locally
 
 ```sh
 npm ci
 npm start
 ```
 
-Open the HTTP URL printed by the server (normally `http://localhost:5173`). `server.js` defaults to `HOST=127.0.0.1` and `PORT=5173`; both can be overridden with environment variables. A trusted static HTTP(S) host can serve the browser app too. `file://` and `about:blank` are not supported for the full module, worker, and storage paths.
+The app expects a valid HTTP(S) origin; `file://` and `about:blank` do not support all module, worker, and storage paths. `server.js` defaults to `HOST=127.0.0.1` and `PORT=5173`; hosting outside this local setup may require environment overrides. Trusted static HTTP(S) hosting works for browser-supported features, but same-origin server endpoints are unavailable there. See `README.md` and `docs/client-providers.md`.
 
-There is no general `build`, `lint`, or TypeScript/type-check command. `npm run check` performs JS syntax and several regression suites. `npm run test:all` runs `check`, project integration/prompt-assembly tests, prompt-contract tests, and the RAG/client tests. Template tooling has separate build/verify commands.
-
-## Runtime and data flow
-
-1. **Boot:** `index.html` loads `js/client-runtime.js`, `js/system-prompt-contracts.js`, then `app.js`. The runtime creates `window.OpenChatClient`; the shared prompt module publishes the provider-independent core/file limits/PPTX contract; `app.js` hydrates state, binds events, paints the interface, and lazily imports optional extraction modules.
-2. **Chat and prompt:** `app.js` builds a request-specific `systemPrompt()` with only the capabilities, output protocols, and context active for that turn. It distinguishes app-parsed fences and local JSON dispatch from provider-native function schemas. In the shipped browser path, `/api/chat` and `/api/models` go through `OpenChatClient`, which makes HTTPS requests directly to configured providers. A native `web_search` schema is added only when Web is enabled, the same-origin search service is available, and the local per-request gate returns `search` or `defer`; the query goes to that service and returned snippets are sent back to the provider. Browser-direct mode has no `web_fetch`. The retained server path may append conditional workspace skills and web functions. Catalogs are fetched from provider APIs and model IDs are namespaced by provider. Compatible fallbacks can handle initial request/HTTP/connection failures; ordinary streams do not fail over after partial output begins. Bounded agent/extraction streams validate before committing and can retry the same request. Provider CORS, quotas, prices, and key validity remain provider/browser concerns.
-3. **State:** the client runtime reads/writes the `openchat-rag` IndexedDB v2 `state` store and serializes writes. Existing `openchat.v1` localStorage state is a migration source. Incognito chats are intentionally not persisted. Provider keys (`openchat.keys`) and the model-catalog cache are separate localStorage entries. Settings → Data Management exposes export and selective cleanup; full local reset removes app state, attachment/project files, RAG chunks/files, local keys/memory/catalog, and reachable same-origin web-search state/cache. Exported files and data already sent to providers are outside local deletion.
-4. **New chat uploads:** ordinary chat attachments are saved as raw Blob/File references in `openchat-attachment-files`; upload does not pre-read, extract, classify, or embed their contents. When attachments are in the active conversation history, the first model request includes metadata and the JSON protocol from `js/file-agent.js`. The model may request bounded `read_file_chunk`, lazy `search_files`, evidence-backed `store_fact`, `generate_report`, or `answer` operations. File-agent turns are bounded and stoppable. Older text-only snapshots retain the legacy RAG flow.
-5. **Local retrieval/extraction:** `js/rag-*` contains chunking, BM25/semantic retrieval, IndexedDB storage, workers, streaming, and bounded synthesis. `js/extract.js` dispatches to PDF, Office, text, or image/OCR adapters. Extraction is lazy and mainly supports project files and older/explicit extraction paths; PDF/Office/image formats cannot be randomly read as compressed byte ranges. Semantic embedding weights are not committed and may need a first-use download.
-6. **Projects:** project files are locally extracted and associated with project instructions. Project chats stay isolated from the main chat list and receive project context in their system prompt. Original project file bytes are stored separately in `openchat-project-files`.
-7. **Generated files/artifacts:** DOCX uses `docx.js` plus the template catalog; PDF generation uses `pdf.js`; PPTX uses app-owned semantic slide validation and `dom-to-pptx` on demand. The app displays previews/cards and creates downloadable files in the browser. HTML/code artifacts are sandboxed for preview in the artifact pane.
-8. **Local web-search service and legacy features:** `server.js`, `websearch.js`, `webdecide.js`, and `webstate.js` provide keyless same-origin search, request decisions, cached search state, and the retained legacy server web functions. Browser-direct mode uses only the search-context endpoint for snippets; full-page reads/approvals remain legacy-server-only. Other unsupported server tools return an explicit error.
-
-## Technology and dependency map
-
-| Area | Implementation |
-| --- | --- |
-| Page shell | `index.html`, inline SVG symbol sprite, `manifest.webmanifest` |
-| Styling | `style.css`, one global stylesheet and CSS custom-property theme system |
-| Main SPA | `app.js`, classic script/IIFE; no framework |
-| Prompt contracts | `js/system-prompt-contracts.js`, classic script; shared system prompt, attachment limits, semantic PPTX contract, and turn-aware capability inventory |
-| Browser provider runtime | `js/client-runtime.js`, classic script; OpenRouter/Groq/Gemini catalogs, keys, streaming, model choice/fallback, state bridge |
-| App server | `server.js`, Node core HTTP; static serving and legacy API routes |
-| Static security | `static-resolve.cjs`, exact path allowlists, traversal/null-byte checks, realpath containment |
-| File-agent protocol | `js/file-agent.js`, JSON action/argument loop with per-job evidence/facts in IndexedDB (`openchat-rag`) |
-| Retrieval | `js/rag-*.js`, browser workers, IndexedDB, BM25, optional MiniLM embeddings via vendored Transformers.js/ONNX runtime |
-| Extraction | `js/extract*.js`; vendored clawpdf/PDFium and officeParser; on-demand LiteRT OCR; bounded text streaming/worker |
-| DOCX/PDF/PPTX | `docx.js`, `pdf.js`, template assets, and `dom-to-pptx` loaded on demand |
-| Test tooling | Node test runner, JSDOM, fake IndexedDB, mock model/server; no test framework required for all root scripts |
-
-`package.json` has development/build-test dependencies (`easy-template-x`, `fake-indexeddb`, `jsdom`, `pdf-lib`, `pdfkit`). Browser libraries are also imported from pinned CDN URLs in the relevant code. `js/package.json` marks `js/*.js` as ES modules.
-
-## Current repository map
+## 2. Repository map
 
 ```text
-.
-├── .github/skills/
-│   ├── document-generation/SKILL.md
-│   ├── pdf-generation/SKILL.md
-│   ├── pptx-generation/SKILL.md
-│   └── web-search/SKILL.md
-├── docs/
-│   ├── DOWNLOAD-CARD-UI.md
-│   ├── FILE-EXTRACTION.md
-│   ├── PROJECT-CONTEXT.md
-│   ├── PROJECTS.md
-│   ├── RESPONSE-PARSER.md
-│   ├── TOOL-INSTRUCTIONS.md
-│   ├── browser-rag.md
-│   └── client-providers.md
-├── js/                         # browser modules + package.json
-│   ├── client-runtime.js
-│   ├── system-prompt-contracts.js
-│   ├── extract.js, extract-image.js, extract-office.js, extract-pdf.js
-│   ├── extract-queue.js, extract-reader.js, extract-sniff.js
-│   ├── extract-text.js, extract-text-worker.js
-│   ├── file-agent.js
-│   └── rag-api.js, rag-bm25.js, rag-client.js, rag-core.js, rag-device.js,
-│       rag-router.js, rag-scaling.js, rag-store.js, rag-stream.js,
-│       rag-synthesis.js, rag-worker.js
-├── templates/                  # 126 files: 58 DOCX, 66 PDF, catalog.json, pdf_catalog.json
-├── test/
-│   ├── client-runtime.test.mjs
-│   ├── file-agent.test.mjs
-│   ├── mock-model.cjs
-│   ├── model-fallback.test.mjs
-│   ├── system-prompt-contracts.test.mjs
-│   ├── rag-client.test.mjs, rag-hybrid.test.mjs, rag-router.test.mjs
-│   ├── rag-scaling.test.mjs, rag-send.test.mjs, rag-sequential.test.mjs
-│   ├── rag-synthesis.test.mjs, rag.test.mjs
-│   └── (13 files total)
-├── tools/
-│   ├── build-templates.js, generate_pdf_templates.js
-│   ├── verify-templates.js, verify-ppt-app.mjs
-│   ├── clawpdf/                 # vendored browser parser + PDFium WASM/licenses
-│   ├── officeParser/            # vendored slim browser Office parser
-│   ├── transformers/            # vendored JS + ONNX Runtime WASM
-│   └── litert-ocr/              # upstream/license/provenance notes; runtime/model not bundled
-├── AGENTS.md
-├── ARCHITECTURE.md
-├── PROGRESS.md
-├── README.md
-├── THIRD-PARTY-NOTICES.md
-├── app.js, server.js, style.css, index.html
-├── docx.js, pdf.js, sw.js, manifest.webmanifest, icon.svg
-├── webdecide.js, websearch.js, webstate.js
-├── model-fallback.cjs, static-resolve.cjs
-├── package.json, package-lock.json, .gitignore
-├── test-doc-pipeline.cjs, test-extract.cjs, test-pptx-pipeline.cjs
-├── test-projects.cjs, test-vendored-routes.cjs
-├── test_pdf.html, sanity_pdf.html, sanity_pptx_export.html
-└── vibe Aider activing.bat  # Windows Aider launcher; reads GEMINI_API_KEY from environment
+/
+├── index.html, style.css, app.js       App shell, global styling, main UI/state IIFE
+├── server.js                           Static allowlist + local/legacy API routes
+├── static-resolve.cjs                  Static path resolution/security helper
+├── websearch.js                        Server-side web-search implementation
+├── webdecide.js                        Server-side search decision logic
+├── webstate.js                         Server-side web-search configuration/state
+├── model-fallback.cjs                  Server/model fallback helper
+├── docx.js, pdf.js                     Document output entry points/helpers
+├── js/                                  Browser modules (see module inventory below)
+├── docs/                                Feature, provider, parser, and workflow guides
+├── test/                                Node test-runner unit/integration tests
+├── test-*.cjs                           Root pipeline/integration/security checks
+├── tools/                               Template tools, verification and vendored libraries
+├── templates/                           DOCX/PDF source templates and JSON catalogs
+├── manifest.webmanifest, icon.svg       PWA metadata and vector app icon
+├── sw.js                                Legacy service-worker cleanup logic; not active offline support
+├── package.json, package-lock.json      Node scripts/dev test dependencies, lockfile
+├── THIRD-PARTY-NOTICES.md               Third-party/license notices
+├── README.md                            Setup and user-facing behavior overview
+└── AGENTS.md, ARCHITECTURE.md, PROGRESS.md  Agent rules, map, and status
 ```
 
-Template filenames are intentionally summarized by inventory rather than repeated here; the exact current set is in `templates/`. `tools/clawpdf/dist`, `tools/officeParser/dist`, and `tools/transformers/dist` contain the vendored distribution files. The optional `models/` directory is ignored by Git and is not present in this checkout.
+Additional tracked root files include `test_pdf.html`, `sanity_pdf.html`, `sanity_pptx_export.html` (manual/sanity pages), `vibe Aider activing.bat` (Windows helper), and test mocks. `.gitignore` excludes secrets/local state, dependencies, logs, workspace directories, and separately provisioned embedding model files. `node_modules/` is installed locally and is not project source.
 
-## Feature inventory
+## 3. Browser module inventory
 
-Implemented in the current code (limitations are tracked in `PROGRESS.md`):
+| File/group | Responsibility |
+|---|---|
+| `js/client-runtime.js` | Provider selection/catalog/key handling and browser-owned request path; intentional `window.OpenChatClient` integration. |
+| `js/system-prompt-contracts.js` | Shared prompt/capability contracts consumed by the app. |
+| `js/file-agent.js` | Bounded model-directed tools for attached raw files, reporting and tool activity. |
+| `js/extract.js` | Extraction registry, schemas, routing and shared limits. |
+| `js/extract-sniff.js` | File-type sniffing and extension/tool routing. |
+| `js/extract-reader.js`, `js/extract-queue.js` | Bounded/chunked file reads and serialized extraction work. |
+| `js/extract-text.js`, `js/extract-text-worker.js` | Text extraction, binary detection, worker-backed processing. |
+| `js/extract-pdf.js` | PDF extraction with page/character bounds, using vendored ClawPDF. |
+| `js/extract-office.js` | Office document parsing, using vendored officeParser. |
+| `js/extract-image.js` | Image handling and consent/capability-gated OCR; OCR module is dynamically fetched from a CDN. |
+| `js/rag-client.js`, `js/rag-worker.js` | Worker request lifecycle and retrieval/indexing worker. |
+| `js/rag-store.js` | IndexedDB file/chunk operations in the shared retrieval database. |
+| `js/rag-core.js`, `js/rag-bm25.js`, `js/rag-device.js` | Chunking/scoring/retrieval helpers, BM25, device-dependent mode selection. |
+| `js/rag-router.js`, `js/rag-api.js` | Local intent routing and extraction/evidence request helpers. |
+| `js/rag-scaling.js`, `js/rag-synthesis.js` | Staged/disk-backed bounded synthesis, batching and retries. |
+| `js/rag-stream.js` | Streaming response parsing and provider message adaptation. |
+| `js/package.json` | Defines browser module package boundary (`type: module`). |
 
-- Multi-chat interface with streaming, stop, editing, regeneration, model selection, Auto routing, provider fallback, export, and browser-local history.
-- Settings and accessibility/presentation controls: theme/accent/surface, typography, animation/sound toggles, keyboard shortcuts, command palette, and responsive drawer/sheets.
-- Project workspaces with instructions, local reference files, project-specific chats, and isolation from the main chat list.
-- Raw chat attachments with model-directed file access, bounded byte reads, scoped search, evidence/fact storage, report generation, and an Agent Log; plus the older/local RAG and extraction paths.
-- Device-local memory and task/reminder management; sandboxed HTML artifacts and an artifact side pane.
-- Browser-generated DOCX, PDF, and editable PPTX output with preview/download cards and guarded parsers/validators.
-- Browser-local PDF/Office/text extraction and consent-gated image OCR; optional keyword/semantic retrieval.
+There is no current `StorageManager.js`, `BYOKManager.js`, `QuizEngine.js`, `NoteTaker.js`, or `AIChatInterface.js`. The current storage/provider modules have different names and responsibilities; do not create duplicates without a reviewed design.
 
-The shell uses a shared `#sheetWrap`/`openSheet()` sheet for many settings and workspace panels, plus dynamically created dialogs. There is no standalone user-profile modal/component in the current tree. `manifest.webmanifest` includes a share target, but `app.js` unregisters residual service workers; `sw.js` is legacy and does not provide active offline support.
+## 4. Data, request, and rendering flows
 
-## Documentation precedence and known boundaries
+### Boot and chat
 
-Some older feature notes describe earlier server-proxy or pre-agent upload designs. Use the current implementation and `README.md` for the high-level behavior, `docs/client-providers.md` for provider/state semantics, and the final current raw-upload section in `docs/browser-rag.md` for chat attachments. `docs/PROJECT-CONTEXT.md`, `docs/PROJECTS.md`, and early RAG sections may preserve historical details and should be checked against code before relying on storage or transport descriptions.
+1. The browser loads the three deferred scripts in the `index.html` order above.
+2. The runtime initializes the provider client; the app IIFE reads existing state, binds UI, draws chat/settings/workspace views, and lazily imports optional extraction modules.
+3. A user action is assembled into a turn using conversation history, settings, project context, applicable prompt contract, and file evidence/tool protocol where relevant.
+4. Default provider chat requests are made directly from the browser to the selected provider over HTTPS. Keys are retrieved from localStorage and sent to that provider. The user's provider account controls quotas, billing, retention, and CORS availability.
+5. A distinct legacy/server path remains in `server.js`; its presence must not be conflated with browser-direct BYOK. See `docs/client-providers.md`, `docs/PROJECT-CONTEXT.md`, and `docs/TOOL-INSTRUCTIONS.md`.
+6. The response is streamed/processed and rendered by the UI; generated file outputs are built or prepared client-side where supported.
 
-The Windows helper previously contained a credential-like literal. The working copy now expects `GEMINI_API_KEY` from the environment; the old value may remain in Git history and must be revoked/rotated by the owner. The repo history has not been rewritten.
+### File and retrieval paths
+
+- New chat uploads use a raw-file/agent path: metadata is presented; the model may request bounded local reads/search/evidence/report actions. Do not promise exhaustive extraction or complete reports.
+- Project files and older text-only snapshots use extraction and/or RAG paths distinct from new raw uploads.
+- Text, PDF, Office, and image paths have format-specific size/page/character limits. Image OCR and semantic embeddings may require optional downloads/capabilities. Whole-document formats cannot be treated as arbitrary byte-range-readable.
+- Retrieval uses workers and IndexedDB where available. Cancellation, cleanup, status reporting, bounded loops, and partial-result disclosure are part of the contract.
+
+### Persistence inventory
+
+| Data | Current location/notes |
+|---|---|
+| Main app/chat state | IndexedDB-backed snapshot path with compatibility/legacy localStorage state; details in `docs/PROJECT-CONTEXT.md` and `docs/client-providers.md`. |
+| Provider keys | localStorage key `openchat.keys`; plaintext browser storage, not encrypted. |
+| Model catalog/cache/settings | Browser localStorage and app/runtime-specific storage; inspect callers before altering. |
+| Retrieval files/chunks/vectors | IndexedDB database `openchat-rag`, schema version 2. `js/rag-store.js` creates/uses retrieval stores. Do not rename or reset casually. |
+| Raw chat attachments | Separate IndexedDB database `openchat-attachment-files` (version 1 in the app path). |
+| Project file bytes/extraction state | Separate project database, opened as `PROJECT_DB` from `app.js`; inspect exact schema before migration. |
+| Server web-search config/state | Server-side local configuration/state files, ignored by Git (including `websearch.config.json`, `webstate.json`). Not browser account sync. |
+| Local model weights | Optional ignored `models/` directory; provisioned separately. |
+
+These data stores are origin- and browser-profile-local, subject to browser quotas/eviction. Export important data before destructive migrations. The app has Data Management controls; document and test any changes to deletion/export coverage.
+
+## 5. Server and network endpoints
+
+There are **no remote application API routes hosted by this project**, but the local Node server has routes. The following paths are registered in `server.js` (method restrictions apply; confirm source when changing):
+
+| Route | Purpose |
+|---|---|
+| `GET /api/health`, `GET /healthz` | Health/runtime status. |
+| `GET /api/about` | Build/deploy identity and app metadata. |
+| `GET /api/models` | Legacy/server model listing/fallback information. |
+| `/api/websearch/config` | Search configuration read/write path. |
+| `POST /api/websearch`, `POST /api/websearch/context` | Server-side search/context operations. |
+| `POST /api/websearch/decide` | Server-side search decision endpoint. |
+| `POST /api/tool-approval` | Server-side tool approval workflow. |
+| `GET|DELETE /api/websearch/state`, `GET /api/websearch/status` | Local search state/status/deletion. |
+| `POST /api/chat` | Retained server-backed chat compatibility path. |
+| Static paths | Served only through the allowlisted static resolver; traversal protection is tested. |
+
+Browser-direct provider calls are external HTTPS `fetch` requests, not routes on this server. Optional OCR/CDN and model/weight downloads are also external. Static hosting without this Node service loses its same-origin endpoints. `server.js` may read secrets from environment or ignored local files for server-side legacy paths; never commit them. Keep the static allowlist and vendored-route tests synchronized when adding served assets.
+
+## 6. Other project assets
+
+- **`templates/`**: DOCX/PDF templates and `catalog.json` / `pdf_catalog.json`; catalogs drive template selection. Template names are numerous and intentionally inventoried in the directory rather than reproduced here.
+- **`tools/clawpdf/`**: vendored browser PDF library/distribution, WASM and license notices.
+- **`tools/officeParser/`**: vendored browser Office parser and license/README.
+- **`tools/transformers/`**: vendored Transformers distribution and ONNX runtime WASM/license assets for optional local semantic retrieval.
+- **`tools/litert-ocr/`**: OCR license/notices and documentation; OCR runtime currently loads a pinned CDN module.
+- **Template tools**: `tools/build-templates.js`, `tools/generate_pdf_templates.js`, `tools/verify-templates.js`, `tools/verify-ppt-app.mjs`.
+
+Vendored distributions are third-party code: do not casually edit or regenerate them; honor included licenses and `THIRD-PARTY-NOTICES.md`.
+
+## 7. Documentation and tests index
+
+- `docs/PROJECT-CONTEXT.md`: key files, chat/prompt flow, current/legacy runtime distinction.
+- `docs/client-providers.md`: provider keys, models/fallback, state durability and limitations.
+- `docs/TOOL-INSTRUCTIONS.md`: prompt/tool contracts and file-agent boundaries.
+- `docs/browser-rag.md`: retrieval generations, current raw upload path, scaling, limits and deletion.
+- `docs/FILE-EXTRACTION.md`: extraction registry, limits, OCR and debug surface.
+- `docs/PROJECTS.md`: project workspace state/context/isolation.
+- `docs/RESPONSE-PARSER.md`: fenced output parsing and compatibility.
+- `docs/DOWNLOAD-CARD-UI.md`: generated output card lifecycle and UI wiring.
+
+Root tests: `test-doc-pipeline.cjs`, `test-pptx-pipeline.cjs`, `test-extract.cjs`, `test-vendored-routes.cjs`, `test-projects.cjs`. `test/` contains provider/runtime, file-agent, RAG, prompt-contract, and fallback tests. See `package.json` for commands. There is no `build`, lint, TypeScript, or general bundling script.
+
+## 8. Planned educational expansion — not shipped
+
+If explicitly approved later, add static lesson/curriculum content and local-first learning features in small independent modules. A notes feature, quiz engine, AI tutoring UI, learning progress dashboard, and Class 9 content are not present today. Before coding, define their data schema, accessibility, export/deletion, offline/error behavior, and integration with the existing storage and provider owners. AI provider usage remains optional BYOK and may still cost the user money; “free platform” cannot guarantee free external model inference. Do not add paid databases, duplicate key vaults, or claim that a browser-only local model/provider has no bandwidth or device-cost tradeoffs.

@@ -1,95 +1,55 @@
-# AGENTS.md — working rules for OpenChat
+# AGENTS.md — Engineering rules for OpenChat
 
-## Read first and keep current
+## Read first
+Before any code change, read `AGENTS.md`, `ARCHITECTURE.md`, `PROGRESS.md`, then inspect the source, tests, and relevant feature docs. Source and tests are authoritative when documentation disagrees. In particular, consult `docs/client-providers.md` for current browser-owned provider behavior and the final current raw-upload section in `docs/browser-rag.md` for chat attachment behavior.
 
-Before writing or editing code, read **all three** root project guides:
+After each completed task, update `PROGRESS.md` with changes and exact verification; update `ARCHITECTURE.md` when the stack, file map, data flow, or shipped features change. Keep all three documents accurate—do not preserve requested-but-unverified claims as fact. Documentation-only changes require `git diff --check`; they do not require a code build.
 
-1. `AGENTS.md` — engineering rules and workflow.
-2. `ARCHITECTURE.md` — current stack, file map, and runtime boundaries.
-3. `PROGRESS.md` — completed work, verification, and known gaps.
+## Project identity and scope
+This checkout is **OpenChat**, an existing browser-first chat and document-workflow application. It is not currently a Class 9 course platform and does not contain the proposed `StorageManager.js`, `BYOKManager.js`, `NoteTaker`, `QuizEngine`, or `AIChatInterface` modules. Treat the educational platform as a possible future direction, not as shipped functionality. Do not implement application code unless explicitly requested.
 
-Then inspect the relevant implementation, tests, and feature documentation. Treat the current source as authoritative when older notes disagree. In particular, `docs/client-providers.md` describes the current browser-owned provider path, and the final “Agentic file tools (current raw-upload path)” section of `docs/browser-rag.md` supersedes earlier notes about automatic staging for new chat uploads.
+## Non-negotiable technology boundaries
+- Browser application code: semantic HTML5, CSS3, and ES2015+ vanilla JavaScript. No React, Vue, Angular, Svelte, JSX, or other UI frameworks; no new heavy runtime dependencies, bundlers, transpilers, or build-time framework.
+- The project currently has a Node.js 18+ built-in HTTP server (`server.js`) and legacy server API routes. Do not describe the current repository as serverless or remove/replace server behavior under the guise of this rule. Any future static-only transition requires explicit scope and migration review. Do not add backend languages, databases, or paid services.
+- Prefer browser-native APIs and existing vendored/pinned assets. Network-dependent services must be optional, disclosed, and have graceful failure paths. Keep the core usable without a paid account.
+- User data belongs in browser storage. Do not add a remote persistence dependency. Respect existing IndexedDB schema and migration constraints.
 
-At the end of **every completed task**, update `PROGRESS.md` with the outcome and verification, and review all three guides. Update `ARCHITECTURE.md` when the file map, stack, data flow, or shipped features change; update this file when durable engineering rules change. Never leave known stale information in the guides or make artificial no-op edits.
+## Coding and integration standards
+- Use small, responsibility-focused ES modules for new logic; target at most 200 lines per new module. Keep presentation, business logic, and storage/network concerns separated. Existing legacy files already exceed this limit: avoid growing them and do not undertake broad refactors without approval.
+- Use semantic landmarks and controls (`button`, `label`, `main`, headings); associate labels and inputs, preserve keyboard access, visible focus, and useful accessible names. Avoid clickable non-semantic elements.
+- CSS uses BEM-style component names or clearly scoped utility names. Avoid global selectors that unintentionally restyle existing UI. Use existing design tokens and conventions where present; do not create competing systems.
+- Preserve current script order and global contracts in `index.html`. Existing classic scripts and ES modules are not interchangeable: use `type="module"` for module entry points and relative imports; do not add inline module snippets or rely on implicit globals. The client runtime deliberately exposes `window.OpenChatClient`; do not add other globals absent a documented integration need.
+- Avoid namespace pollution, duplicate event handlers, duplicate storage owners, and direct DOM mutation outside a feature's UI layer. Pass dependencies/data explicitly, scope selectors to feature roots, and clean up listeners, workers, timers, and object URLs.
+- Follow current storage APIs and key/database names. Never rename or recreate `openchat-rag` or existing stores without a reviewed migration that preserves user data. Use IndexedDB for larger structured/blob data; localStorage only for small synchronous settings/compatibility values.
+- Add/update focused tests for behavior and preserve regression suites. Do not silently change provider routing, prompt contracts, file limits, persistence semantics, or server routes.
 
-## Scope and preservation
+## Design and low-end-device requirements
+- Prefer system fonts (`system-ui`, `-apple-system`, `Segoe UI`, sans-serif) for new UI; do not add remote font dependencies without approval. Existing `index.html` currently loads hosted Inter/Montserrat—removing or replacing those is a separate compatibility/design change.
+- Maintain readable contrast: default text/background should meet WCAG AA (4.5:1 body text; 3:1 large text and meaningful controls). Use existing theme tokens where possible; if introducing tokens, use a small high-contrast set (ink `#172033`, surface `#ffffff`, muted surface `#f3f5f8`, accent `#1d4ed8`, success `#166534`, danger `#b42318`) and ensure dark-theme equivalents.
+- Design mobile-first. Validate at 320px, 360px, 768px, and 1024px widths; use fluid layout and avoid fixed-width content. These are validation targets, not permission to rewrite the existing responsive system.
+- Avoid layout shifts, large shadows/blur, continuous animation, expensive filters, and unbounded DOM lists. Honor `prefers-reduced-motion`; animate transform/opacity rather than layout properties; defer heavy parsing/model work and provide progress/cancel affordances.
+- The target is usable on low-end devices and slow networks. Keep initial payload small, lazy-load optional features, and never require remote fonts/models for core navigation.
 
-- Make the smallest change that completes the requested task. Do not combine unrelated cleanup, redesign, or refactoring with a feature change.
-- Preserve existing behavior unless the user explicitly asks to change it. Trace callers, state/persistence paths, and existing regression tests before changing shared code.
-- Keep one task to one responsibility. If a request bundles unrelated work, ask the user to split it or handle only the specifically approved item.
-- For a read-only/Architect Mode request, inspect and propose a file-by-file plan only. Do not edit files until the user explicitly approves implementation. After approval, execute only the approved step(s).
-- Do not switch, rename, create, or push another branch. Do not commit or push unless asked.
+## BYOK and privacy security
+- Provider keys are secrets. Never log, display in telemetry, include in errors, prompts, URLs, source, fixtures, docs, or screenshots. Redact provider responses/errors before surfacing them.
+- Current provider keys use browser `localStorage` and are **not encrypted**. Do not claim otherwise. Encryption at rest in the same browser app is not meaningful protection if the app can retrieve the key; Web Crypto wrapping requires a separately protected user-held secret and threat-model review. Do not invent “encrypt before storage” as a security guarantee.
+- Keep keys client-side for direct-provider calls, transmit only to the selected provider over HTTPS, and never send them to this project's server unless that behavior is explicitly approved and documented. Explain provider retention, pricing, quotas, and CORS limitations to users.
+- Validate inputs without echoing secret values. Use `textContent` for untrusted text, avoid unsafe HTML interpolation, and constrain fetch destinations to known provider endpoints; never construct provider URLs from arbitrary user-controlled hosts.
+- Do not store student notes, identifiers, or API keys remotely. Provide clear local data deletion/export behavior for any future learning features.
 
-## Strict engineering constraints
+## Do not touch without strict review
+These are compatibility- and data-sensitive surfaces; inspect call sites/tests and propose a narrow plan before changing them:
+- `app.js` — legacy monolithic application, boot order, UI behavior, and state orchestration.
+- `server.js`, `static-resolve.cjs`, `websearch.js`, `webdecide.js`, `webstate.js` — server routes, static allowlist, and legacy integrations.
+- `js/client-runtime.js` and `js/system-prompt-contracts.js` — browser provider transport and prompt contracts.
+- `js/rag-store.js`, `js/rag-core.js`, `js/rag-client.js`, `js/rag-worker.js` — IndexedDB schema, retrieval pipeline, and worker protocol.
+- `index.html`, `style.css`, `sw.js` — boot order, global styling, and legacy service-worker cleanup behavior.
+- `templates/` and `tools/*` vendored distributions — generated documents, templates, and third-party code.
 
-### 200-Line Rule
+“Do not touch” means no casual edits or broad refactoring; a specifically requested change may modify these after review, with focused tests and migration/safety checks as applicable.
 
-> No single component or logic file may exceed 200 lines. If a file grows larger, split it into smaller sub-components.
+## Verification
+There is no build, lint, or type-check script. After code edits use the narrowest relevant tests and `npm run check`; use `npm run test:all` for broad changes. Report exact commands/results and do not claim checks that were not run. Do not run code-generation/template commands unless the task requires generated artifacts.
 
-### Separation of Concerns
-
-> Keep UI styling, business logic/calculations, and API/database calls in separate files.
-
-### Single-Responsibility Prompts
-
-Use narrowly scoped requests rather than broad “polish everything” tasks. For example:
-
-1. “Fix mobile padding on Header.jsx only.”
-2. “Add hover transitions to buttons in Hero.jsx only.”
-3. “Check Footer.jsx for overflow on 375px screens.”
-
-Those names are examples from another style of app; in OpenChat, substitute the actual files and one specific responsibility. Do not introduce React/JSX solely to match the examples.
-
-**Existing baseline warning:** this repository predates these rules and already has oversized files, notably `app.js` (11,218 lines), `server.js` (1,322), `websearch.js` (1,261), and `webdecide.js` (1,075) at the 2026-11-27 audit. Do not make these files larger by default. For new code, use small responsibility-focused modules (≤200 lines). When an existing oversized file must change, keep the patch narrow and extract the new responsibility into a small module where practical; do not launch an unrelated mass refactor. Record any remaining size debt in `PROGRESS.md`.
-
-## Verification after code edits
-
-> After every code edit, run the build command and linter in the terminal to verify there are zero syntax or type errors.
-
-This repository currently has **no `build`, `lint`, or type-check script** and no TypeScript configuration. Do not claim those checks ran. Use the closest existing checks after each code-editing change:
-
-- `npm run check` — syntax checks plus the root document, PPTX, extraction, and static-route regression suites.
-- `npm run test:all` — `check`, project integration tests, and the RAG/client test suite.
-- Run the narrowest relevant test as well when one exists (for example `npm run test:projects`, `npm run test:pptx`, or `npm run test:extract`).
-
-If dependencies are absent, say so; `npm ci` installs the lockfile-defined development dependencies. Report exact commands and outcomes, including any non-fatal warnings. Documentation-only edits do not require a code build, but still run `git diff --check` before finishing.
-
-## Bug reports: investigate before editing
-
-When a bug is reported, first use the Rubber Duck workflow. Use this exact prompt (replace only the bracketed placeholders):
-
-> The [feature] is broken when I [action]. Do NOT edit any files yet. Trace the code path, add console.log statements if needed, explain the exact root cause of the bug, and propose a minimal fix.
-
-Do not edit until the cause and minimal fix have been explained and the user approves the fix. Add or update a regression test for the reported behavior when practical.
-
-## Browser and network evidence
-
-Always ask for or copy the **exact** browser console error or Network-panel failure into the chat; do not accept “it doesn't work” as the only evidence. Preserve the exact URL/path, HTTP status, response text, and relevant console stack (redact credentials and personal data). Do not invent a browser error or claim to have inspected a browser when no browser evidence was supplied.
-
-## Security
-
-- Never put API keys, tokens, passwords, or private user data in source, docs, test output, or chat. Use environment variables for local launch scripts and keep secret files out of Git.
-- If a committed credential is discovered, do not echo it. Remove the literal from the working tree when a minimal safe change is clear, advise the user to revoke/rotate it, and explain that a normal commit does not erase Git history. Do not rewrite history without explicit approval.
-- Provider keys stored by this app in browser `localStorage` are not encrypted. Do not describe them as encrypted or server-private.
-
-## Copy/paste workflow prompts
-
-### Architect Mode (read-only)
-
-> I want to add a user profile modal. Read ARCHITECTURE.md, check the existing modal components, and write a step-by-step plan of which files you will create or edit. Do not write any code yet.
-
-Review the proposed files and risks. If safe, approve one step at a time with:
-
-> Approved. Execute step 1.
-
-### If context is being forgotten
-
-> Stop before editing. Re-read AGENTS.md, ARCHITECTURE.md, and PROGRESS.md. Summarize the current task, the non-negotiable constraints, the existing behavior that must remain unchanged, the files in scope, and the required tests. Do not guess or make changes until that summary is correct.
-
-### If an existing feature may be broken
-
-Use the exact Rubber Duck prompt above. Include the exact browser console/Network error if the issue is visible in the browser. Require a root-cause explanation and a minimal fix before approving edits.
-
-### If more work gets bundled into the task
-
-> Handle only this one task: [single change] in [specific file(s)]. Do not polish, refactor, or change unrelated features. Preserve [existing behavior]. If another file or a broader change is required, stop and propose the smallest plan before editing. After the edit, run the available checks and report the exact results.
+## Workflow boundaries
+Make the smallest scoped change. Do not commit or push unless asked; stay on the current branch. For a read-only planning request, inspect and propose only. If behavior or migration risk is unclear, stop and ask before changing it.

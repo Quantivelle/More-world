@@ -1,63 +1,97 @@
-# OpenChat — progress and known gaps
+# OpenChat — comprehensive status and project log
 
-**Last updated:** 2026-11-27
+**Updated:** 2026-12-02
 
-**Scope:** baseline scan of the current working tree and creation of the root agent/architecture/progress guides.
+**Current product in this repository:** browser-first OpenChat for multi-provider chat, file workflows, local retrieval, and document output. The proposed Class 9 online-class platform is a future direction, not the current product.
 
-## Current status
+## Status at a glance
 
-The current checkout is a working, browser-first OpenChat app with a large implemented feature set and regression tests. Browser-direct web search is conditionally available through the same-origin local search service, and Settings includes Data Management controls. This file records features present in source; it does not imply live-provider, cross-browser, or production deployment validation.
+| Area | Current status |
+|---|---|
+| Plain browser UI | Implemented in `index.html`, `style.css`, and `app.js`; the app is not a new learning-platform shell. |
+| Browser BYOK providers | Implemented through `js/client-runtime.js`; keys use localStorage and are **not encrypted**. |
+| Persistence | Existing IndexedDB/localStorage paths are implemented; no general `StorageManager.js` module exists. |
+| Local server | `server.js` serves static assets and retains local/legacy API routes. The repository is not currently serverless. |
+| Chat, projects, files, retrieval, document workflows | Substantial existing implementation; details and limits below and in the feature docs. |
+| Notes/quiz/Class 9 lesson content | No dedicated implementation found in this checkout. |
+| `NoteTaker`, `QuizEngine`, `AIChatInterface`, `BYOKManager` | These modules do not exist in the current tracked source. |
+| Automated checks | Scripts exist for syntax/regressions and Node tests; they do not prove real-provider, real-device, or deployment behavior. |
 
-## Completed features present in the code
+## Implemented feature inventory (source-level audit)
 
-- **Chat and providers:** multi-chat UI, streaming responses, stop/edit/regenerate, provider model catalogs, Auto/manual model selection, free-model filtering, and compatible fallback across OpenRouter, Groq, and Gemini. Browser keys are stored locally and sent directly to their providers; optional browser `web_search` is gated by the Web setting, local service availability, and a per-request decision.
-- **Persistence and customization:** IndexedDB-backed state/history, compatibility migration from older localStorage state, local chat exports, settings, Data Management controls, appearance themes, keyboard shortcuts, command palette, and incognito mode.
-- **Projects:** project instructions, local reference files, project chats isolated from the main chat list, and project context included with requests.
-- **File workflows:** raw chat uploads with model-directed bounded reads/search/evidence capture/report generation; older text-only RAG paths remain. Separate project-file extraction uses the PDF, Office, text, and image/OCR registry.
-- **Local retrieval:** worker-backed BM25 keyword search, optional device-gated semantic embeddings, scoped IndexedDB chunks/vectors, and bounded synthesis/report pipelines.
-- **Generated output:** browser-side DOCX from template catalogs, PDF generation, and validated semantic PPTX slides converted to editable PowerPoint on demand; previews, download cards, and HTML artifact previews.
-- **Personal productivity:** on-device memory, task/reminder list, project workspaces, file Agent Log, and voice/microphone support.
-- **Server and safety:** allowlisted static serving with path/traversal checks, retained legacy server API routes, parser/semantic validation, and automated tests for document, PPTX, project, extraction, provider, and RAG behavior.
+This is an inventory of features present in code/docs, not a claim that every production scenario has been validated.
 
-## Work completed in this task
+- **Chat shell and state:** multi-chat UI, conversation history, streaming/stop/edit/regenerate flows, model selection, settings, accessibility/presentation controls, responsive drawer/sheets, command palette, and incognito mode.
+- **Provider runtime:** browser-owned BYOK requests for OpenRouter, Groq, and Gemini, model catalog/cache and provider fallback behavior. The `app.js` server compatibility path remains separate. Browser keys are localStorage values; they are not encrypted.
+- **Projects:** project workspaces with instructions, local reference files and project-specific chats/context. Project context and storage behavior are described in `docs/PROJECTS.md`.
+- **Files:** raw chat attachments with model-directed bounded file tools; separate project-file extraction; text/PDF/Office/image extraction; consent/capability-dependent OCR; Agent Log and partial-result/error reporting.
+- **Retrieval:** older text-only RAG paths, worker-backed BM25 keyword retrieval, optional device-gated semantic embeddings, IndexedDB chunks/vectors, and bounded synthesis/scaling helpers. New raw uploads follow a different agent-mediated path; do not describe all uploads as automatically indexed.
+- **Output:** browser-side DOCX/PDF and editable PPTX-related workflows, template catalogs, validation, previews/download cards, and HTML artifact pane paths.
+- **Productivity/tooling:** local memory, task/reminder UI, project tools, voice/microphone integration, server-side optional web-search/tool flows, and local data management controls exist in parts of the app. Verify the exact feature path before claiming behavior or expanding it.
+- **Static/service assets:** PWA manifest/icon, vendored parser/runtime distributions, template sets and license notices. `sw.js` is legacy cleanup logic; it is not active offline support.
+- **Tests and developer tooling:** pipeline, extraction, template, static-route, project, prompt-contract, provider/runtime, and RAG tests; template generation/verification scripts.
 
-1. Scanned the tracked repository structure, package scripts, main app/server modules, client/provider and RAG/extraction modules, existing docs, and test inventory.
-2. Added `AGENTS.md`, `ARCHITECTURE.md`, and this `PROGRESS.md` at the repository root. These are now the required pre-code reading and maintenance references.
-3. **Security cleanup during the scan:** removed a credential-like hard-coded value from the tracked Windows Aider launcher and changed it to require `GEMINI_API_KEY` from the process environment. This does not remove the old value from Git history; revoke/rotate it in the provider console. No history rewrite was performed.
-4. Added `js/system-prompt-contracts.js` and wired per-turn capability instructions into `app.js`, distinguishing browser-direct providers from the retained server path, local file-agent JSON commands from app-parsed output fences, and active actions from merely supported formats. Added explicit privacy, evidence, extraction, and bounded-loop guidance.
-5. Updated the tool, extraction, project, provider, browser-RAG, response-parser, architecture, and skill documentation. New chat uploads are distinguished from retained text-only RAG; web access is described as legacy-server-only; generated-file prompts/docs describe a finite 60-continuation ceiling rather than unlimited output.
-6. Replaced the template-era PPTX verifier with assertions for semantic slide HTML, current prompt/runtime wiring, parser order, Word/PDF pipelines, and static-path security. Added prompt-contract and integration assertions for active/inactive capabilities, project context, file limits, PPTX routing, and bounded document output.
+## Current task completed: documentation audit and expansion
 
-## Verification
+- Read the existing root guides, repository file inventory, README, `package.json` scripts, HTML script boot order, app/client runtime entry points, server route declarations, selected RAG/extraction module exports, storage references, tests, docs, and ignore rules.
+- Reworked `AGENTS.md` with scope/stack constraints, existing-module integration rules, responsive/accessibility guidance, accurate BYOK security wording, protected compatibility-sensitive files, and verification requirements.
+- Expanded `ARCHITECTURE.md` into a categorized repository/module map with boot, chat, file, persistence, server-route, assets, docs and test boundaries. Educational modules are explicitly plans, not current implementation.
+- Expanded this logbook to separate verified source-level inventory from unimplemented platform proposals and unconfirmed reported issues.
+- No application code or tests were changed by this documentation task.
 
-- `npm ci` — completed successfully using the lockfile. npm reported **2 dependency advisories (1 moderate, 1 high)**; automatic dependency upgrades were not applied.
-- `npm run check` — **PASS** in the final `npm run test:all` run. Included document parser (98/98), PPTX pipeline (281/281), extraction (89/89), and vendored-route (143/143) checks plus JS syntax checks.
-- `npm run test:projects` — **PASS**; turn-prompt/project integration checks completed with `fails: 0` and no page errors.
-- `npm run test:prompts` — **PASS**, 6/6 contract tests.
-- `npm run verify:ppt` — **PASS**, 43/43 current semantic PPTX checks.
-- `npm run test:all` — **PASS**; includes `check`, project integration, prompt contracts, and the RAG/client suites (66/66 RAG/client tests).
-- Test runs emit a non-fatal mocked-origin PDF catalog URL parse warning; the commands still exit successfully. These tests do not verify real provider credentials, provider CORS, live model quality, real OCR hardware, or cross-viewer PowerPoint rendering.
-- There is no `build`, `lint`, or TypeScript/type-check script in the current `package.json`. `npm run check` is the available syntax/regression gate.
+## Planned work (not started; requires user instruction)
 
-## Known gaps and constraints
+The earlier requested next-phase items remain proposals, not work in progress:
 
-- The repository has no dedicated user-profile modal; the UI uses a shared sheet/dialog pattern.
-- Browser-direct mode uses a separately gated same-origin web-search service; it has no page-reading function. The retained server web-search/tools path remains separate.
-- Browser provider keys are stored in `localStorage`, which is not encryption. Browser storage may be evicted; there is no cross-device sync.
-- Chat raw-file access is bounded and model-directed; it does not guarantee exhaustive reading or perfect reports. PDF/Office/image byte ranges are not true random-access; OCR and optional semantic weights may require first-use network downloads and consent/capability support.
-- No live-provider, billing, real-browser CORS, large-device-memory, or PowerPoint-viewer validation was run in this environment.
-- Several existing source files exceed the new 200-line limit by a wide margin, particularly `app.js`, `server.js`, `websearch.js`, and `webdecide.js`. Avoid expanding them; splitting the legacy monolith is separate planned work and should be done in small approved steps.
-- npm reported two dependency advisories during install; review with `npm audit` and update dependencies in a separate scoped task.
-- The previously embedded launcher credential may remain reachable in Git history. Rotation/revocation is still required even though the working-tree copy has been removed.
+1. **Learning platform definition:** specify the Class 9 scope, lesson/content data model, accessibility, low-bandwidth behavior, progress tracking and local export/delete behavior; decide whether this is a new product direction or an extension of OpenChat.
+2. **Notes module:** design a standalone UI/controller and schema using a reviewed existing persistence path; include autosave feedback, keyboard/screen-reader usability, recovery, and deletion/export behavior.
+3. **AI tutoring interface:** design a view/adapter around the existing client runtime (do not create a second BYOK owner); make provider choice, costs, cancellation, network failure and data-sharing consent explicit.
+4. **Quiz/assessment:** define pure scoring/validation logic, accessible UI, attempt/progress schema, and tests before adding a module.
+5. **Low-end rendering:** profile first, reproduce any layout shifts, then target measured layout/paint costs and respect reduced-motion settings.
+
+Do not start any of these merely because they appear in a plan; wait for explicit implementation approval and scope.
+
+## Known limitations, risks, and unverified reports
+
+- This checkout is not strictly HTML/CSS/vanilla JS only at runtime boundaries: it includes a Node.js static/API server and vendored/remote browser libraries. Do not remove or misrepresent existing behavior without an approved migration.
+- There are no dedicated notes, quiz, lesson, class, `StorageManager`, `BYOKManager`, or `AIChatInterface` modules in the current tree.
+- Keys in localStorage are not encrypted. Browser-local data is origin/profile-specific and may be evicted. External providers control their own quotas, retention, availability, CORS and potential billing.
+- Current IndexedDB stores are compatibility-sensitive. A database/store rename or schema reset can orphan existing user data; migrations need explicit review and tests.
+- New raw file attachments are not synonymous with exhaustive extraction or automatic RAG indexing. Format/size/page/character limits and optional model/OCR downloads apply; see `docs/FILE-EXTRACTION.md` and `docs/browser-rag.md`.
+- Static hosting without the Node server cannot provide its same-origin web-search or legacy routes. Real browser CORS/provider testing is not established by mocks.
+- Legacy source such as `app.js` is very large; keep future changes narrow and modular, with no broad refactor bundled into a feature.
+- The prompt's reported low-resolution CSS layout shift and key-validation UX issue were not reproduced during this source audit. They remain unverified reports, not confirmed defects.
+- Optional semantic model/OCR/network features can require first-use downloads and hardware capabilities; low-end-device performance needs real-device measurement.
+
+## Available verification commands
+
+Defined by `package.json` at audit time:
+
+```sh
+npm start                 # run local server
+npm run check             # syntax checks plus document/PPTX/extraction/static-route suites
+npm run test:projects     # project integration checks
+npm run test:prompts      # prompt-contract tests
+npm run test:rag          # file-agent, client, RAG, provider/runtime tests
+npm run test:all          # check + projects + prompts + RAG suite
+npm run verify:ppt        # semantic PPTX contract checks
+npm run test:pptx         # PPTX pipeline
+npm run test:extract      # extraction pipeline
+npm run verify:templates  # generated/template catalog validation
+```
+
+There is no general build, lint, TypeScript, or frontend bundler command. **These commands were not run for this documentation-only update.** The previous audit log recorded earlier successful test runs, but those results are historical and must not be presented as verification of current code unless rerun.
+
+## Next action
+
+Await the user's instruction selecting whether to (a) continue documenting, (b) plan the educational product architecture, or (c) begin one specific approved feature. Do not silently turn the current OpenChat application into a different product.
 
 ## Future task log template
-
-For each completed task, record:
 
 ```text
 ### YYYY-MM-DD — <short task name>
 - Changed: <files/features>
 - Preserved: <existing behavior protected>
-- Verification: <commands and exact outcome>
+- Verification: <exact commands and results, or “not run” with reason>
 - Follow-up/known limits: <items or “none”>
 ```
