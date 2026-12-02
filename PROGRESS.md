@@ -31,6 +31,13 @@ This is an inventory of features present in code/docs, not a claim that every pr
 - **Static/service assets:** PWA manifest/icon, vendored parser/runtime distributions, template sets and license notices. `sw.js` is legacy cleanup logic; it is not active offline support.
 - **Tests and developer tooling:** pipeline, extraction, template, static-route, project, prompt-contract, provider/runtime, and RAG tests; template generation/verification scripts.
 
+## 2026-12-02 — Chat layout alignment
+
+- Fixed the mobile grid’s min-content overflow and put the welcome and thread in the same row above the composer. Desktop balances the open sidebar against the chat when space permits, retaining at least 440px for chat; an artifact uses a full-screen pane at 860–999px when the drawer is open to avoid a squeezed composer.
+- Added optional Chromium layout regression coverage for empty/conversation/project views, sidebar states, artifact panes, scrolling, and composer bounds at 320px (including 480px height), 360px, 768px, 860px, 1024px and 1440px.
+- Verification: `OPENCHAT_LAYOUT_URL=http://127.0.0.1:5173/ OPENCHAT_CHROMIUM_PATH=/tmp/chromium LD_LIBRARY_PATH=/tmp/browserlibs/lib node --test test/layout.browser.test.mjs` passed with a locally provisioned headless Chromium and temporary Playwright dependencies; `npm run test:all` and `git diff --check` passed.
+- Limits: real-device and other-browser rendering were not tested. At narrower desktop widths the sidebar prevents exact viewport centering without making the composer too narrow; chat is centered as closely as space allows.
+
 ## 2026-12-02 — Settings redesign
 
 - Reorganized Settings into AI & tools, Appearance, Data, and Help sections, with responsive navigation, compact appearance pickers, clearer provider guidance and native keyboard-accessible switches. Preserved the existing data-management actions and preference/storage owners.
