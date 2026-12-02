@@ -647,7 +647,7 @@ return { downloadPptx, isBusy: () => pptxBusy };
   const genericPartial = plan + '\n```json\n{"filename":"energy.pptx",';
   check("an identifiable incomplete generic deck is hidden in the live plan", condenseDocumentPlan(visibleDocumentPlan(genericPartial)) === plan);
   const streamSource = extract("stream");
-  check("the stream extracts PPTX before tolerant tool parsers", streamSource.indexOf("const parsedPptxResult") < streamSource.indexOf("extractOps(afterPptx)") && streamSource.indexOf("extractOps(afterPptx)") < streamSource.indexOf("extractTaskOps(afterMem)"));
+  check("the stream extracts PPTX before tolerant output parsers", streamSource.indexOf("const parsedPptxResult") < streamSource.indexOf("extractTaskOps(afterMem)"));
   check("the originating request and plan are passed to the deck builder", /const requestText =/.test(streamSource) && /runPptxOps\(pptxOps, chat, assistant, pptxSummary, requestText, afterPptx\)/.test(streamSource));
   check("the stream recognises a malformed deck during painting", /pptxParsed\.ops\.length > 0 \|\| !!pptxParsed\.error/.test(streamSource));
   check("presentation errors set persistent retryable failure state", /assistant\.error = true/.test(streamSource) && /assistant\.retryable = true/.test(streamSource) && /setStatusFor\(chat, "pptxerror"/.test(streamSource));

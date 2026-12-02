@@ -137,7 +137,6 @@ function shutdown(code) {
     return fetch(abs, opts);
   };
 
-  window.eval(fs.readFileSync(path.join(ROOT, "js/system-prompt-contracts.js"), "utf8"));
   let appSrc = fs.readFileSync(path.join(ROOT, "app.js"), "utf8");
   /* jsdom cannot resolve a dynamic relative ESM import, so the extractor gets a
      faithful stand-in that returns the file's real text the way extract-text
@@ -146,8 +145,8 @@ function shutdown(code) {
     'const mod = await importAppModule("./js/extract.js");',
     'const mod = { routeForFile: async () => ({ toolId: "extract-text" }), extractAny: async (f) => ({ kind: "txt", text: await (typeof f.text === "function" ? f.text() : Promise.resolve("")), title: f.name, meta: { tool: "extract-text", truncated: false } }) };'
   );
-  window.__ragStream = await import('./js/rag-stream.js');
-  appSrc = appSrc.replaceAll('await importAppModule("./js/rag-stream.js")', 'window.__ragStream');
+  window.__ragStream = await import('./js/provider-stream.js');
+  appSrc = appSrc.replaceAll('await importAppModule("./js/provider-stream.js")', 'window.__ragStream');
   window.eval(appSrc);
   await wait(900);
 
@@ -162,19 +161,8 @@ function shutdown(code) {
     { id: "prompt-test", msgs: [ask("Summarize the attached report")], project: null },
     { fileAgent: true, fileEvidence: true, history: [ask("Summarize the attached report")] }
   );
-  check("turn prompt names only the active file-agent protocol", /Local chat-file agent: active/.test(fileTurn) && /read_file_chunk, search_files, store_fact, generate_report, answer/.test(fileTurn));
-  check("turn prompt marks retrieved evidence read-only", /Retrieved-file evidence: active/.test(fileTurn));
-  check("turn prompt does not claim inactive project context", !/Project context: active/.test(fileTurn));
-  check("browser-vs-server distinction and file limits are present", /app-parsed/.test(fileTurn) && /8,000 bytes per call/.test(fileTurn));
-
-  const pptRequest = OC.systemPrompt({ id: "ppt-test", msgs: [ask("Create a PowerPoint presentation about clean energy")], project: null });
-  check("PowerPoint contract is injected only for an explicit deck request", /SEMANTIC POWERPOINT OUTPUT/.test(pptRequest) && /app-parsed `pptx` fence/.test(pptRequest) && !/app-parsed `pdf` fence/.test(pptRequest));
-  const pptDiscussion = OC.systemPrompt({ id: "ppt-discussion", msgs: [ask("Explain how PowerPoint presentations are structured")], project: null });
-  check("PowerPoint discussion does not activate file output", !/SEMANTIC POWERPOINT OUTPUT/.test(pptDiscussion));
-  const wordRequest = OC.systemPrompt({ id: "word-test", msgs: [ask("Create a Word document about clean energy")], project: null });
-  check("Word output does not promise unlimited continuations", /Word has no fixed renderer page-count cap/.test(wordRequest) && /at most 60 continuation rounds/.test(wordRequest));
-  const pdfRequest = OC.systemPrompt({ id: "pdf-test", msgs: [ask("Create a PDF report about clean energy")], project: null });
-  check("PDF output does not promise unlimited continuations", /renderer has no fixed page-count cap/.test(pdfRequest) && /at most 60 continuation rounds/.test(pdfRequest));
+  check("turn prompt is a simple assistant prompt", /helpful AI assistant/.test(fileTurn));
+  check("turn prompt contains no file-agent commands", !/read_file_chunk|search_files|store_fact|generate_report/.test(fileTurn));
 
   const $ = (s, r = doc) => r.querySelector(s);
   const $$ = (s, r = doc) => Array.from(r.querySelectorAll(s));
@@ -223,12 +211,12 @@ function shutdown(code) {
   const seen = JSON.parse(await get(MOCK + "/__seen"));
   /* identify calls by their system prompt — the mock's reply text mentions a
      title, so matching on reply text would confuse the two calls */
-  const chatCall = seen.find((x) => /OPENCHAT FEATURE CATALOG/.test(String(((x.messages || []).find((m) => m.role === "system") || {}).content || "")));
+  const chatCall = seen.find((x) => /helpful AI assistant/.test(String(((x.messages || []).find((m) => m.role === "system") || {}).content || "")));
   check("the chat turn reached the model", !!chatCall, "calls=" + seen.length);
 
   const sys = chatCall ? String((chatCall.messages.find((m) => m.role === "system") || {}).content || "") : "";
   check("system prompt carries PROJECT CONTEXT", /PROJECT CONTEXT/.test(sys));
-  check("system prompt marks project context active", /Project context: active/.test(sys));
+  check("system prompt includes project context", /PROJECT CONTEXT/.test(sys));
   check("system prompt carries the project name", /Acme Launch/.test(sys));
   check("system prompt carries the standing instructions", /senior editor/.test(sys));
   const all = chatCall ? JSON.stringify(chatCall.messages) : "";
@@ -236,19 +224,7 @@ function shutdown(code) {
   check("the turn carries the user's request", /launch announcement/.test(all));
   check("answer streamed into the thread", /used the project files/.test($("#threadInner").textContent));
 
-  /* ---- the AI title call ---- */
-  await wait(1800);
-  const seen2 = JSON.parse(await get(MOCK + "/__seen"));
-  const tc = seen2.find((x) => /You name a chat/.test(String(((x.messages || [])[0] || {}).content || "")));
-  check("AI title call was made", !!tc, "calls=" + seen2.length);
-  if (tc) {
-    const tsys = String(tc.messages[0].content);
-    check("title call carries project context", /PROJECT CONTEXT/.test(tsys));
-    check("title prompt forbids copying project wording", /Never copy their wording/.test(tsys));
-    check("title prompt says never name the project", /never name the project/.test(tsys));
-    check("title call asks only for the title", /Reply with the title ONLY/.test(tsys));
-  }
-  check("chat took the AI title", chat.title === "Q3 pricing deck for Acme", chat.title);
+  check("chat title uses the user's request without an automatic model call", chat.title.includes("launch announcement"), chat.title);
 
   /* ---- isolation: a project chat is never a main chat ---- */
   click($$(".tab").find((t) => t.dataset.section === "chats"));

@@ -10,11 +10,11 @@
 
 | Layer | Current implementation | Important boundary |
 |---|---|---|
-| App shell | `index.html`, `style.css`, `app.js` | Plain HTML/CSS/JS. The responsive chat grid shares its main row between the welcome and thread, centers content around the available sidebar/artifact space, and keeps the composer in its own row. Three deferred classic scripts load in order: `js/client-runtime.js`, `js/system-prompt-contracts.js`, then `app.js`. |
+| App shell | `index.html`, `style.css`, `app.js` | Plain HTML/CSS/JS. The responsive chat grid shares its main row between the welcome and thread, centers content around the available sidebar/artifact space, and keeps the composer in its own row. Two deferred classic scripts load in order: `js/client-runtime.js`, then `app.js`. |
 | Browser provider runtime | `js/client-runtime.js` | Browser-direct provider calls for OpenRouter, Groq, and Gemini. Keys are in `localStorage` (`openchat.keys`), not encrypted. |
 | Browser app state | `app.js` and its local helpers | Large legacy IIFE owns broad UI, conversation state, settings and feature wiring. Keep changes narrow; new logic should be modular. |
 | Local server | `server.js` (Node.js 18+, built-in HTTP/filesystem APIs) | Serves allowlisted static files and legacy/local endpoints. It is not a database and does not mean provider keys are always server-side. |
-| Retrieval/files | `js/extract-*.js`, `js/rag-*.js`, `js/file-agent.js` | Browser-local extraction, IndexedDB-backed file/retrieval paths, workers, optional semantic model. Limits and consent matter. |
+| Retrieval/files | `js/extract-*.js`, `js/attachment-context.js` | Browser-local extraction and direct attachment text; existing IndexedDB stores remain for compatibility. Limits and consent matter. |
 | Output | `docx.js`, `pdf.js`, `app.js`, `tools/`, `templates/` | DOCX/PDF/PPTX-related generation and browser downloads/previews. |
 | Tests | root `test-*.cjs`, `test/*.mjs` | Node scripts, Node test runner, mocks/JSDOM/fake IndexedDB as applicable. They do not prove real provider behavior or browser rendering. |
 
@@ -60,8 +60,8 @@ Additional tracked root files include `test_pdf.html`, `sanity_pdf.html`, `sanit
 | File/group | Responsibility |
 |---|---|
 | `js/client-runtime.js` | Provider selection/catalog/key handling and browser-owned request path; intentional `window.OpenChatClient` integration. |
-| `js/system-prompt-contracts.js` | Shared prompt/capability contracts consumed by the app. |
-| `js/file-agent.js` | Bounded model-directed tools for attached raw files, reporting and tool activity. |
+| `js/attachment-context.js` | Labelled extracted text, conservative context check and read-only access to legacy staged text. |
+| `js/provider-stream.js` | Shared SSE parsing and Gemini message adaptation. |
 | `js/extract.js` | Extraction registry, schemas, routing and shared limits. |
 | `js/extract-sniff.js` | File-type sniffing and extension/tool routing. |
 | `js/extract-reader.js`, `js/extract-queue.js` | Bounded/chunked file reads and serialized extraction work. |
@@ -69,12 +69,6 @@ Additional tracked root files include `test_pdf.html`, `sanity_pdf.html`, `sanit
 | `js/extract-pdf.js` | PDF extraction with page/character bounds, using vendored ClawPDF. |
 | `js/extract-office.js` | Office document parsing, using vendored officeParser. |
 | `js/extract-image.js` | Image handling and consent/capability-gated OCR; OCR module is dynamically fetched from a CDN. |
-| `js/rag-client.js`, `js/rag-worker.js` | Worker request lifecycle and retrieval/indexing worker. |
-| `js/rag-store.js` | IndexedDB file/chunk operations in the shared retrieval database. |
-| `js/rag-core.js`, `js/rag-bm25.js`, `js/rag-device.js` | Chunking/scoring/retrieval helpers, BM25, device-dependent mode selection. |
-| `js/rag-router.js`, `js/rag-api.js` | Local intent routing and extraction/evidence request helpers. |
-| `js/rag-scaling.js`, `js/rag-synthesis.js` | Staged/disk-backed bounded synthesis, batching and retries. |
-| `js/rag-stream.js` | Streaming response parsing and provider message adaptation. |
 | `js/package.json` | Defines browser module package boundary (`type: module`). |
 
 There is no current `StorageManager.js`, `BYOKManager.js`, `QuizEngine.js`, `NoteTaker.js`, or `AIChatInterface.js`. The current storage/provider modules have different names and responsibilities; do not create duplicates without a reviewed design.
@@ -83,19 +77,19 @@ There is no current `StorageManager.js`, `BYOKManager.js`, `QuizEngine.js`, `Not
 
 ### Boot and chat
 
-1. The browser loads the three deferred scripts in the `index.html` order above.
+1. The browser loads the two deferred scripts in the `index.html` order above.
 2. The runtime initializes the provider client; the app IIFE reads existing state, binds UI, draws chat/settings/workspace views, and lazily imports optional extraction modules. Provider setup is rendered by `js/client-runtime.js` and styled in `style.css`; it shows format-only key progress and privacy guidance while retaining the existing three-key requirement.
-3. A user action is assembled into a turn using conversation history, settings, project context, applicable prompt contract, and file evidence/tool protocol where relevant.
+3. A user action is assembled into a turn using conversation history, settings, project context, a basic prompt and extracted attachment text where relevant.
 4. Default provider chat requests are made directly from the browser to the selected provider over HTTPS. Keys are retrieved from localStorage and sent to that provider. The user's provider account controls quotas, billing, retention, and CORS availability.
-5. A distinct legacy/server path remains in `server.js`; its presence must not be conflated with browser-direct BYOK. See `docs/client-providers.md`, `docs/PROJECT-CONTEXT.md`, and `docs/TOOL-INSTRUCTIONS.md`.
+5. A distinct legacy/server path remains in `server.js`; it sends one streamed request with native OpenRouter model fallback and no tool loop. Its presence must not be conflated with browser-direct BYOK. See `docs/client-providers.md`, `docs/PROJECT-CONTEXT.md`, and `docs/TOOL-INSTRUCTIONS.md`.
 6. The response is streamed/processed and rendered by the UI; generated file outputs are built or prepared client-side where supported.
 
-### File and retrieval paths
+### File paths
 
-- New chat uploads use a raw-file/agent path: metadata is presented; the model may request bounded local reads/search/evidence/report actions. Do not promise exhaustive extraction or complete reports.
-- Project files and older text-only snapshots use extraction and/or RAG paths distinct from new raw uploads.
-- Text, PDF, Office, and image paths have format-specific size/page/character limits. Image OCR and semantic embeddings may require optional downloads/capabilities. Whole-document formats cannot be treated as arbitrary byte-range-readable.
-- Retrieval uses workers and IndexedDB where available. Cancellation, cleanup, status reporting, bounded loops, and partial-result disclosure are part of the contract.
+- Chat uploads are extracted locally using the existing adapters and included directly as labelled text in the user message. A conservative byte-based model-context check rejects oversized requests; parser truncation and unreadable files are rejected rather than silently sent.
+- The file agent, RAG, embeddings and map/reduce engines have been removed. Legacy staged text can be read from the existing IndexedDB files store when available. Old raw files and saved extracted text remain in their existing storage.
+- Text, PDF, Office and image paths have format-specific size, page and character limits. OCR can require consent and a download. See `docs/FILE-EXTRACTION.md`.
+- Browser web tool calling, automatic title and automatic memory reflection are paused. The simple system prompt does not advertise structured document/task/artifact output contracts.
 
 ### Persistence inventory
 
@@ -104,15 +98,15 @@ There is no current `StorageManager.js`, `BYOKManager.js`, `QuizEngine.js`, `Not
 | Main app/chat state | IndexedDB-backed snapshot path with compatibility/legacy localStorage state; details in `docs/PROJECT-CONTEXT.md` and `docs/client-providers.md`. |
 | Provider keys | localStorage key `openchat.keys`; plaintext browser storage, not encrypted. |
 | Model catalog/cache/settings | Browser localStorage and app/runtime-specific storage; inspect callers before altering. |
-| Retrieval files/chunks/vectors | IndexedDB database `openchat-rag`, schema version 2. `js/rag-store.js` creates/uses retrieval stores. Do not rename or reset casually. |
+| Retrieval files/chunks/vectors | IndexedDB database `openchat-rag`, schema version 2. Legacy retrieval records remain in the shared database; do not rename or reset it casually. |
 | Raw chat attachments | Separate IndexedDB database `openchat-attachment-files` (version 1 in the app path). |
 | Project file bytes/extraction state | Separate project database, opened as `PROJECT_DB` from `app.js`; inspect exact schema before migration. |
 | Server web-search config/state | Server-side local configuration/state files, ignored by Git (including `websearch.config.json`, `webstate.json`). Not browser account sync. |
-| Local model weights | Optional ignored `models/` directory; provisioned separately. |
+| Local model weights | Old ignored model files may remain on disk; the app no longer downloads or uses embedding weights. |
 
-The workspace drawer has labeled section navigation, searchable active chats and a separate archive view. The archive gathers archived main and project chats, labels their project context, and uses the existing chat menu/actions without changing project membership. Active project chats remain in their project. The Memory sheet manages the existing `openchat.memory.v1` localStorage schema: category editing, search, pinning and confirmed deletion retain the existing storage format. Memory retrieval can include selected entries in provider prompts; manual generation sends recent messages from the current chat and existing memory to the configured provider via the existing `/api/chat` compatibility request (intercepted by the browser runtime). Generation requires both memory switches, and skips incognito and memory-off chats. Automatic writes also respect these restrictions. A memory change during an in-flight reflection prevents its stale results from being applied. Detection of sensitive content is heuristic, not a guarantee; local deletion cannot retract information already sent to a provider.
+The workspace drawer has labeled section navigation, searchable active chats and a separate archive view. The archive gathers archived main and project chats, labels their project context, and uses the existing chat menu/actions without changing project membership. Active project chats remain in their project. The Memory sheet manages the existing `openchat.memory.v1` localStorage schema: category editing, search, pinning and confirmed deletion retain the existing storage format. Selected memory can be included in provider prompts; manual generation sends recent messages from the current chat and existing memory to the configured provider via the existing `/api/chat` compatibility request (intercepted by the browser runtime). Generation requires both memory switches, and skips incognito and memory-off chats. Automatic reflection is paused. A memory change during an in-flight reflection prevents its stale results from being applied. Detection of sensitive content is heuristic, not a guarantee; local deletion cannot retract information already sent to a provider.
 
-These data stores are origin- and browser-profile-local, subject to browser quotas/eviction. The Settings sheet groups existing controls into AI & tools, Appearance, Data, and Help sections; preference changes still use the existing app state and persistence path. Settings → Data → Data Management provides session counts, a Markdown conversation export, scoped deletion/review actions and a full local reset. The Markdown export includes visible chat text, project instructions and file metadata, but is not a restorable backup and does not include file bytes, keys, tasks or memory. Chat deletion also clears shared retrieval indexes. The local search service has separate state and may be unavailable. See `docs/browser-rag.md` for the deletion boundaries. Document and test any changes to deletion/export coverage.
+These data stores are origin- and browser-profile-local, subject to browser quotas/eviction. The Settings sheet groups existing controls into AI & tools, Appearance, Data, and Help sections; preference changes still use the existing app state and persistence path. Settings → Data → Data Management provides session counts, a Markdown conversation export, scoped deletion/review actions and a full local reset. The Markdown export includes visible chat text, project instructions and file metadata, but is not a restorable backup and does not include file bytes, keys, tasks or memory. Chat deletion also clears legacy retrieval indexes. The local search service has separate state and may be unavailable. See `docs/browser-rag.md` for the deletion boundaries. Document and test any changes to deletion/export coverage.
 
 ## 5. Server and network endpoints
 
@@ -138,7 +132,6 @@ Browser-direct provider calls are external HTTPS `fetch` requests, not routes on
 - **`templates/`**: DOCX/PDF templates and `catalog.json` / `pdf_catalog.json`; catalogs drive template selection. Template names are numerous and intentionally inventoried in the directory rather than reproduced here.
 - **`tools/clawpdf/`**: vendored browser PDF library/distribution, WASM and license notices.
 - **`tools/officeParser/`**: vendored browser Office parser and license/README.
-- **`tools/transformers/`**: vendored Transformers distribution and ONNX runtime WASM/license assets for optional local semantic retrieval.
 - **`tools/litert-ocr/`**: OCR license/notices and documentation; OCR runtime currently loads a pinned CDN module.
 - **Template tools**: `tools/build-templates.js`, `tools/generate_pdf_templates.js`, `tools/verify-templates.js`, `tools/verify-ppt-app.mjs`.
 
@@ -148,14 +141,14 @@ Vendored distributions are third-party code: do not casually edit or regenerate 
 
 - `docs/PROJECT-CONTEXT.md`: key files, chat/prompt flow, current/legacy runtime distinction.
 - `docs/client-providers.md`: provider keys, models/fallback, state durability and limitations.
-- `docs/TOOL-INSTRUCTIONS.md`: prompt/tool contracts and file-agent boundaries.
+- `docs/TOOL-INSTRUCTIONS.md`: simplified prompt and retired file-agent boundaries.
 - `docs/browser-rag.md`: retrieval generations, current raw upload path, scaling, limits and deletion.
 - `docs/FILE-EXTRACTION.md`: extraction registry, limits, OCR and debug surface.
 - `docs/PROJECTS.md`: project workspace state/context/isolation.
 - `docs/RESPONSE-PARSER.md`: fenced output parsing and compatibility.
 - `docs/DOWNLOAD-CARD-UI.md`: generated output card lifecycle and UI wiring.
 
-Optional real-browser alignment checks are in `test/layout.browser.test.mjs` (requires a running app, `playwright-core`, and the `OPENCHAT_LAYOUT_URL` and `OPENCHAT_CHROMIUM_PATH` environment variables). Root tests: `test-doc-pipeline.cjs`, `test-pptx-pipeline.cjs`, `test-extract.cjs`, `test-vendored-routes.cjs`, `test-projects.cjs`. `test/` contains provider/runtime, file-agent, RAG, prompt-contract, and fallback tests. See `package.json` for commands. There is no `build`, lint, TypeScript, or general bundling script.
+Optional real-browser alignment checks are in `test/layout.browser.test.mjs` (requires a running app, `playwright-core`, and the `OPENCHAT_LAYOUT_URL` and `OPENCHAT_CHROMIUM_PATH` environment variables). Root tests: `test-doc-pipeline.cjs`, `test-pptx-pipeline.cjs`, `test-extract.cjs`, `test-vendored-routes.cjs`, `test-projects.cjs`. `test/` contains provider/runtime, attachment-context and fallback tests. See `package.json` for commands. There is no `build`, lint, TypeScript, or general bundling script.
 
 ## 8. Planned educational expansion — not shipped
 

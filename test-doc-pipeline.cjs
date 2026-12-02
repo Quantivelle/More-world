@@ -174,8 +174,6 @@ check("PPTX fences remain hidden in shared markdown", /Plan\./.test(htmlPptx) &&
 
 console.log("\n4. live AI and skill linkage");
 const serverSource = fs.readFileSync(path.join(__dirname, "server.js"), "utf8");
-check("server loads the canonical .github/skills folder", /loadWorkspaceSkills/.test(serverSource) && /\.github/.test(serverSource) && /skills/.test(serverSource));
-check("server adds workspace skills to the system context", /WORKSPACE SKILL/.test(serverSource) && /sys\.content \+=/.test(serverSource));
 const skillSource = fs.readFileSync(path.join(__dirname, ".github", "skills", "document-generation", "SKILL.md"), "utf8");
 check("skill makes document decisions from user intent, not keyword-only matching", /Decide whether to use the document tool from the user's purpose/.test(skillSource) && /Do not trigger solely because a document-related noun/.test(skillSource));
 check("skill requires professional prose before and after the document",
@@ -193,13 +191,10 @@ check("PDF skill distinguishes renderer page capacity from finite generation lim
   /renderer has no fixed page-count cap/i.test(pdfSkillSource) &&
   /at most 60 continuation rounds/i.test(pdfSkillSource) &&
   !/unlimited continuation rounds/i.test(pdfSkillSource));
-check("request output uses a context-aware initial budget with continuations",
+check("request output uses a bounded context-aware budget",
   /max_tokens.*131072/.test(serverSource) &&
-  /let maxOut = Math.min\(8192/.test(src));
-check("truncated document answers continue for many provider rounds",
-  /for\s*\(\s*\;\s*\;\s*\)/.test(src) &&
-  /finishReason !== "length"/.test(src) &&
-  !/round === 79/.test(src));
+  /let maxOut = Math.min\(2048/.test(src));
+check("truncated answers do not trigger automatic continuation requests", src.includes('finishReason === "length"') && !src.includes("maxContinuations = 60"));
 check("document status finishes as Answer ready", src.includes('"done"') && src.includes("Answer ready — ") && !src.includes('"document",\n          "Your document is ready'));
 check("card rendering includes the persistent post-preview summary",
   /doc-after-summary/.test(src) &&

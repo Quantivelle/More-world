@@ -13,7 +13,7 @@ path does not use its model credentials, chat proxy, or native fallback configur
 
 Opening a file via `file://` is not a supported full-feature deployment: browsers restrict
 module workers, module fetches, static templates and storage for opaque/file origins.
-The classic-script onboarding can explain this, but use localhost/HTTPS for RAG. Browser
+The classic-script onboarding can explain this, but use localhost/HTTPS for file extraction. Browser
 CORS support at each provider must permit the app origin. CORS restrictions cannot be
 bypassed by client JavaScript and have not been tested live in this sandbox.
 
@@ -115,71 +115,10 @@ immediate browser/process crash.
 
 ## Scope / limitations
 
-The direct provider path supports streaming chat, the retained local RAG/map-reduce path
-for legacy text-only data, and existing client-side document rendering/export. New raw
-chat uploads use the bounded file-agent protocol instead of automatic indexing. Browser
-direct mode can expose a native `web_search` function only when Web is enabled, the
-same-origin OpenChat search service is available, and the local per-request decision gate
-permits it. The query goes to that keyless service and returned snippets go back into the
-provider conversation; browser-direct mode has no `web_fetch` or full-page reader. A
-static host without the local endpoint leaves Web unavailable. Computer actions, page-read
-approval endpoints, and server-installed skills are not provided by a static host;
-unsupported server tools return an explicit error, not a fake success. Existing
-document/extraction libraries and local model assets must still be served from valid paths;
-this change does not bundle missing neural weights or guarantee provider CORS policies.
-Model API keys are not transmitted to the local search service.
+Chat sends extracted attachment text directly in the user message. There is no file-agent or RAG pipeline. The browser transport no longer issues web tool calls; web search is temporarily unavailable. Automatic AI title and memory reflection calls are paused. The simple prompt does not advertise document or task tool contracts. Existing local project and memory data remains; selected project context and memory may be sent with requests. Provider accounts control cost, retention and CORS. Provider fallback is still limited to compatible models and does not retry after partial streamed output.
+
+Extraction has format and device limits. If it reports truncation or no usable text, sending is blocked. A conservative byte-based context estimate reserves output space; it is not an exact tokenizer and can reject inputs that might fit. See `docs/FILE-EXTRACTION.md`. Old stored chat snapshots and retrieval data are not deleted automatically. File and chat cleanup still clears old index stores when explicitly requested.
 
 ## Validation
 
-Run `npm run test:all`. Runtime integration tests use mocked HTTPS providers, JSDOM and
-fake IndexedDB. They cover first-run gating, masked key inputs, saving/reloading/removing
-keys, manual selection across reload, composer-to-reply history reload, OpenRouter 429 →
-Groq, Groq 429 → Gemini, non-429 failover and exhaustion, native Gemini pagination,
-cached loading/background refresh, full dynamic catalogs, free/all filtering and
-persistence, retired-key migration, correct Authorization separation, Auto routing, large
-snapshots, invalid input, and legacy history migration. Web tests exercise the local
-search-result/tool follow-up, prompt/schema request-level gating, and the Settings Web
-toggle. Data Management tests verify wired controls, chat clearing, and preservation of
-unrelated tasks. Existing RAG and server tests still run. No live key, paid API call, real
-browser CORS test, or provider credential validation was performed in the sandbox.
-
-Local smoke test: enter your keys, select a model manually, send a short message, reload,
-and check both history and selection. Toggle Show Free Models Only OFF/ON and verify
-all/free catalog entries and persistence after reload. Select Auto and try a short question. In Network,
-confirm completion requests go to provider HTTPS origins, not `/api/chat`. Then attach
-files and exercise targeted RAG and an all-file summary. Check the visible provider/mode
-labels and report exact provider HTTP/CORS errors if a live request fails.
-
-## Shared turn context and module origins
-
-Local app modules resolve from the external `app.js` URL, not an eval wrapper's
-module referrer. `file://` and `about:blank` show a server instruction and reject
-upload extraction before importing modules. Run `npm start` and use its HTTP URL;
-URL resolution does not override browser CORS policy.
-
-`js/system-prompt-contracts.js` loads before `app.js`. The app combines its common core
-with a request-specific capability inventory and only the relevant project, memory,
-web, task, artifact, or document-format instructions. This inventory describes which
-features are merely app support versus which action/protocol is actually active.
-The direct browser provider sends an optional native `web_search` schema only for a
-Web-enabled request allowed by the local service-availability and per-request decision
-gates. It has no `web_fetch` schema. Raw-file access uses the local file-agent's JSON
-dispatcher, and memory/task/document/PDF/PPTX fences are application-parsed text
-protocols. Raw attachment bytes stay local, but requested excerpts, extracted facts,
-relevant project context, selected memory, and (after a search) returned snippets can be
-included in the provider prompt.
-
-The transport snapshots all messages (including retrieved evidence and prior user/assistant
-turns) before awaiting catalogs and sends that identical snapshot on each provider attempt.
-No history is cleared on failover. Failed assistant messages are omitted and
-regeneration deliberately stops history at the selected turn. Specialized
-extraction/title requests retain their task-specific prompts, equally across
-providers; they must not receive unrelated chat/document-generation instructions.
-
-Chat state and RAG chunks/vectors share the existing provider-independent
-`openchat-rag` v2 database. No rename/migration is needed for model switching.
-Conversation file scoping remains intentional. Integration coverage verifies
-three user turns and prior assistant replies survive 429 failover with identical
-system/evidence messages, and a subsequent manual Gemini selection retrieves the
-same indexed file without changing its chunk rows. Replies are mocked; this is
-not a claim that a live model correctly answered or used a tool.
+`npm run test:all` covers provider onboarding, keys, fallback, model selection, history, and direct attachments using mocked providers and fake IndexedDB. Optional `test/simple-upload.browser.test.mjs` runs a real browser PDF extraction with mocked providers. No live-provider credentials, paid requests or cross-browser CORS verification are implied.

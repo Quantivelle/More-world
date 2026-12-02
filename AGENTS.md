@@ -41,8 +41,8 @@ This checkout is **OpenChat**, an existing browser-first chat and document-workf
 These are compatibility- and data-sensitive surfaces; inspect call sites/tests and propose a narrow plan before changing them:
 - `app.js` — legacy monolithic application, boot order, UI behavior, and state orchestration.
 - `server.js`, `static-resolve.cjs`, `websearch.js`, `webdecide.js`, `webstate.js` — server routes, static allowlist, and legacy integrations.
-- `js/client-runtime.js` and `js/system-prompt-contracts.js` — browser provider transport and prompt contracts.
-- `js/rag-store.js`, `js/rag-core.js`, `js/rag-client.js`, `js/rag-worker.js` — IndexedDB schema, retrieval pipeline, and worker protocol.
+- `js/client-runtime.js` and `js/provider-stream.js` — browser provider transport and streaming.
+- `js/attachment-context.js` — direct attachment context and legacy staged-text compatibility; the existing `openchat-rag` database still holds chat state.
 - `index.html`, `style.css`, `sw.js` — boot order, global styling, and legacy service-worker cleanup behavior.
 - `templates/` and `tools/*` vendored distributions — generated documents, templates, and third-party code.
 

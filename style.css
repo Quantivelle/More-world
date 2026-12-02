@@ -1817,14 +1817,6 @@ input[type=range]{width:100%;height:22px;margin:0;accent-color:var(--brand);curs
 .st-note.is-off{color:var(--muted);border-bottom:0;cursor:default;font-style:italic}
 
 /* Retrieval status is separate from the premium attachment cards. */
-.rag-info { margin-top: .45rem; font-size: .75rem; opacity: .65; }
-.rag-model-status {
-  position: fixed; bottom: 1rem; left: 50%; transform: translateX(-50%);
-  z-index: 1000; max-width: min(90vw, 36rem); padding: .65rem 1rem;
-  border-radius: .75rem; background: #252830; color: #f2f3f5;
-  box-shadow: 0 4px 20px #0003; font-size: .8rem; pointer-events: none;
-}
-.rag-model-status[hidden] { display: none; }
 /* Provider setup: a focused, responsive workspace for browser-owned keys. */
 .provider-keys{position:fixed;z-index:2000;inset:0;overflow:auto;display:flex;align-items:safe center;justify-content:center;padding:24px 16px;background:rgba(18,18,17,.68)}
 .provider-keys__card{width:min(100%,880px);display:grid;grid-template-columns:minmax(0,.88fr) minmax(0,1fr);overflow:hidden;border:1px solid var(--line-2);border-radius:22px;background:var(--panel);color:var(--ink);box-shadow:var(--sh-2)}
@@ -1894,19 +1886,6 @@ input[type=range]{width:100%;height:22px;margin:0;accent-color:var(--brand);curs
   font: 600 14px/1.5 system-ui, sans-serif;
 }
 
-.file-agent-log {
-  margin: 12px 0;
-  padding: 10px 14px;
-  border: 1px solid var(--border, #45454b);
-  border-radius: 12px;
-  font-size: 12px;
-  line-height: 1.6;
-  max-width: 100%;
-  overflow-wrap: anywhere;
-}
-.file-agent-log summary { cursor: pointer; font-weight: 600; }
-.file-agent-log ol { max-height: 220px; overflow: auto; padding-left: 20px; }
-
 /* Workspace navigation and memory */
 .drawer{gap:10px;padding:16px 14px calc(12px + env(safe-area-inset-bottom));padding-top:calc(16px + env(safe-area-inset-top))}
 .drawer-brand{display:flex;align-items:center;gap:10px;padding:2px 3px 5px}
@@ -1948,3 +1927,6 @@ input[type=range]{width:100%;height:22px;margin:0;accent-color:var(--brand);curs
 .memory-file-view .memory-back{color:var(--brand);font-size:13px;font-weight:650;padding:8px 0}.memory-file-view .mem-row,.memory-view .mem-row{border-bottom:1px solid var(--line)}
 .drawer button:focus-visible,.memory-view button:focus-visible,.memory-file-view button:focus-visible{outline:2px solid var(--brand-2);outline-offset:2px}
 @media (max-height:600px){.drawer{gap:5px;padding-top:8px}.drawer-brand{padding-bottom:0}.drawer-brand__mark{width:28px;height:28px}.drawer-head .icon-btn,.new-chat,.drawer-search{height:34px}.tab{height:30px}.archive-intro{padding:7px}.drawer-foot .ghost{min-height:34px}}
+
+.attachment-spinner{display:block;width:16px;height:16px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .8s linear infinite}
+@media (prefers-reduced-motion:reduce){.attachment-spinner{animation:none}}

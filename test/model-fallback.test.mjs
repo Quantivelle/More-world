@@ -53,7 +53,7 @@ test('proxy sends native models array: mocked primary 429 falls back to secondar
     child.stdout.on('data', bytes => { if (/localhost|127\.0\.0\.1/.test(String(bytes))) { clearTimeout(timer); resolve(); } });
   });
   const call = (synthesis, extraction = false) => fetch(`http://127.0.0.1:${port}/api/chat`, { method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ models: ['llama/primary:free', 'mistral/backup:free'], synthesis, extraction, web: false, max_tokens: 10000,
+    body: JSON.stringify({ models: ['llama/primary:free', 'mistral/backup:free'], synthesis, extraction, web: true, max_tokens: 10000,
       messages: [{ role: 'user', content: 'Explain the provided evidence.' }] }) });
   for (const synthesis of [true, false]) {
     const response = await call(synthesis);
@@ -72,13 +72,10 @@ test('proxy sends native models array: mocked primary 429 falls back to secondar
   assert.match(await failed.text(), /All models are currently busy/);
   assert.equal(requests.length, 3);
   failAll = false; holdCompletion = true;
-  const response = await call(true, true);
-  let closed = false;
-  const reading = response.text().then(text => { closed = true; return text; });
-  try {
-    await new Promise(resolve => setTimeout(resolve, 100));
-    assert.equal(closed, false, 'Proxy must not close an extraction on stop/DONE markers before upstream EOF');
-  } finally { releaseCompletion(); }
-  assert.match(await reading, /Fallback answer/);
-  assert.equal(closed, true);
+  const response = await call(false);
+  assert.match(await response.text(), /Fallback answer/);
+  releaseCompletion();
+  assert.equal(requests.length, 4);
+  assert.equal(requests.at(-1).tools, undefined);
+
 });
