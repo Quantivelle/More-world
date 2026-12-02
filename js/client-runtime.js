@@ -449,20 +449,86 @@
   }
   function showKeys() {
     let panel = document.getElementById('providerKeys');
-    if (panel) { panel.hidden = false; return; }
+    if (panel) { panel.dispatchEvent(new Event('provider-keys-reopen')); panel.hidden = false; panel.querySelector('input').focus(); return; }
+    let previousFocus = document.activeElement;
     panel = document.createElement('section'); panel.id = 'providerKeys'; panel.className = 'provider-keys';
-    panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-labelledby', 'providerKeysTitle');
-    panel.innerHTML = '<form><h2 id="providerKeysTitle">Connect your AI providers</h2><p>Keys stay in this browser and go directly to each provider. Browser storage is not encrypted; use trusted devices only. Provider usage may incur charges.</p>' +
-      Object.entries(PROVIDERS).map(([id, p]) => '<label>' + p.name + ' API key <a href="' + p.url + '" target="_blank" rel="noopener noreferrer">Get a key</a><input type="password" autocomplete="off" data-provider="' + id + '" aria-label="' + p.name + ' API key"></label>').join('') +
-      '<p role="status" id="providerKeysError"></p><button type="submit">Save keys</button> <button type="button" data-close>Browse without sending</button><p>Key format is checked locally; credentials are verified by the provider on use.</p></form>';
+    panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-modal', 'true');
+    panel.setAttribute('aria-labelledby', 'providerKeysTitle'); panel.setAttribute('aria-describedby', 'providerKeysIntro');
+    panel.innerHTML = `<form class="provider-keys__card" novalidate>
+      <div class="provider-keys__intro">
+        <div class="provider-keys__eyebrow"><span aria-hidden="true">✦</span> YOUR AI WORKSPACE</div>
+        <h2 id="providerKeysTitle">Make it yours.<br><em>Connect your AI.</em></h2>
+        <p id="providerKeysIntro">Bring your own API keys to access models from three providers, all in one place.</p>
+        <div class="provider-keys__guide">
+          <div><span>01</span><p><strong>Create your keys</strong><br>Use the links to visit each provider.</p></div>
+          <div><span>02</span><p><strong>Add them here</strong><br>All three keys are needed to start chatting.</p></div>
+        </div>
+        <div class="provider-keys__privacy"><strong>Your keys, your browser</strong><p>Keys are stored in this browser without encryption and sent directly to their respective providers. Use a trusted device. Provider usage may incur charges.</p></div>
+      </div>
+      <div class="provider-keys__setup">
+        <div class="provider-keys__heading"><div><span class="provider-keys__kicker">PROVIDER SETUP</span><h3>API keys</h3></div><button class="provider-keys__close" type="button" data-close aria-label="Close provider setup">×</button></div>
+        <p class="provider-keys__description">Paste a key for each provider to enable chat and model fallback.</p>
+        <div class="provider-keys__progress"><span id="providerKeysProgress" aria-live="polite"></span><span>Format only · not verified</span></div>
+        <div class="provider-keys__fields">${Object.entries(PROVIDERS).map(([id, p], index) => `
+          <div class="provider-keys__field">
+            <div class="provider-keys__field-head"><label for="provider-key-${id}"><span class="provider-keys__number">0${index + 1}</span>${p.name}</label><a href="${p.url}" target="_blank" rel="noopener noreferrer">Get a key <span aria-hidden="true">↗</span><span class="provider-keys__sr-only"> (opens in a new tab)</span></a></div>
+            <div class="provider-keys__input-wrap"><input id="provider-key-${id}" type="password" autocomplete="off" spellcheck="false" data-provider="${id}" placeholder="Paste ${p.name} API key" aria-describedby="provider-key-${id}-status"><button type="button" class="provider-keys__toggle" data-toggle="${id}" aria-label="Show ${p.name} API key" aria-pressed="false">Show</button></div>
+            <span class="provider-keys__field-status" id="provider-key-${id}-status"></span>
+          </div>`).join('')}</div>
+        <p class="provider-keys__error" role="status" id="providerKeysError"></p>
+        <button class="provider-keys__submit" type="submit">Save keys &amp; continue <span aria-hidden="true">→</span></button>
+        <button class="provider-keys__later" type="button" data-close>Browse without sending</button>
+        <p class="provider-keys__footnote">Keys are checked for format here; providers verify them when used. You can manage or remove keys in Settings.</p>
+      </div>
+    </form>`;
     document.body.appendChild(panel);
-    for (const input of panel.querySelectorAll('input')) input.value = keys()[input.dataset.provider] || '';
-    panel.querySelector('[data-close]').onclick = () => { panel.hidden = true; };
+    const inputs = Array.from(panel.querySelectorAll('input'));
+    const update = () => {
+      let count = 0;
+      for (const input of inputs) {
+        const filled = valid(input.value.trim());
+        if (filled) count++;
+        panel.querySelector('#' + input.id + '-status').textContent = filled ? 'Format looks ready' : input.value ? 'At least 12 non-space characters' : 'Not added yet';
+      }
+      panel.querySelector('#providerKeysProgress').textContent = count + ' of 3 keys ready';
+    };
+    for (const input of inputs) { input.value = keys()[input.dataset.provider] || ''; input.addEventListener('input', update); }
+    update();
+    const close = remove => {
+      for (const input of inputs) input.type = 'password';
+      for (const button of panel.querySelectorAll('[data-toggle]')) {
+        button.textContent = 'Show'; button.setAttribute('aria-pressed', 'false');
+        button.setAttribute('aria-label', 'Show ' + PROVIDERS[button.dataset.toggle].name + ' API key');
+      }
+      if (remove) panel.remove(); else panel.hidden = true;
+      if (previousFocus && previousFocus.isConnected) previousFocus.focus();
+    };
+    panel.querySelectorAll('[data-close]').forEach(button => { button.onclick = () => close(false); });
+    panel.querySelectorAll('[data-toggle]').forEach(button => { button.onclick = () => {
+      const input = panel.querySelector('#provider-key-' + button.dataset.toggle);
+      const show = input.type === 'password'; input.type = show ? 'text' : 'password';
+      button.textContent = show ? 'Hide' : 'Show'; button.setAttribute('aria-pressed', String(show));
+      button.setAttribute('aria-label', (show ? 'Hide ' : 'Show ') + PROVIDERS[button.dataset.toggle].name + ' API key');
+    }; });
+    panel.addEventListener('provider-keys-reopen', () => { previousFocus = document.activeElement; });
+    panel.addEventListener('keydown', event => {
+      if (event.key === 'Escape') { event.preventDefault(); close(false); return; }
+      if (event.key !== 'Tab') return;
+      const controls = Array.from(panel.querySelectorAll('a[href], button, input'));
+      const first = controls[0], last = controls[controls.length - 1];
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    });
     panel.querySelector('form').onsubmit = event => {
       event.preventDefault();
-      try { const value = {}; panel.querySelectorAll('input').forEach(input => { value[input.dataset.provider] = input.value; }); saveKeys(value); panel.remove(); }
-      catch (error) { panel.querySelector('#providerKeysError').textContent = error.message; }
+      try { const value = {}; inputs.forEach(input => { value[input.dataset.provider] = input.value; }); saveKeys(value); close(true); }
+      catch (error) {
+        const invalid = inputs.find(input => !valid(input.value.trim()));
+        panel.querySelector('#providerKeysError').textContent = invalid ? 'Enter a key with at least 12 non-space characters for ' + PROVIDERS[invalid.dataset.provider].name + '.' : 'Could not save keys in browser storage. Check your storage permissions and try again.';
+        if (invalid) invalid.focus();
+      }
     };
+    inputs[0].focus();
   }
   window.OpenChatClient = { request, ready, saveKeys, clearProviderData, keys, showKeys, catalog, choose, loadState, saveState, clearState, clearRagData,
     isFreeModel, listModels: eligibleModels, configure: callback => { configured = callback; } };
