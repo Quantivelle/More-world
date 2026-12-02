@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import { JSDOM } from 'jsdom';
 import * as streamModule from '../js/provider-stream.js';
 import * as attachmentModule from '../js/attachment-context.js';
+import * as searchModule from '../js/browser-search.js';
 import { IDBFactory } from 'fake-indexeddb';
 const runtime = fs.readFileSync('js/client-runtime.js', 'utf8');
 const html = fs.readFileSync('index.html', 'utf8');
@@ -44,6 +45,7 @@ async function boot({ db = new IDBFactory(), storage = {}, api = fakeApi(), app 
       if (path in modules) return modules[path];
       if (path === './js/provider-stream.js') return streamModule;
       if (path === './js/attachment-context.js') return attachmentModule;
+      if (path === './js/browser-search.js') return searchModule;
       if (path === './js/extract.js') return { EXTRACT_TOOL_SCHEMAS: [], extractAny: async () => ({ text: '' }) };
       throw new Error('Not needed in plain chat test: ' + path);
     };
@@ -329,8 +331,9 @@ test('Data Management review actions open their existing workspace views', async
 test('Data Management clears projects without deleting their chats and reports search service failure', { timeout: 15000 }, async t => {
   const api = fakeApi();
   const original = api.fetch;
-  api.fetch = async (url, options) => String(url) === '/api/websearch/state' && options?.method === 'DELETE'
-    ? new Response('', { status: 503 }) : original(url, options);
+  api.fetch = async (url, options) => String(url) === '/api/websearch/config' ? Response.json({ enabled: false })
+    : String(url) === '/api/websearch/state' && options?.method === 'DELETE'
+      ? new Response('', { status: 503 }) : original(url, options);
   const ctx = await boot({ api, app: true, storage: { 'openchat.keys': JSON.stringify(goodKeys) } });
   t.after(() => ctx.dom.window.close());
   const { w } = ctx;
@@ -980,14 +983,88 @@ test('search failure is visible and never silently produces an unsourced answer'
   assert.equal(api.seen.filter(r => r.url.endsWith('/chat/completions')).length, 0);
 });
 
-test('missing search service is disclosed and clicking search can retry availability', async t => {
-  const ctx = await boot({ app: true }); t.after(() => ctx.dom.window.close());
-  const { w } = ctx;
+test('static hosting discloses limited search, asks consent, and sends snippets to the model', async t => {
+  const base = fakeApi(), queries = [];
+  const api = { ...base, fetch: async (url, options = {}) => {
+    const address = String(url);
+    if (address.startsWith('https://en.wikipedia.org/') || address.startsWith('https://en.wikinews.org/')) {
+      queries.push({ url: new URL(address), options });
+      return Response.json({ query: { search: [{ pageid: 123, title: 'Solar System', snippet: 'A <span>solar</span> system' }] } });
+    }
+    return base.fetch(url, options);
+  } };
+  const { w, dom } = await boot({ app: true, api, storage: { 'openchat.keys': JSON.stringify(goodKeys) } }); t.after(() => dom.window.close());
+  assert.equal(w.OpenChat.S.webBackend, 'browser');
   w.document.querySelector('#btnSettings').click();
-  assert.match(w.document.querySelector('#webDescription').textContent, /Unavailable/);
-  w.document.querySelector('#swWeb').click();
-  await until(() => w.document.querySelector('#toasts').textContent.includes('npm start'));
-  assert.equal(w.OpenChat.S.settings.web, false);
+  assert.match(w.document.querySelector('#webDescription').textContent, /Wikipedia and Wikinews only, not the full web/);
+  let prompt = ''; w.confirm = text => { prompt = text; return false; };
+  w.document.querySelector('#swWeb').click(); await until(() => !w.document.querySelector('#swWeb').disabled);
+  assert.match(prompt, /first 500 characters/); assert.equal(w.OpenChat.S.settings.web, false);
+  w.confirm = () => true;
+  w.document.querySelector('#swWeb').click(); await until(() => w.OpenChat.S.settings.web);
+  w.document.querySelector('#btnSheetClose').click();
+  w.OpenChat.__test.seedPending([{ name: 'private.txt', kind: 'txt', text: 'Secret attachment' }]);
+  w.document.querySelector('#input').value = 'Solar system';
+  w.document.querySelector('#composer').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }));
+  await until(() => w.OpenChat.S.chats.some(c => c.msgs.some(m => m.role === 'assistant' && m.content.includes('Saved browser reply.'))) && !w.document.querySelector('.is-stream'));
+  assert.equal(queries.length, 2);
+  for (const { url, options } of queries) {
+    assert.equal(url.searchParams.get('srsearch'), 'Solar system');
+    assert.equal(url.searchParams.get('origin'), '*'); assert.equal(options.credentials, 'omit');
+    assert.doesNotMatch(url.href, /Secret/);
+  }
+  const call = api.seen.find(r => r.url.endsWith('/chat/completions'));
+  const messages = JSON.parse(call.options.body).messages;
+  assert.match(JSON.stringify(messages), /Limited search: English Wikipedia and Wikinews only/);
+  assert.match(messages[0].content, /not the entire web/);
+  assert.equal(w.document.querySelectorAll('.web-sources a').length, 2);
+});
+
+test('previous server opt-in does not silently send queries to Wikimedia', async t => {
+  const db = new IDBFactory(), api = fakeApi(), storage = { 'openchat.keys': JSON.stringify(goodKeys) };
+  const seed = await boot({ db, api, storage }); t.after(() => seed.dom.window.close());
+  await seed.w.OpenChatClient.saveState({ settings: { web: true, webOptInV1: true }, chats: [] });
+  const { w, dom } = await boot({ db, api, storage, app: true }); t.after(() => dom.window.close());
+  assert.equal(w.OpenChat.S.webBackend, 'browser'); assert.equal(w.OpenChat.S.settings.web, false);
+});
+
+test('static opt-in persists on reload but does not silently switch to the server', async t => {
+  const db = new IDBFactory(), storage = { 'openchat.keys': JSON.stringify(goodKeys) };
+  const first = await boot({ db, storage, app: true }); t.after(() => first.dom.window.close());
+  first.w.confirm = () => true; first.w.document.querySelector('#btnWeb').click();
+  await until(() => first.w.OpenChat.S.settings.web); await first.w.OpenChat.__test.save();
+  const reload = await boot({ db, storage, app: true }); t.after(() => reload.dom.window.close());
+  assert.equal(reload.w.OpenChat.S.settings.web, true);
+  const server = await boot({ db, storage, api: searchApi(), app: true }); t.after(() => server.dom.window.close());
+  assert.equal(server.w.OpenChat.S.webBackend, 'server');
+  assert.equal(server.w.OpenChat.S.settings.web, false);
+});
+
+test('static search failure prevents the provider request', async t => {
+  const base = fakeApi();
+  const api = { ...base, fetch: (url, options) => String(url).includes('/w/api.php') ? Promise.reject(new Error('offline')) : base.fetch(url, options) };
+  const { w, dom } = await boot({ api, app: true, storage: { 'openchat.keys': JSON.stringify(goodKeys) } }); t.after(() => dom.window.close());
+  w.confirm = () => true; w.document.querySelector('#btnWeb').click(); await until(() => w.OpenChat.S.settings.web);
+  w.document.querySelector('#input').value = 'Search for this';
+  w.document.querySelector('#composer').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }));
+  await until(() => w.OpenChat.S.chats.some(c => c.msgs.some(m => m.error && /Wikipedia and Wikinews search are unavailable/.test(m.content))));
+  assert.equal(api.seen.filter(r => r.url.endsWith('/chat/completions')).length, 0);
+});
+
+test('stop during static search prevents the provider request', async t => {
+  const base = fakeApi(); let started = 0;
+  const api = { ...base, fetch: (url, options = {}) => {
+    if (!String(url).includes('/w/api.php')) return base.fetch(url, options);
+    started++;
+    return new Promise((resolve, reject) => options.signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true }));
+  } };
+  const { w, dom } = await boot({ api, app: true, storage: { 'openchat.keys': JSON.stringify(goodKeys) } }); t.after(() => dom.window.close());
+  w.confirm = () => true; w.document.querySelector('#btnWeb').click(); await until(() => w.OpenChat.S.settings.web);
+  w.document.querySelector('#input').value = 'Search for this';
+  w.document.querySelector('#composer').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }));
+  await until(() => started === 2 && w.document.querySelector('#btnSend').classList.contains('stop'));
+  w.document.querySelector('#btnSend').click(); await until(() => !w.document.querySelector('.is-stream'));
+  assert.equal(api.seen.filter(r => r.url.endsWith('/chat/completions')).length, 0);
 });
 
 test('stop during search prevents the provider request', async t => {
