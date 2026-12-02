@@ -2203,6 +2203,7 @@
     }
     S.activeChatId = c.id;
     S.section = "chats";
+    S.listFilter = "active";
     save();
     renderAll();
     return c;
@@ -3731,7 +3732,7 @@ Never explain. Output only the JSON.`;
             clean = "Done — " + touched.map((t) => '"' + t.text + '"').join(", ") + (touched.length > 1 ? " are set." : " is set.");
           }
 
-          if (memOps.length && (MEM.enabled || MEM.auto)) {
+          if (memOps.length && MEM.enabled && MEM.auto && !chat.incognito && chat.memory !== "off") {
             const { applied, losses } = applyMemoryOps(memOps, { source: "auto" });
             if (applied.length) {
               memChangedHere = true;
@@ -4131,11 +4132,11 @@ Never explain. Output only the JSON.`;
   function setChatMenuOpen(on) {
     const row = chatMenuAnchor && chatMenuAnchor.closest ? chatMenuAnchor.closest(".chat-row") : null;
     $$(".chat-row").forEach((r) => {
-      r.setAttribute("aria-expanded", "false");
+      r.querySelector(".chat-row__options")?.setAttribute("aria-expanded", "false");
       r.classList.remove("is-menu-open");
     });
     if (!on || !row) return;
-    row.setAttribute("aria-expanded", "true");
+    row.querySelector(".chat-row__options")?.setAttribute("aria-expanded", "true");
     row.classList.add("is-menu-open");
   }
   function positionChatMenu(menu, x, y) {
@@ -4149,9 +4150,7 @@ Never explain. Output only the JSON.`;
   function closeChatMenu(restoreFocus) {
     const menu = $("#chatMenu");
     const backdrop = $("#chatMenuBackdrop");
-    const focusTarget = chatMenuAnchor && chatMenuAnchor.closest
-      ? chatMenuAnchor.closest(".chat-row") || chatMenuAnchor
-      : chatMenuAnchor;
+    const focusTarget = chatMenuAnchor?.closest?.(".chat-row")?.querySelector(".chat-row__options") || chatMenuAnchor;
     setChatMenuOpen(false);
     if (menu) {
       menu.hidden = true;
@@ -4273,8 +4272,8 @@ Never explain. Output only the JSON.`;
       }
       return;
     }
-    const txt = row.querySelector(".txt");
-    if (txt) txt.hidden = true;
+    const opener = row.querySelector(".chat-row__open");
+    if (opener) opener.hidden = true;
     row.classList.add("is-editing");
 
     const input = document.createElement("input");
@@ -4360,46 +4359,48 @@ Never explain. Output only the JSON.`;
     const row = document.createElement("div");
     row.className = "row chat-row" + (c.id === S.activeChatId ? " is-on" : "");
     row.dataset.chatId = c.id;
-    row.setAttribute("role", "button");
-    row.setAttribute("tabindex", "0");
-    row.setAttribute("aria-label", "Open chat: " + c.title + ". Hold for options.");
-    row.setAttribute("aria-haspopup", "menu");
-    row.setAttribute("aria-expanded", "false");
-    row.setAttribute("aria-keyshortcuts", "Shift+F10");
-    row.title = c.title + " · hold or right-click for options";
-
+    row.setAttribute("role", "listitem");
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "chat-row__open";
+    open.setAttribute("aria-label", "Open chat: " + c.title);
+    open.setAttribute("aria-keyshortcuts", "Shift+F10");
+    open.innerHTML = icon("i-chat", "ic sm");
     const txt = document.createElement("span");
     txt.className = "txt";
     txt.textContent = c.title;
-    row.appendChild(txt);
-
-    const openThisChat = () => {
+    const copy = document.createElement("span");
+    copy.className = "chat-row__copy";
+    copy.appendChild(txt);
+    if (S.listFilter === "archived" && c.project) {
+      const project = S.projects.find((p) => p.id === c.project);
+      const context = document.createElement("small");
+      context.textContent = project ? "Project · " + project.name : "Project chat";
+      copy.appendChild(context);
+    }
+    open.appendChild(copy);
+    const options = document.createElement("button");
+    options.type = "button";
+    options.className = "chat-row__options";
+    options.setAttribute("aria-label", "Options for " + c.title);
+    options.setAttribute("aria-haspopup", "menu");
+    options.setAttribute("aria-expanded", "false");
+    options.title = "Chat options";
+    options.textContent = "⋯";
+    row.append(open, options);
+    on(options, "click", (event) => { event.stopPropagation(); openChatMenu(c.id, options); });
+    on(open, "click", (event) => {
+      if (row.classList.contains("is-editing")) return;
+      if (consumeSuppressedChatClick()) { event.preventDefault(); event.stopPropagation(); return; }
       S.activeChatId = c.id;
       S.incognito = false;
       $("#btnIncognito").setAttribute("aria-pressed", "false");
-      save();
-      renderAll();
-      closeDrawer();
-    };
-    on(row, "click", (e) => {
-      const t = e.target && e.target.closest ? e.target : null;
-      if (row.classList.contains("is-editing") || (t && t.closest("button,input"))) return;
-      if (consumeSuppressedChatClick()) {
-        e.preventDefault();
-        e.stopPropagation();
-        return;
-      }
-      openThisChat();
+      save(); renderAll(); closeDrawer();
     });
-    on(row, "keydown", (e) => {
-      if (e.target !== row || row.classList.contains("is-editing")) return;
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        openThisChat();
-      } else if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
-        e.preventDefault();
-        const r = row.getBoundingClientRect();
-        openChatMenu(c.id, row, r.left + 12, r.bottom + 4);
+    on(open, "keydown", (event) => {
+      if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+        event.preventDefault();
+        openChatMenu(c.id, options);
       }
     });
     return row;
@@ -4452,12 +4453,26 @@ Never explain. Output only the JSON.`;
     cancelChatPress();
     const list = $("#list");
     const sec = S.section;
+    const archived = sec === "chats" && S.listFilter === "archived";
+    const search = $("#searchInput");
+    search.disabled = sec !== "chats";
+    search.placeholder = sec === "chats" ? (archived ? "Search archived chats" : "Search chats") : "Search available in Chats";
+    search.setAttribute("aria-label", archived ? "Search archived chats" : "Search chats");
+    $("#archiveIntro").hidden = !archived;
+    $("#btnArchive").setAttribute("aria-pressed", String(archived));
+    $$(".tab", $("#sectionTabs")).forEach((tab) => {
+      const active = !archived && tab.dataset.section === sec;
+      tab.classList.toggle("is-on", active);
+      tab.setAttribute("aria-pressed", String(active));
+    });
+    $("#drawerContextTitle").textContent = archived ? "Archive" : ({ chats: "Your chats", projects: "Your projects", tasks: "Your tasks", artifacts: "Your artifacts" }[sec] || "Workspace");
+    $("#drawerContextCount").textContent = "";
     list.innerHTML = "";
-    const q = ($("#searchInput").value || "").toLowerCase().trim();
+    const q = sec === "chats" ? (search.value || "").toLowerCase().trim() : "";
 
     if (sec === "chats") {
-      /* a project chat belongs to its project, never to the main list */
-      let chats = S.chats.filter(isMainChat).sort((a, b) => b.updated - a.updated);
+      /* Active project chats stay in projects; the archive gathers all archived chats. */
+      let chats = S.chats.filter((c) => archived || isMainChat(c)).sort((a, b) => b.updated - a.updated);
       if (q)
         chats = chats.filter(
           (c) =>
@@ -4466,8 +4481,9 @@ Never explain. Output only the JSON.`;
         );
       chats = chats.filter((c) => (S.listFilter === "archived" ? !!c.archived : !c.archived));
       chats.sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || b.updated - a.updated);
+      $("#drawerContextCount").textContent = String(chats.length);
       if (!chats.length) {
-        list.innerHTML = `<div class="list-empty">${q ? "No chats match." : S.listFilter === "archived" ? "No archived chats." : "No chats yet."}</div>`;
+        list.innerHTML = `<div class="drawer-empty"><span aria-hidden="true">${icon(archived ? "i-archive" : "i-chat", "ic")}</span><b>${q ? "No matching chats" : archived ? "Your archive is empty" : "A fresh start"}</b><small>${q ? "Try a different search." : archived ? "Archive a chat from its options to find it here later." : "Start a new chat and it will appear here."}</small></div>`;
         return;
       }
 
@@ -6866,12 +6882,7 @@ Before generating the payload, design the document for its audience and purpose:
         toast(c.memory === "off" ? "Memory off for this chat" : "Memory on for this chat");
       } },
     { k: "open memory", run: sheetMemory },
-    { k: "generate memory from chat history", run: () => {
-        const c = activeChat();
-        if (!c || !c.msgs.length) return toast("No chat history to learn from");
-        toast("Reflecting on this chat…");
-        doReflect(c);
-      } },
+    { k: "generate memory from current chat", run: sheetMemory },
     { k: "export chat", run: () => { const c = activeChat(); if (c) exportChat(c); } },
     { k: "export chat as word document", run: () => exportChatDocx() },
     { k: "clear current chat", run: () => { const c = activeChat(); if (c) { c.msgs = []; save(); renderAll(); } } },
@@ -7142,7 +7153,9 @@ Before generating the payload, design the document for its audience and purpose:
     }
     memSave();
   }
+  let memoryRevision = 0;
   function memSave() {
+    memoryRevision++;
     try {
       localStorage.setItem(MEM_STORE, JSON.stringify(MEM));
     } catch (e) {
@@ -7348,18 +7361,20 @@ Rules: only save personal, durable facts about the user — never secrets, crede
   let reflectTimer = 0;
   let reflectCount = 0;
   function maybeReflect(chat) {
-    if (!MEM.enabled || !MEM.auto || !chat) return;
+    if (!MEM.enabled || !MEM.auto || !chat || chat.incognito || chat.memory === "off") return;
     clearTimeout(reflectTimer);
     reflectTimer = setTimeout(() => doReflect(chat), 2500);
   }
 
-  async function doReflect(chat) {
-    if (!MEM.enabled || !MEM.auto || !chat || !chat.msgs.length) return;
+  async function doReflect(chat, { manual = false } = {}) {
+    if (!MEM.enabled || !MEM.auto || !chat || chat.incognito || chat.memory === "off" || !chat.msgs.length) return { status: "unavailable" };
     const lastUser = [...chat.msgs].reverse().find((m) => m.role === "user");
-    if (!lastUser) return;
+    if (!lastUser) return { status: "no-user-message" };
     const signal = classifyMemory(lastUser.content);
-    reflectCount++;
-    if (!signal && reflectCount % 4 !== 0) return; // only when there is a signal, or every 4th turn
+    if (!manual) {
+      reflectCount++;
+      if (!signal && reflectCount % 4 !== 0) return { status: "skipped" }; // automatic reflection stays selective
+    }
 
     const transcript = chat.msgs
       .filter((m) => !m.hidden)
@@ -7376,6 +7391,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       "Style: " + (MEM_STYLES[MEM.style] || MEM_STYLES.concise) + "\n\n" +
       "Already stored:\n" + existing + "\n\nConversation:\n" + transcript;
 
+    const revision = memoryRevision;
     try {
       const r = await fetch("/api/chat", {
         method: "POST",
@@ -7390,7 +7406,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
           max_tokens: 400,
         }),
       });
-      if (!r.ok) return;
+      if (!r.ok) return { status: "failed" };
       const txt = await r.text();
       let raw = "";
       for (const line of txt.split("\n")) {
@@ -7402,7 +7418,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
         } catch {}
       }
       const j = raw.match(/\{[\s\S]*\}/);
-      if (!j) return;
+      if (!j) return { status: "failed" };
       const parsed = JSON.parse(j[0]);
       const ops = (parsed.memories || []).map((m) => ({
         op: "append",
@@ -7411,15 +7427,18 @@ Rules: only save personal, durable facts about the user — never secrets, crede
         kind: m.kind,
         tags: m.tags,
       }));
-      if (!ops.length) return;
+      if (!ops.length) return { status: "empty" };
+      if (revision !== memoryRevision || !MEM.enabled || !MEM.auto || chat.incognito || chat.memory === "off") return { status: "changed" };
       const { applied, losses } = applyMemoryOps(ops, { source: "auto" });
       if (applied.length) {
         renderMemoryBadge();
         toast(`Memory updated — ${applied.length} item${applied.length > 1 ? "s" : ""} saved on this device`);
       }
       if (losses.length) toast(`Skipped ${losses.length} item${losses.length > 1 ? "s" : ""} (not personal data or sensitive)`);
+      return { status: applied.length ? "saved" : "empty", count: applied.length };
     } catch {
       /* reflection is best-effort; never break the chat */
+      return { status: "failed" };
     }
   }
 
@@ -7439,45 +7458,35 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     const files = memFiles();
     const total = memCount();
     const html = `
-      <div class="rowset">
-        <div class="lbl"><b>Automatic memory</b><small>Learn personal facts from your chats and use them automatically. Everything stays on this device.</small></div>
-        <div class="switch" role="switch" id="mAuto" aria-checked="${MEM.auto}"></div>
-      </div>
-      <div class="rowset">
-        <div class="lbl"><b>Use memory in answers</b><small>Inject remembered facts into every request</small></div>
-        <div class="switch" role="switch" id="mEnabled" aria-checked="${MEM.enabled}"></div>
-      </div>
-      <div class="rowset">
-        <div class="lbl"><b>Sensitive details</b><small>Off: keys, emails, phone numbers, addresses and cards are never stored</small></div>
-        <div class="switch" role="switch" id="mSens" aria-checked="${MEM.sensitive}"></div>
-      </div>
-      <div class="field"><label>Memory style</label>
-        <div class="seg" id="mStyle">
-          ${Object.keys(MEM_STYLES).map((k) => `<button data-v="${k}" class="${MEM.style === k ? "on" : ""}">${k[0].toUpperCase() + k.slice(1)}</button>`).join("")}
-        </div>
-        <small style="color:var(--muted)">${esc(MEM_STYLES[MEM.style] || "")}</small>
-      </div>
-      <div class="btnrow">
-        <button class="btn ghost" id="mReflect">Generate memory from chat history</button>
-        <button class="btn danger" id="mClear">Delete all memory</button>
-      </div>
-      <div class="rowset" style="border-top:1px solid var(--line)">
-        <div class="lbl"><b>Memory files</b><small id="mTotal">${total} item${total === 1 ? "" : "s"} stored locally</small></div>
-      </div>
-      <div class="list-pick" id="mFiles">
-        ${files
-          .map(
-            (f) =>
-              `<button data-f="${f.id}"><span class="m"><b>${esc(f.name)}</b><small>${esc(MEM_CATS[f.cat] || f.cat)} · <span data-fcount="${f.id}">${f.entries.length} item${f.entries.length === 1 ? "" : "s"}</span></small></span>${icon("i-chevron", "ic sm")}</button>`
-          )
-          .join("")}
-      </div>
-      <div class="rowset"><div class="lbl"><b>Search memory</b><small>Find anything you stored — text, tag, kind or file</small></div></div>
-      <div class="field"><input type="text" id="mSearch" placeholder="prefers, TypeScript, timezone, tone…"></div>
-      <div id="mResults"></div>
-      <p style="color:var(--faint);font-size:12px;padding:6px 2px 0">Stored in this browser only. Never uploaded, never synced. Clearing site data removes it permanently.</p>`;
+      <div class="memory-view">
+        <div class="memory-hero"><span class="memory-eyebrow">PERSONAL CONTEXT</span><h3>A little context goes a long way.</h3><p>Review the details OpenChat can use to make future answers more helpful.</p><div class="memory-hero__count"><strong id="mTotal">${total} item${total === 1 ? "" : "s"}</strong><span>stored in this browser</span></div></div>
+        <section class="memory-card" aria-labelledby="memoryControlsTitle">
+          <div class="memory-card__heading"><span>01 / YOUR PREFERENCES</span><h3 id="memoryControlsTitle">How memory works</h3></div>
+          <div class="memory-setting"><div><b id="mAutoLabel">Automatic memory</b><small>Allow memory to be learned from conversations.</small></div><button type="button" class="switch" role="switch" id="mAuto" aria-labelledby="mAutoLabel" aria-checked="${MEM.auto}"></button></div>
+          <div class="memory-setting"><div><b id="mEnabledLabel">Use memory in answers</b><small>Relevant saved memories may be included in requests to your model provider.</small></div><button type="button" class="switch" role="switch" id="mEnabled" aria-labelledby="mEnabledLabel" aria-checked="${MEM.enabled}"></button></div>
+          <div class="memory-setting"><div><b id="mSensLabel">Allow sensitive details</b><small>When off, detected sensitive details are filtered from new entries. Detection is imperfect; avoid storing secrets.</small></div><button type="button" class="switch" role="switch" id="mSens" aria-labelledby="mSensLabel" aria-checked="${MEM.sensitive}"></button></div>
+          <div class="memory-style"><span id="mStyleLabel">Memory style</span><div class="seg" id="mStyle" role="group" aria-labelledby="mStyleLabel">${Object.keys(MEM_STYLES).map((k) => `<button type="button" data-v="${k}" aria-pressed="${MEM.style === k}" class="${MEM.style === k ? "on" : ""}">${k[0].toUpperCase() + k.slice(1)}</button>`).join("")}</div><small id="mStyleDescription">${esc(MEM_STYLES[MEM.style] || "")}</small></div>
+        </section>
+        <section class="memory-card" aria-labelledby="memoryFilesTitle">
+          <div class="memory-card__heading"><span>02 / SAVED DETAILS</span><h3 id="memoryFilesTitle">Your memory collection</h3><p>Open a category to add, edit, pin or remove individual memories.</p></div>
+          <div class="memory-files" id="mFiles">${files.map((f) => `<button type="button" data-f="${esc(f.id)}"><span class="memory-files__icon" aria-hidden="true">${icon("i-file", "ic sm")}</span><span class="memory-files__copy"><b>${esc(f.name)}</b><small>${esc(MEM_CATS[f.cat] || f.cat)}</small></span><span class="memory-files__count" data-fcount="${esc(f.id)}">${f.entries.length}</span>${icon("i-chevron", "ic sm")}</button>`).join("")}</div>
+        </section>
+        <section class="memory-card" aria-labelledby="memorySearchTitle">
+          <div class="memory-card__heading"><span>03 / FIND A DETAIL</span><h3 id="memorySearchTitle">Search memory</h3><p>Search text, tags, types or categories.</p></div>
+          <label class="memory-search" for="mSearch">${icon("i-search", "ic sm")}<input type="search" id="mSearch" placeholder="Search your memories"></label>
+          <div id="mResults" aria-live="polite"></div>
+        </section>
+        <section class="memory-card memory-actions" aria-labelledby="memoryActionsTitle">
+          <div class="memory-card__heading"><span>04 / MANAGE</span><h3 id="memoryActionsTitle">Manage your memory</h3></div>
+          <p>Generate from the current chat sends recent messages and existing memories to your model provider. Both switches must be on; incognito chats and chats with memory off cannot generate memory.</p>
+          <button class="memory-button" type="button" id="mReflect">Generate from current chat</button><p id="mReflectStatus" role="status"></p>
+          <div class="memory-actions__danger"><div><b>Delete all memory</b><small>Remove every saved memory from this browser.</small></div><button class="memory-button memory-button--danger" type="button" id="mClear">Delete all</button></div>
+          <p>Memories are stored locally, but selected memories may be sent to your provider with a request. Clearing local data cannot retract information already sent.</p>
+        </section>
+      </div>`;
 
     openSheet("Memory", html, () => {
+      focusWithoutScroll($("#mAuto"));
       const sw = (id, key) =>
         on($(id), "click", () => {
           MEM[key] = !MEM[key];
@@ -7493,15 +7502,23 @@ Rules: only save personal, durable facts about the user — never secrets, crede
         const b = e.target.closest("button[data-v]");
         if (!b) return;
         MEM.style = b.dataset.v;
-        $$("#mStyle button").forEach((x) => x.classList.toggle("on", x === b));
+        $$("#mStyle button").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", String(x === b)); });
+        $("#mStyleDescription").textContent = MEM_STYLES[MEM.style] || "";
         memSave();
         toast("Memory style: " + b.dataset.v);
       });
-      on($("#mReflect"), "click", async () => {
+      on($("#mReflect"), "click", async (event) => {
         const c = activeChat();
-        if (!c || !c.msgs.length) return toast("No chat history to learn from");
-        toast("Reflecting on this chat…");
-        await doReflect(c);
+        const status = $("#mReflectStatus");
+        if (!MEM.enabled || !MEM.auto) { status.textContent = "Turn on automatic memory and memory use first."; return; }
+        if (!c || !c.msgs.some((message) => message.role === "user")) { status.textContent = "Add a message to the current chat first."; return; }
+        if (c.incognito || c.memory === "off") { status.textContent = "Memory generation is unavailable for incognito chats or chats with memory off."; return; }
+        const button = event.currentTarget;
+        button.disabled = true; status.textContent = "Generating from this chat…";
+        const result = await doReflect(c, { manual: true });
+        if (!button.isConnected) return;
+        button.disabled = false;
+        status.textContent = result.status === "saved" ? "Memory updated." : result.status === "empty" ? "No new memories were found." : result.status === "changed" ? "Memory or chat settings changed while generating. Nothing was added; try again." : "Could not generate memory. Check your provider connection and try again.";
       });
       on($("#mClear"), "click", () => {
         if (!confirm("Delete every stored memory from this device?")) return;
@@ -7524,6 +7541,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
         const entry = memEntries().find((e) => e.id === row.dataset.mid);
         if (!entry) return;
         if (b.dataset.a === "del") {
+          if (!confirm("Delete this memory from this browser?")) return;
           const f = MEM.files[row.dataset.mfile];
           if (f) f.entries = f.entries.filter((x) => x.id !== entry.id);
           memSave();
@@ -7547,18 +7565,18 @@ Rules: only save personal, durable facts about the user — never secrets, crede
         const needle = q.toLowerCase();
         const words = needle.split(/\s+/).filter(Boolean);
         const hits = memEntries().filter((e) => {
-          const hay = (e.text + " " + (e.tags || []).join(" ") + " " + e.kind + " " + e.fileName).toLowerCase();
+          const hay = (e.text + " " + (e.tags || []).join(" ") + " " + e.kind + " " + e.fileName + " " + (MEM_CATS[MEM.files[e.file]?.cat] || "")).toLowerCase();
           return words.every((w) => hay.includes(w));
         });
         box.innerHTML = hits.length
           ? hits
               .map(
                 (e) =>
-                  `<div class="mem-row" data-mid="${e.id}" data-mfile="${e.file}">
+                  `<div class="mem-row" data-mid="${esc(e.id)}" data-mfile="${esc(e.file)}">
                      <div class="mem-txt"><b>${esc(e.text)}</b><small>${esc(e.fileName)} · ${esc(e.kind)}${(e.tags || []).length ? " · " + esc(e.tags.join(", ")) : ""}${e.source === "auto" ? " · learned" : " · manual"}</small></div>
                      <div class="mem-acts">
-                       <button data-a="open" title="Open file">${icon("i-chevron", "ic sm")}</button>
-                       <button data-a="del" title="Delete">${icon("i-trash", "ic sm")}</button>
+                       <button type="button" data-a="open" aria-label="Open category for ${esc(e.text)}" title="Open category">${icon("i-chevron", "ic sm")}</button>
+                       <button type="button" data-a="del" aria-label="Delete ${esc(e.text)}" title="Delete">${icon("i-trash", "ic sm")}</button>
                      </div></div>`
               )
               .join("")
@@ -7578,23 +7596,25 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     const rows = file.entries.length
       ? file.entries
           .map(
-            (e) => `<div class="mem-row" data-id="${e.id}">
+            (e) => `<div class="mem-row" data-id="${esc(e.id)}">
               <div class="mem-txt"><b>${esc(e.text)}</b><small>${esc(e.kind)}${e.tags && e.tags.length ? " · " + esc(e.tags.join(", ")) : ""} · ${e.source === "auto" ? "learned" : "manual"}${e.pinned ? " · pinned" : ""}</small></div>
               <div class="mem-acts">
-                <button data-a="pin" title="Pin">${icon("i-pin", "ic sm")}</button>
-                <button data-a="edit" title="Edit">${icon("i-edit", "ic sm")}</button>
-                <button data-a="del" title="Delete">${icon("i-trash", "ic sm")}</button>
+                <button type="button" data-a="pin" aria-label="${e.pinned ? "Unpin" : "Pin"} ${esc(e.text)}" aria-pressed="${!!e.pinned}" title="${e.pinned ? "Unpin" : "Pin"}">${icon("i-pin", "ic sm")}</button>
+                <button type="button" data-a="edit" aria-label="Edit ${esc(e.text)}" title="Edit">${icon("i-edit", "ic sm")}</button>
+                <button type="button" data-a="del" aria-label="Delete ${esc(e.text)}" title="Delete">${icon("i-trash", "ic sm")}</button>
               </div></div>`
           )
           .join("")
-      : `<div class="list-empty">Nothing stored here yet.<br>Say something about how you like to work and it will land here.</div>`;
+      : `<div class="list-empty">Nothing stored here yet. Add a detail below to get started.</div>`;
     openSheet(
       file.name,
-      `<div class="rowset"><div class="lbl"><b>${esc(MEM_CATS[file.cat] || "")}</b><small><span id="mFileTotal">${file.entries.length} item${file.entries.length === 1 ? "" : "s"}</span> · stored on this device</small></div></div>
+      `<div class="memory-file-view" data-memory-file="${esc(file.id)}"><button class="memory-back" type="button" id="mfBack">← All memory</button><div class="rowset"><div class="lbl"><b>${esc(MEM_CATS[file.cat] || "")}</b><small><span id="mFileTotal">${file.entries.length} item${file.entries.length === 1 ? "" : "s"}</span> · stored on this device</small></div></div>
        ${rows}
-       <div class="field"><label>Add manually</label><input type="text" id="mfAdd" placeholder="e.g. Prefers metric units"></div>
-       <div class="btnrow"><button class="btn" id="mfSave">Add to memory</button></div>`,
+       <div class="field"><label for="mfAdd">Add manually</label><input type="text" id="mfAdd" maxlength="400" placeholder="e.g. Prefers metric units"></div>
+       <div class="btnrow"><button class="btn" type="button" id="mfSave">Add to memory</button></div></div>`,
       (root) => {
+        focusWithoutScroll($("#mfBack"));
+        on($("#mfBack"), "click", sheetMemory);
         on(root, "click", (e) => {
           const b = e.target.closest("button[data-a]");
           if (!b) return;
@@ -7609,6 +7629,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
             setTimeout(() => sheetMemoryFile(file), 100);
             toast(entry.pinned ? "Pinned" : "Unpinned");
           } else if (b.dataset.a === "del") {
+            if (!confirm("Delete this memory from this browser?")) return;
             file.entries = file.entries.filter((x) => x.id !== id);
             memSave();
             updateMemUI();
@@ -7618,6 +7639,8 @@ Rules: only save personal, durable facts about the user — never secrets, crede
           } else {
             const t = prompt("Edit memory", entry.text);
             if (t && t.trim()) {
+              const classification = classifyMemory(t.trim());
+              if (classification?.kind === "sensitive" && !MEM.sensitive) { toast("Edit not saved — sensitive details are turned off"); return; }
               entry.text = t.trim().slice(0, 400);
               entry.updated = Date.now();
               memSave();
@@ -7658,12 +7681,15 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       badge.style.display = n ? "" : "none";
     }
     const total = $("#mTotal");
-    if (total) total.textContent = `${n} item${n === 1 ? "" : "s"} stored locally`;
+    if (total) total.textContent = `${n} item${n === 1 ? "" : "s"}`;
     const ftotal = $("#mFileTotal");
-    if (ftotal) ftotal.textContent = `${n} item${n === 1 ? "" : "s"}`;
+    if (ftotal) {
+      const file = MEM.files[ftotal.closest("[data-memory-file]")?.dataset.memoryFile];
+      if (file) ftotal.textContent = `${file.entries.length} item${file.entries.length === 1 ? "" : "s"}`;
+    }
     $$("[data-fcount]").forEach((el) => {
       const f = MEM.files[el.dataset.fcount];
-      if (f) el.textContent = `${f.entries.length} item${f.entries.length === 1 ? "" : "s"}`;
+      if (f) el.textContent = String(f.entries.length);
     });
   }
   const renderMemoryBadge = updateMemUI;
@@ -10988,11 +11014,17 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     on($("#btnIncognito"), "click", toggleIncognito);
     on($("#btnMemory"), "click", sheetMemory);
     on($("#btnArchive"), "click", () => {
-      S.listFilter = S.listFilter === "archived" ? "active" : "archived";
+      const showingArchive = S.section === "chats" && S.listFilter === "archived";
+      S.listFilter = showingArchive ? "active" : "archived";
       S.section = "chats";
-      $$(".tab").forEach((t) => t.classList.toggle("is-on", t.dataset.section === "chats"));
+      $("#searchInput").value = "";
       renderList();
-      toast(S.listFilter === "archived" ? "Showing archived chats" : "Showing active chats");
+    });
+
+    on($("#archiveReturn"), "click", () => {
+      S.listFilter = "active";
+      $("#searchInput").value = "";
+      renderList();
     });
 
     /* drawer sections */
@@ -11000,6 +11032,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
       const b = e.target.closest(".tab");
       if (!b) return;
       S.section = b.dataset.section;
+      if (S.section === "chats") S.listFilter = "active";
       $$(".tab").forEach((t) => t.classList.toggle("is-on", t === b));
       renderList();
       if (S.section === "projects" && !S.projects.filter((p) => !p._draft).length) sheetNewProject();
@@ -11014,7 +11047,7 @@ Rules: only save personal, durable facts about the user — never secrets, crede
     const pressRowFromEvent = (e) => {
       const t = e.target && e.target.closest ? e.target : null;
       const row = t && t.closest(".chat-row");
-      if (!row || row.classList.contains("is-editing") || (t && t.closest("button,input"))) return null;
+      if (!row || row.classList.contains("is-editing") || (t && t.closest(".chat-row__options,input"))) return null;
       return row;
     };
     on(list, "pointerdown", (e) => {

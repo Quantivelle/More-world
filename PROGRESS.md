@@ -31,6 +31,13 @@ This is an inventory of features present in code/docs, not a claim that every pr
 - **Static/service assets:** PWA manifest/icon, vendored parser/runtime distributions, template sets and license notices. `sw.js` is legacy cleanup logic; it is not active offline support.
 - **Tests and developer tooling:** pipeline, extraction, template, static-route, project, prompt-contract, provider/runtime, and RAG tests; template generation/verification scripts.
 
+## 2026-12-02 — Sidebar, Memory and Archive redesign
+
+- Rebuilt the drawer with labeled navigation, search, clear archive state/return, visible chat options and responsive empty states. Archive includes project chats with project context while preserving project membership and existing chat actions.
+- Reorganized Memory around accessible switches, categories, search and clear privacy guidance. Added confirmations for individual deletion, sensitive-edit checks and correct category counts; preserved the existing `openchat.memory.v1` format. Manual generation now runs for the current chat and reports success/failure; automatic and manual writes respect incognito and per-chat memory-off settings. In-flight reflection results are discarded if memory changes.
+- Verification: `node --test test/client-runtime.test.mjs` passed focused runtime tests; `npm run test:all` passed; `OPENCHAT_LAYOUT_URL=http://127.0.0.1:5173/ OPENCHAT_CHROMIUM_PATH=/tmp/chromium LD_LIBRARY_PATH=/tmp/browserlibs/lib node --test test/layout.browser.test.mjs` passed at 320×480, 320, 360, 768, 860, 1024 and 1440px (new workspace checks cover 320×480, 320, 360, 768 and 1024px); `git diff --check` passed. Chromium and Playwright were provisioned temporarily for this check. `npm ci` reported 2 dependency vulnerabilities (1 moderate, 1 high).
+- Limits: provider generation was tested with mocked responses, not live services. Real devices and other browsers were not tested. Memory sensitivity detection is heuristic; local deletion cannot undo provider disclosure, and browser storage can fail or be evicted.
+
 ## 2026-12-02 — Chat layout alignment
 
 - Fixed the mobile grid’s min-content overflow and put the welcome and thread in the same row above the composer. Desktop balances the open sidebar against the chat when space permits, retaining at least 440px for chat; an artifact uses a full-screen pane at 860–999px when the drawer is open to avoid a squeezed composer.

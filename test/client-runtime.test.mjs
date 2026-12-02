@@ -948,3 +948,143 @@ test('raw upload does no preprocessing; model reads tools and survives provider 
   assert.match(w.document.querySelector('.file-agent-log').textContent, /Reading Evidence.txt/);
   await w.OpenChat.__test.save();
 });
+
+test('sidebar archive exposes project chats, options and return navigation without changing membership', async t => {
+  const db = new IDBFactory();
+  const ctx = await boot({ db, app: true }); t.after(() => ctx.dom.window.close());
+  const { w } = ctx, d = w.document, S = w.OpenChat.S;
+  S.projects = [{ id: 'project-1', name: 'Research', files: [], instructions: '' }];
+  S.chats = [
+    { id: 'active', title: 'Active chat', msgs: [], updated: 3, project: null },
+    { id: 'archived', title: 'Archived chat', msgs: [], updated: 2, project: null, archived: true },
+    { id: 'project-chat', title: 'Project history', msgs: [], updated: 1, project: 'project-1', archived: true },
+  ];
+  w.OpenChat.__test.renderAll();
+  assert.deepEqual(Array.from(d.querySelectorAll('.chat-row'), x => x.dataset.chatId), ['active']);
+  const option = d.querySelector('.chat-row__options');
+  assert.equal(option.tagName, 'BUTTON'); option.click();
+  assert.equal(option.getAttribute('aria-expanded'), 'true');
+  d.querySelector('#chatMenu').dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  assert.equal(d.activeElement, option);
+  d.querySelector('#btnArchive').click();
+  assert.equal(d.querySelector('#btnArchive').getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(Array.from(d.querySelectorAll('.chat-row'), x => x.dataset.chatId), ['archived', 'project-chat']);
+  assert.match(d.querySelector('[data-chat-id="project-chat"]').textContent, /Research/);
+  const search = d.querySelector('#searchInput'); search.value = 'project'; search.dispatchEvent(new w.Event('input', { bubbles: true }));
+  assert.deepEqual(Array.from(d.querySelectorAll('.chat-row'), x => x.dataset.chatId), ['project-chat']);
+  d.querySelector('[data-chat-id="project-chat"] .chat-row__options').click();
+  d.querySelector('[data-cm-act="archive"]').click();
+  assert.equal(S.chats.find(c => c.id === 'project-chat').project, 'project-1');
+  assert.equal(S.chats.find(c => c.id === 'project-chat').archived, false);
+  d.querySelector('#archiveReturn').click();
+  assert.equal(d.querySelector('#btnArchive').getAttribute('aria-pressed'), 'false');
+  assert.equal(d.querySelector('[data-section="chats"]').getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(Array.from(d.querySelectorAll('.chat-row'), x => x.dataset.chatId), ['active']);
+  d.querySelector('#btnArchive').click(); d.querySelector('[data-section="projects"]').click();
+  assert.equal(d.querySelector('#btnArchive').getAttribute('aria-pressed'), 'false');
+  assert.equal(search.disabled, true);
+  d.querySelector('[data-section="chats"]').click();
+  assert.equal(search.disabled, false); assert.equal(S.listFilter, 'active');
+  await w.OpenChat.__test.save();
+  const stored = await w.OpenChatClient.loadState();
+  assert.equal(stored.chats.find(c => c.id === 'project-chat').project, 'project-1');
+  assert.equal(stored.chats.find(c => c.id === 'project-chat').archived, false);
+});
+
+test('memory controls preserve entries, protect sensitive edits and confirm deletion across reload', async t => {
+  const ctx = await boot({ app: true }); t.after(() => ctx.dom.window.close());
+  const { w } = ctx, d = w.document;
+  w.OpenChat.applyMemoryOps([{ op: 'append', path: 'prefs', text: 'I prefer metric units' }, { op: 'append', path: 'goals', text: 'My goal is to learn piano' }], { source: 'manual' });
+  d.querySelector('#btnMemory').click();
+  assert.match(d.querySelector('#sheetBody').textContent, /may be sent to your provider/);
+  assert.equal(d.querySelector('#mAuto').tagName, 'BUTTON');
+  d.querySelector('#mAuto').click(); assert.equal(d.querySelector('#mAuto').getAttribute('aria-checked'), 'false');
+  d.querySelector('#mReflect').click(); assert.match(d.querySelector('#mReflectStatus').textContent, /Turn on/);
+  d.querySelector('#mFiles [data-f="prefs"]').click();
+  assert.match(d.querySelector('#mFileTotal').textContent, /^1 item$/);
+  w.prompt = () => 'My email is person@example.com';
+  d.querySelector('.mem-row [data-a="edit"]').click();
+  assert.equal(w.OpenChat.MEM.files.prefs.entries[0].text, 'I prefer metric units');
+  w.confirm = () => false; d.querySelector('.mem-row [data-a="del"]').click();
+  assert.equal(w.OpenChat.MEM.files.prefs.entries.length, 1);
+  d.querySelector('#mfBack').click();
+  const search = d.querySelector('#mSearch'); search.value = 'metric'; search.dispatchEvent(new w.Event('input', { bubbles: true }));
+  d.querySelector('#mResults [data-a="del"]').click(); assert.equal(w.OpenChat.MEM.files.prefs.entries.length, 1);
+  w.confirm = () => true; d.querySelector('#mResults [data-a="del"]').click();
+  assert.equal(w.OpenChat.MEM.files.prefs.entries.length, 0);
+  assert.equal(w.OpenChat.MEM.files.goals.entries.length, 1);
+  const storage = { 'openchat.memory.v1': w.localStorage.getItem('openchat.memory.v1') };
+  const reload = await boot({ storage, app: true }); t.after(() => reload.dom.window.close());
+  assert.equal(reload.w.OpenChat.MEM.auto, false);
+  assert.equal(reload.w.OpenChat.MEM.files.prefs.entries.length, 0);
+  assert.equal(reload.w.OpenChat.MEM.files.goals.entries[0].text, 'My goal is to learn piano');
+});
+
+test('manual memory generation uses the current chat through the browser provider and reports the outcome', async t => {
+  const api = fakeApi(), original = api.fetch;
+  api.fetch = async (url, options = {}) => {
+    if (String(url).endsWith('/chat/completions')) {
+      api.seen.push({ url: String(url), options });
+      return new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: JSON.stringify({ memories: [{ file: '/memories/preferences.md', text: 'I prefer concise answers' }] }) }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`);
+    }
+    return original(url, options);
+  };
+  const ctx = await boot({ api, storage: { 'openchat.keys': JSON.stringify(goodKeys) }, app: true }); t.after(() => ctx.dom.window.close());
+  const { w } = ctx, d = w.document;
+  w.OpenChat.S.chats = [{ id: 'reflect', title: 'Reflect', msgs: [{ role: 'user', content: 'Hello, please remember something.' }], updated: Date.now() }];
+  w.OpenChat.S.activeChatId = 'reflect';
+  w.OpenChat.__test.renderAll(); d.querySelector('#btnMemory').click(); d.querySelector('#mReflect').click();
+  await until(() => d.querySelector('#mReflectStatus').textContent === 'Memory updated.');
+  assert.equal(w.OpenChat.MEM.files.prefs.entries[0].text, 'I prefer concise answers');
+  assert.ok(api.seen.some(r => r.url.endsWith('/chat/completions') && JSON.parse(r.options.body).messages.some(m => String(m.content).includes('Hello, please remember'))));
+});
+
+test('memory generation respects per-chat and incognito privacy and does not contact a provider', async t => {
+  const api = fakeApi();
+  const ctx = await boot({ api, storage: { 'openchat.keys': JSON.stringify(goodKeys) }, app: true }); t.after(() => ctx.dom.window.close());
+  const { w } = ctx, d = w.document;
+  const chat = { id: 'private', title: 'Private', msgs: [{ role: 'user', content: 'I prefer a quiet workspace' }], updated: 1, memory: 'off' };
+  w.OpenChat.S.chats = [chat]; w.OpenChat.S.activeChatId = chat.id; w.OpenChat.__test.renderAll();
+  d.querySelector('#btnMemory').click(); d.querySelector('#mReflect').click();
+  assert.match(d.querySelector('#mReflectStatus').textContent, /unavailable/);
+  chat.memory = 'on'; chat.incognito = true; d.querySelector('#mReflect').click();
+  assert.match(d.querySelector('#mReflectStatus').textContent, /incognito/);
+  assert.equal(api.seen.some(r => r.url.endsWith('/chat/completions')), false);
+  assert.equal(w.OpenChat.memEntries().length, 0);
+});
+
+test('a memory change during generation prevents a stale response from adding entries', async t => {
+  const api = fakeApi(), original = api.fetch;
+  let release, requested = false;
+  const gate = new Promise(resolve => { release = resolve; });
+  api.fetch = async (url, options = {}) => {
+    if (!String(url).endsWith('/chat/completions')) return original(url, options);
+    requested = true; await gate;
+    return new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: '{"memories":[{"file":"/memories/preferences.md","text":"I prefer coffee"}]}' } }] })}\n\ndata: [DONE]\n\n`);
+  };
+  const ctx = await boot({ api, storage: { 'openchat.keys': JSON.stringify(goodKeys) }, app: true }); t.after(() => ctx.dom.window.close());
+  const { w } = ctx, d = w.document;
+  w.OpenChat.S.chats = [{ id: 'race', title: 'Race', msgs: [{ role: 'user', content: 'Hello there' }], updated: 1 }];
+  w.OpenChat.S.activeChatId = 'race'; w.OpenChat.__test.renderAll();
+  d.querySelector('#btnMemory').click(); d.querySelector('#mReflect').click();
+  await until(() => requested);
+  d.querySelector('#mAuto').click(); release();
+  await until(() => !d.querySelector('#mReflect').disabled);
+  assert.match(d.querySelector('#mReflectStatus').textContent, /Nothing was added/);
+  assert.equal(w.OpenChat.memEntries().length, 0);
+});
+
+test('memory generation reports provider failures without altering saved memory', async t => {
+  const api = fakeApi(), original = api.fetch;
+  api.fetch = async (url, options = {}) => String(url).endsWith('/chat/completions') ? Response.json({ error: 'unavailable' }, { status: 503 }) : original(url, options);
+  const ctx = await boot({ api, storage: { 'openchat.keys': JSON.stringify(goodKeys) }, app: true }); t.after(() => ctx.dom.window.close());
+  const { w } = ctx, d = w.document;
+  w.OpenChat.S.chats = [{ id: 'fail', title: 'Fail', msgs: [{ role: 'user', content: 'Hello' }], updated: 1 }];
+  w.OpenChat.S.activeChatId = 'fail'; w.OpenChat.__test.renderAll();
+  w.OpenChat.applyMemoryOps([{ op: 'append', path: 'prefs', text: 'I prefer tea' }], { source: 'manual' });
+  d.querySelector('#btnMemory').click();
+  assert.equal(d.activeElement, d.querySelector('#mAuto'));
+  d.querySelector('#mReflect').click();
+  await until(() => d.querySelector('#mReflectStatus').textContent.includes('Could not generate'));
+  assert.equal(w.OpenChat.MEM.files.prefs.entries[0].text, 'I prefer tea');
+});
