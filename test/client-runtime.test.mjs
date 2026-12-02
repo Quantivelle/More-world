@@ -775,3 +775,136 @@ test('provider context-limit errors produce the required attachment message afte
   w.document.querySelector('#composer').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }));
   await until(() => w.OpenChat.S.chats.some(c => c.msgs.some(m => m.error && m.content.includes(attachmentModule.FILE_TOO_LARGE))));
 });
+
+test('one chat and enabled saved memory follow manual provider switches, fallback and reload', { timeout: 20000 }, async t => {
+  const db = new IDBFactory(), base = fakeApi(), completions = [];
+  let failOpenRouter = false;
+  const api = { ...base, fetch: async (url, options = {}) => {
+    if (!String(url).endsWith('/chat/completions')) return base.fetch(url, options);
+    const body = JSON.parse(options.body); completions.push({ url: String(url), body });
+    if (failOpenRouter && String(url).includes('openrouter.ai')) return Response.json({ error: 'limited' }, { status: 429 });
+    const answer = 'Answer number ' + completions.length;
+    return new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: answer }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`);
+  } };
+  const extract = { EXTRACT_TOOL_SCHEMAS: [], routeForFile: async () => ({ toolId: 'extract-text' }), extractAny: async () => ({ kind: 'txt', text: 'The secret project codename is ALBATROSS.', meta: {} }) };
+  const storage = { 'openchat.keys': JSON.stringify(goodKeys) };
+  const ctx = await boot({ db, api, app: true, storage, modules: { './js/extract.js': extract } });
+  t.after(() => ctx.dom.window.close());
+  let { w } = ctx;
+  await until(() => w.OpenChat.S.models.length >= 5);
+  w.OpenChat.applyMemoryOps([{ op: 'append', path: 'prefs', text: 'I prefer metric units' }], { source: 'manual' });
+  const select = (win, id) => {
+    win.document.querySelector('#btnModel').click();
+    assert.match(win.document.querySelector('#sheetBody').textContent, /history.*saved memories.*provider/s);
+    win.document.querySelector(`button[data-id="${id}"]`).click();
+  };
+  const send = async (win, text) => {
+    const prior = win.OpenChat.S.chats.find(c => c.id === win.OpenChat.S.activeChatId)?.msgs.filter(m => m.role === 'assistant').length || 0;
+    win.document.querySelector('#input').value = text;
+    win.document.querySelector('#composer').dispatchEvent(new win.Event('submit', { bubbles: true, cancelable: true }));
+    await until(() => {
+      const chat = win.OpenChat.S.chats.find(c => c.id === win.OpenChat.S.activeChatId);
+      return chat?.msgs.filter(m => m.role === 'assistant' && m.content).length > prior && !win.document.querySelector('.is-stream');
+    });
+  };
+  select(w, 'openrouter::test/primary:free');
+  const file = new File(['data'], 'plan.txt', { type: 'text/plain' });
+  w.OpenChat.__test.seedPending([{ file, name: file.name, kind: 'file' }]);
+  await send(w, 'Remember the attached plan');
+  select(w, 'groq::llama-3.1-8b-instant');
+  await send(w, 'What was the codename?');
+  const second = completions[1].body.messages;
+  assert.match(second[0].content, /I prefer metric units/);
+  assert.match(second[1].content, /\[Attached File: plan.txt\]\nThe secret project codename is ALBATROSS\./);
+  assert.deepEqual(second.slice(1).map(m => m.role), ['user', 'assistant', 'user']);
+  assert.equal(second[2].content, 'Answer number 1');
+  select(w, 'gemini::gemini-2.5-flash');
+  await send(w, 'And what did you say?');
+  const third = completions[2].body.messages;
+  assert.match(completions[2].url, /googleapis/);
+  assert.deepEqual(third.slice(1).map(m => m.role), ['user', 'assistant', 'user', 'assistant', 'user']);
+  assert.match(JSON.stringify(third), /ALBATROSS/);
+  assert.match(JSON.stringify(third), /I prefer metric units/);
+  assert.match(JSON.stringify(third), /Answer number 2/);
+  await w.OpenChat.__test.save();
+  const reload = await boot({ db, api, app: true, storage: { ...storage, 'openchat.memory.v1': w.localStorage.getItem('openchat.memory.v1') } });
+  t.after(() => reload.dom.window.close());
+  w = reload.w; await until(() => w.OpenChat.S.models.length >= 5);
+  select(w, 'openrouter::test/primary:free'); failOpenRouter = true;
+  await send(w, 'Continue the same discussion');
+  const attempts = completions.slice(-2);
+  assert.match(attempts[0].url, /openrouter/); assert.match(attempts[1].url, /groq/);
+  assert.deepEqual(attempts[0].body.messages, attempts[1].body.messages);
+  const continued = JSON.stringify(attempts[1].body.messages);
+  for (const fragment of ['ALBATROSS', 'I prefer metric units', 'Answer number 1', 'Answer number 2', 'Answer number 3', 'Continue the same discussion']) assert.ok(continued.includes(fragment), fragment);
+  // Disabling personal memory does not drop the chat history.
+  w.OpenChat.MEM.enabled = false;
+  await send(w, 'Continue without saved memory');
+  const memoryOff = JSON.stringify(completions.at(-1).body.messages);
+  assert.doesNotMatch(memoryOff, /I prefer metric units/);
+  assert.match(memoryOff, /ALBATROSS/);
+  w.OpenChat.MEM.enabled = true;
+  w.OpenChat.S.chats.find(c => c.id === w.OpenChat.S.activeChatId).memory = 'off';
+  w.document.querySelector('#btnModel').click();
+  w.document.querySelector('#sheetBody button[data-auto="true"]').click();
+  await send(w, 'Use auto but not saved memory');
+  const auto = completions.at(-1);
+  assert.match(auto.url, /groq/);
+  assert.match(JSON.stringify(auto.body.messages), /ALBATROSS/);
+  assert.doesNotMatch(JSON.stringify(auto.body.messages), /I prefer metric units/);
+  w.document.querySelector('#btnNew').click();
+  await send(w, 'A separate conversation');
+  const separate = JSON.stringify(completions.at(-1).body.messages);
+  assert.match(separate, /I prefer metric units/);
+  assert.doesNotMatch(separate, /ALBATROSS|Answer number 1/);
+});
+
+test('in-flight provider selection is frozen while the catalog loads', async t => {
+  const base = fakeApi(); let release;
+  const ready = new Promise(resolve => { release = resolve; });
+  const api = { ...base, fetch: async (url, options) => {
+    if (String(url).includes('/models')) await ready;
+    return base.fetch(url, options);
+  } };
+  const { w, dom } = await boot({ api, storage: { 'openchat.keys': JSON.stringify(goodKeys) } });
+  t.after(() => { release(); dom.window.close(); });
+  let settings = { autoModel: false, modelId: 'openrouter::test/primary:free' };
+  w.OpenChatClient.configure(() => settings);
+  const request = w.OpenChatClient.request('/api/chat', { body: JSON.stringify({ messages: [{ role: 'user', content: 'Hello' }] }) });
+  settings = { autoModel: false, modelId: 'groq::llama-3.1-8b-instant' };
+  release(); const response = await request; await response.text();
+  const attempted = base.seen.filter(r => r.url.endsWith('/chat/completions'));
+  assert.equal(attempted.length, 1); assert.match(attempted[0].url, /openrouter/);
+});
+
+test('memory selection for an earlier turn uses only that turn history', async t => {
+  const { w, dom } = await boot({ app: true }); t.after(() => dom.window.close());
+  for (let i = 0; i < 8; i++) w.OpenChat.applyMemoryOps([{ op: 'append', path: 'prefs', text: `orchard preference ${i}` }], { source: 'manual' });
+  w.OpenChat.applyMemoryOps([{ op: 'append', path: 'prefs', text: 'nebula preference' }], { source: 'manual' });
+  const history = [{ role: 'user', content: 'Tell me about nebula' }];
+  const chat = { msgs: [...history, { role: 'assistant', content: 'Earlier answer' }, { role: 'user', content: 'Tell me about orchard' }] };
+  const prompt = w.OpenChat.systemPrompt(chat, { history });
+  assert.match(prompt, /nebula preference/);
+});
+
+test('regenerating an older answer does not send later chat turns or use them to select memory', async t => {
+  const api = fakeApi(), { w, dom } = await boot({ api, app: true, storage: { 'openchat.keys': JSON.stringify(goodKeys) } });
+  t.after(() => dom.window.close());
+  await until(() => w.OpenChat.S.models.length > 0);
+  for (let i = 0; i < 8; i++) w.OpenChat.applyMemoryOps([{ op: 'append', path: 'prefs', text: `orchard preference ${i}` }], { source: 'manual' });
+  w.OpenChat.applyMemoryOps([{ op: 'append', path: 'prefs', text: 'nebula preference' }], { source: 'manual' });
+  const chat = { id: 'older', title: 'Earlier chat', updated: 1, msgs: [
+    { id: 'u1', role: 'user', content: 'Tell me about nebula' },
+    { id: 'a1', role: 'assistant', content: 'Earlier answer' },
+    { id: 'u2', role: 'user', content: 'Tell me about orchard in the future' },
+    { id: 'a2', role: 'assistant', content: 'Later answer' },
+  ] };
+  w.OpenChat.S.chats = [chat]; w.OpenChat.S.activeChatId = chat.id; w.OpenChat.__test.renderAll();
+  w.document.querySelector('[data-id="a1"] button[aria-label="Regenerate"]').click();
+  await until(() => api.seen.some(r => r.url.endsWith('/chat/completions')));
+  const messages = JSON.parse(api.seen.find(r => r.url.endsWith('/chat/completions')).options.body).messages;
+  assert.match(messages[0].content, /nebula preference/);
+  assert.doesNotMatch(JSON.stringify(messages), /in the future|Later answer|Earlier answer/);
+  assert.equal(messages.at(-1).content, 'Tell me about nebula');
+  await until(() => !w.document.querySelector('.is-stream'));
+});
