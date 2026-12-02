@@ -89,7 +89,7 @@ There is no current `StorageManager.js`, `BYOKManager.js`, `QuizEngine.js`, `Not
 - Chat uploads are extracted locally using the existing adapters and included directly as labelled text in the user message. A conservative byte-based model-context check rejects oversized requests; parser truncation and unreadable files are rejected rather than silently sent.
 - The file agent, RAG, embeddings and map/reduce engines have been removed. Legacy staged text can be read from the existing IndexedDB files store when available. Old raw files and saved extracted text remain in their existing storage.
 - Text, PDF, Office and image paths have format-specific size, page and character limits. OCR can require consent and a download. See `docs/FILE-EXTRACTION.md`.
-- Browser web tool calling, automatic title and automatic memory reflection are paused. The simple system prompt does not advertise structured document/task/artifact output contracts.
+- Opt-in browser web search performs one snippet-only search via the same-origin Node service before the answer. The first 500 characters of the message go to the search provider; snippets also go to the AI provider, and source links are displayed. Search is off by default and fails visibly if the service fails. Model-directed web tool calling, automatic title and automatic memory reflection remain paused. The simple system prompt does not advertise structured document/task/artifact output contracts.
 
 ### Persistence inventory
 

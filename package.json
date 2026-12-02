@@ -15,7 +15,7 @@
     "test:extract": "node test-extract.cjs",
     "test:projects": "node test-projects.cjs",
     "test:all": "npm run check && npm run test:projects && npm run test:client",
-    "test:client": "node --test test/model-fallback.test.mjs test/client-runtime.test.mjs test/attachment-context.test.mjs"
+    "test:client": "node --test test/model-fallback.test.mjs test/client-runtime.test.mjs test/attachment-context.test.mjs test/websearch-route.test.mjs"
   },
   "engines": {
     "node": ">=18"
