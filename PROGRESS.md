@@ -31,6 +31,13 @@ This is an inventory of features present in code/docs, not a claim that every pr
 - **Static/service assets:** PWA manifest/icon, vendored parser/runtime distributions, template sets and license notices. `sw.js` is legacy cleanup logic; it is not active offline support.
 - **Tests and developer tooling:** pipeline, extraction, template, static-route, project, prompt-contract, provider/runtime, and RAG tests; template generation/verification scripts.
 
+## 2026-12-02 — Data Management redesign
+
+- Rebuilt the Settings section with responsive workspace counts, a scoped Markdown export, clearly grouped review/removal controls, and an explicit reset area. Updated export feedback and confirmations to describe their actual scope, including shared retrieval indexes and local search availability.
+- Preserved existing storage owners, deletion routines, native confirmations and management views; the export remains a partial Markdown copy, not a restorable backup.
+- Verification: `node --test test/client-runtime.test.mjs` passed (27 tests); `npm run test:all` passed; `git diff --check` passed. `npm ci` reported 2 dependency vulnerabilities.
+- Limits: no real-browser visual/device-width validation was available; tests use JSDOM and mocked services, not live provider or search services.
+
 ## 2026-12-02 — Provider setup card redesign
 
 - Replaced the basic provider-key dialog with a responsive setup card, provider links, format-only progress, key visibility controls, clearer validation, privacy/cost guidance, and keyboard focus handling.
