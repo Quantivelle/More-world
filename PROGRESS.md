@@ -17,12 +17,6 @@
 | `NoteTaker`, `QuizEngine`, `AIChatInterface`, `BYOKManager` | These modules do not exist in the current tracked source. |
 | Automated checks | Scripts exist for syntax/regressions and Node tests; they do not prove real-provider, real-device, or deployment behavior. |
 
-## Done / bugs / next task
-
-- **Done:** Returned the application, tests and feature documentation to the PR #143 state. The later opt-in web-search and static-host fallback implementations were removed; provider selection, chat/memory continuity, direct file extraction and existing browser data stores remain. `npm run test:all` passed after the rollback (39 client/attachment/fallback tests plus root suites); `git diff --check` passed.
-- **Bugs and limitations:** Browser web search is currently disabled; GitHub Pages cannot run the retained Node search API. A reliable static-host search remains unresolved. Live provider requests and browser CORS were not verified by the mocked tests. `npm ci` reported two dependency vulnerabilities (one moderate, one high); no unrelated dependency upgrades were made. Existing extractor and context-size limits can reject some files.
-- **Next task:** Revisit web search in a future task when requested. Define an appropriate search source and its coverage, CORS, privacy, pricing and failure behavior before re-enabling it. Preserve explicit consent, provider continuity and existing data; do not restore agentic loops by default.
-
 ## Implemented feature inventory (source-level audit)
 
 This is an inventory of features present in code/docs, not a claim that every production scenario has been validated.
@@ -36,19 +30,6 @@ This is an inventory of features present in code/docs, not a claim that every pr
 - **Productivity/tooling:** local memory, task/reminder UI, project tools, voice/microphone integration, server-side optional web-search/tool flows, and local data management controls exist in parts of the app. Verify the exact feature path before claiming behavior or expanding it.
 - **Static/service assets:** PWA manifest/icon, vendored parser/runtime distributions, template sets and license notices. `sw.js` is legacy cleanup logic; it is not active offline support.
 - **Tests and developer tooling:** pipeline, extraction, template, static-route, project, prompt-contract, provider/runtime and attachment tests; template generation/verification scripts.
-
-## 2026-12-02 — Return to PR #143 state
-
-- Restored the code, tests, and feature documentation to the state of merge commit `9e23c159eaeda3b13380c9ae8028029e0a56674c` (PR #143), reversing the subsequent opt-in and static-host web-search changes from PRs #144 and #145. Browser web search remains paused until a future fix; the existing legacy server routes remain as they were in PR #143.
-- Preserved provider selection, shared chat/memory context, attachment handling, existing browser data stores, and other earlier behavior. This change does not delete stored conversations or data already sent to external providers.
-- Verification: `npm run test:all` and `git diff --check` passed. The restored tracked files match PR #143 except for the updated progress and architecture notes. Automated tests use mocks and do not prove live provider behavior.
-
-## 2026-12-02 — Shared conversation across providers
-
-- Retained the existing provider-independent local chat and memory stores. The model picker now explains that chat history and selected saved memories go to each provider used. Manual selection, Auto and compatible fallback carry the current conversation and extracted attachment text without creating another chat; normal memory switches and chat isolation remain in force.
-- Fixed regeneration of older turns to select saved memory using the history through that turn, not later messages. Captured model-selection settings before asynchronous catalog loading so a later picker change does not reroute an in-flight request.
-- Verification: `node --test test/client-runtime.test.mjs` passed (33 tests), including manual OpenRouter → Groq → Gemini switching, Auto, fallback, reload, attachment context, separate-chat isolation, global/per-chat memory-off controls, earlier-turn regeneration and in-flight selection with mocked APIs/fake IndexedDB. `npm run test:all` passed (including 39 client/attachment/fallback tests). `git diff --check` passed.
-- Limits: selected saved memories are capped at eight, are not automatically learned, and are not synced across devices. Full context is subject to provider context windows and extraction limits; no hidden summarization or mid-stream failover is introduced. Provider requests share included conversation and memory with those external services. Tests do not establish live provider/CORS behavior.
 
 ## 2026-12-02 — Simplify file chat and remove retrieval engines
 
@@ -145,7 +126,7 @@ There is no general build, lint, TypeScript, or frontend bundler command. **Thes
 
 ## Next action
 
-Await the user’s instruction before revisiting web search or beginning another feature. The educational-platform proposals above remain unapproved; do not silently turn the current OpenChat application into a different product.
+Await the user's instruction selecting whether to (a) continue documenting, (b) plan the educational product architecture, or (c) begin one specific approved feature. Do not silently turn the current OpenChat application into a different product.
 
 ## Future task log template
 
